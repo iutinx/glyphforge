@@ -1,0 +1,12 @@
+# Cargo build output
+/target
+**/*.rs.bk
+
+# Project build outputs (architecture.md 13.10)
+/build/
+games/*/build/
+
+# Editor and OS noise
+.DS_Store
+.idea/
+.vscode/

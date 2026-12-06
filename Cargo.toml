@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "tools/*", "games/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+repository = "https://github.com/iutinx/glyphforge"
+
+# Centralised dependency versions. Every new dependency must also be recorded
+# in docs/deps.md (name, version, license, why, alternatives) per the
+# definition of done in docs/architecture.md section 19.4.
+[workspace.dependencies]
+anyhow = "1.0.105"
+cargo_metadata = "0.23.1"
+
+[workspace.lints.rust]
+# Hard rule: no `unsafe` without an ADR. `forbid` (not `deny`) means a crate
+# cannot silently opt back in; changing this requires an ADR.
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Profiles follow docs/architecture.md section 4.5.
+[profile.dev]
+opt-level = 1
+
+# Dependencies are optimised even in dev builds (wgpu and egui are very slow
+# at opt-level 0).
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"

@@ -1,0 +1,6 @@
+# Pinned toolchain (ADR 0001). CI installs exactly this version on all
+# platforms, so local and CI builds cannot drift.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

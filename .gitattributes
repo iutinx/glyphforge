@@ -1,0 +1,16 @@
+# Enforce LF line endings for all text files (architecture.md 4.5, 14.2).
+# Windows checkouts would otherwise turn data files into CRLF.
+* text=auto eol=lf
+
+# Binary assets must never be touched by line-ending conversion.
+*.png binary
+*.jpg binary
+*.webp binary
+*.icns binary
+*.ico binary
+*.wav binary
+*.ogg binary
+*.flac binary
+*.ttf binary
+*.otf binary
+*.bin binary

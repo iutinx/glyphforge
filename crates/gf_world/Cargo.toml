@@ -1,0 +1,13 @@
+[package]
+name = "gf_world"
+description = "ECS facade, components, 2.5D world, camera, scenes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

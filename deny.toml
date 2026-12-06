@@ -1,0 +1,61 @@
+# cargo-deny policy (architecture.md 4.4).
+# Verify locally with: cargo deny check
+
+[graph]
+# Audit optional features and dev/build dependencies too, not just the
+# default feature set, so a banned crate cannot slip in behind a feature or a
+# test-only dependency.
+all-features = true
+exclude-dev = false
+
+[licenses]
+version = 2
+# The engine's own license is undecided (open question O12), so workspace
+# members carry no `license` field. They are unpublished (`publish = false`),
+# so they are exempt here: this policy governs third-party code.
+private = { ignore = true }
+# Everything else is denied unless explicitly allowed here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "Zlib",
+    "0BSD",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[bans]
+multiple-versions = "warn"
+
+# Layering enforcement, second line of defence. The authoritative check is
+# the layer test in tools/gf_cli (`cargo run -p gf_cli -- layers`), which
+# reads the layer table in architecture.md 4.3.
+#
+# `wrappers` lists the only crates allowed to depend DIRECTLY on the banned
+# crate; every other path to it is denied, including transitive ones.
+#
+# NOTE: when the editor lands (milestone 7), `eframe` and `egui_wgpu` must be
+# added as `wgpu` wrappers, because they depend on wgpu themselves. Do that
+# together with the editor PR, not before.
+deny = [
+    { crate = "wgpu", wrappers = ["gf_gpu", "gf_render"], reason = "GPU access is confined to gf_gpu and gf_render (architecture.md 4.3)" },
+    { crate = "winit", wrappers = ["gf_platform", "gf_app"], reason = "Windowing is confined to gf_platform and gf_app (architecture.md 4.3)" },
+    { crate = "egui", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
+    { crate = "eframe", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
+    { crate = "egui_wgpu", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
+]
