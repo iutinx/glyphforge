@@ -13,8 +13,8 @@ skeleton, the mechanically enforced layer rules, and CI.
 
 | Milestone | Scope | State |
 |-----------|-------|-------|
-| M0 | Workspace, layering enforcement, CI, `gf_core` | in progress |
-| M1 | Window, GPU, cell grid | not started |
+| M0 | Workspace, layering enforcement, CI, `gf_core` | code-complete, CI unverified |
+| M1 | Window, GPU, cell grid | in progress: platform layer and GPU context |
 | M2 | App model, sim, assets | not started |
 | M3 | 2.5D scene to G-buffer, lighting | not started |
 | M4 | Glyphize v1 | not started |
@@ -25,6 +25,8 @@ skeleton, the mechanically enforced layer rules, and CI.
 
 ## Read this first
 
+- [`docs/progress.md`](docs/progress.md) — where the project actually stands,
+  and what to do next. Read this before anything else.
 - [`docs/architecture.md`](docs/architecture.md) — the full design.
 - [`CLAUDE.md`](CLAUDE.md) — hard rules and workflow for contributors and
   coding agents.
