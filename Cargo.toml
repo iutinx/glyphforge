@@ -15,18 +15,31 @@ repository = "https://github.com/iutinx/glyphforge"
 [workspace.dependencies]
 anyhow = "1.0.105"
 cargo_metadata = "0.23.1"
+directories = "6.0.0"
 gf_core = { path = "crates/gf_core", version = "0.1.0" }
 gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
 # `libm` makes glam prefer the pure-Rust math library over std, which keeps
 # its transcendental functions deterministic across platforms.
 glam = { version = "0.34.3", features = ["libm"] }
 libm = "0.2.16"
+naga = "31.0.1"
+pollster = "1.0.3"
 proptest = "1.12.0"
+raw-window-handle = "0.6.2"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "registry"] }
 uuid = { version = "1.29.3", features = ["serde", "v4"] }
+wgpu = { version = "31.0.1", default-features = false, features = [
+    "std",
+    "metal",
+    "dx12",
+    "vulkan",
+    "wgsl",
+    "naga-ir",
+] }
+winit = "0.30.13"
 
 [workspace.lints.rust]
 # Hard rule: no `unsafe` without an ADR. `forbid` (not `deny`) means a crate

@@ -11,3 +11,8 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+naga.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true

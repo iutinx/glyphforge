@@ -11,8 +11,8 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-directories = "6.0.0"
-raw-window-handle = "0.6.2"
-thiserror = "2.0.21"
-tracing = "0.1.44"
-winit = "0.30.13"
+directories.workspace = true
+raw-window-handle.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+winit.workspace = true

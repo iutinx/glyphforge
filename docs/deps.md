@@ -25,6 +25,14 @@ rather than trusting this table.
 | `winit` | 0.30.13 | Apache-2.0 | `gf_platform` | The window and the event loop. The standard Rust windowing crate, and the one whose raw-window-handle integration matches what the GPU layer needs | `tao` (winit's predecessor); `sdl2` (a C library); writing a backend per platform |
 | `directories` | 6.0.0 | MIT OR Apache-2.0 | `gf_platform` | Resolves user directories the way each platform expects (architecture.md 12.3) | Hand-rolled per-OS paths; `dirs-next` (older) |
 | `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `gf_platform` | The window and display handle traits, which is how the window crosses the layer boundary without dragging a windowing library upward | The GPU library's own handle trait, which would tie the platform layer to the GPU |
+| `wgpu` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The GPU API: instance, adapter, device, queue, surfaces, pipelines. One codebase for Metal, DX12 and Vulkan (architecture.md 4.2) | `gfx-hal` (lower level, much more work); a native API per platform |
+| `naga` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | Validates WGSL before a pipeline is built, so a bad shader fails with a message instead of a wrong picture (architecture.md 8.9) | Relying only on the error from pipeline creation, which arrives later and less specifically; `wgpu`'s own `naga` re-export, which the crate does not depend on |
+| `pollster` | 1.0.3 | MIT OR Apache-2.0 | `gf_gpu` | Blocks on the asynchronous adapter and device requests from the main thread, where the event loop lives | An async runtime, which the windowing and GPU layers do not want |
+
+`wgpu` is used with **default features off** (`std`, `metal`, `dx12`,
+`vulkan`, `wgsl`, `naga-ir`): the defaults pull in the webgpu backend and
+`wasm-bindgen`, which a native-only engine should not compile. It must be
+upgraded together with the editor crates (see "Version-locked sets" below).
 
 Transitive licences worth knowing: `directories` pulls `dirs-sys` and
 `option-ext`, the latter under MPL-2.0. That is OSI-approved and file-level
