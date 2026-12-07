@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use gf_core::logging;
 use gf_gpu::config::{GpuBackend, GpuConfig};
-use gf_gpu::{AcquireOutcome, GpuContext, GpuError, GpuSurface, PresentPolicy};
+use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
 use gf_platform::config::{BackendPreference, PlatformConfig, USAGE};
 use gf_platform::error::PlatformError;
 use gf_platform::events::WindowEvent;
@@ -25,6 +25,8 @@ use gf_platform::window::{NativeWindowHandle, PlatformWindow};
 struct Renderer {
     context: GpuContext,
     surface: Option<GpuSurface<'static>>,
+    /// How the frame is measured.
+    timer: FrameTimer,
     /// How many frames have been presented.
     frame: u32,
 }
@@ -39,9 +41,13 @@ impl Renderer {
             present_mode = ?surface.present_mode(),
             "surface ready"
         );
+        // One measured part: the pass that fills the frame.
+        let timer = FrameTimer::new(&context, 1);
+        tracing::info!(gpu_timestamps = timer.is_gpu(), "the frame is measured");
         Ok(Self {
             context,
             surface: Some(surface),
+            timer,
             frame: 0,
         })
     }
@@ -64,6 +70,7 @@ impl Renderer {
     ///
     /// Returns an error when the surface was lost and has to be recreated.
     fn draw(&mut self, size: (u32, u32), minimized: bool) -> Result<(), GpuError> {
+        self.timer.begin();
         let Some(surface) = self.surface.as_mut() else {
             return Ok(());
         };
@@ -90,11 +97,26 @@ impl Renderer {
         // shows that frames are really being presented.
         let step = u8::try_from(self.frame % 120).unwrap_or(0);
         let fade = f32::from(step) / 120.0;
-        surface.clear([0.05 + 0.30 * fade, 0.08, 0.30 - 0.20 * fade, 1.0]);
+        surface.clear(
+            [0.05 + 0.30 * fade, 0.08, 0.30 - 0.20 * fade, 1.0],
+            self.timer.writes(0),
+        );
         surface.present();
         self.frame += 1;
+
+        // The timestamps of this frame are resolved by a command buffer of
+        // their own, after this frame has been submitted.
+        self.timer.finish_frame(&self.context);
+        self.timer.poll(&self.context);
+
         if self.frame.is_multiple_of(60) {
-            tracing::info!(frames = self.frame, "frames presented");
+            let cpu = self.timer.cpu_elapsed();
+            let gpu = self.timer.durations();
+            // The frame only clears the window, so the GPU has no drawing
+            // work to measure and the times are zero. The GPU timestamps
+            // measure a pass that draws; that is what the present pass will
+            // be (milestone 1.5).
+            tracing::info!(frames = self.frame, ?cpu, ?gpu, "frames presented");
         }
         Ok(())
     }

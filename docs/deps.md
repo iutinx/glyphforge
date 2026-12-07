@@ -27,6 +27,7 @@ rather than trusting this table.
 | `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `gf_platform`, `gf_gpu` | The window and display handle traits, which is how the window crosses the layer boundary without dragging a windowing library upward | The GPU library's own handle trait, which would tie the platform layer to the GPU |
 | `wgpu` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The GPU API: instance, adapter, device, queue, surfaces, pipelines. One codebase for Metal, DX12 and Vulkan (architecture.md 4.2) | `gfx-hal` (lower level, much more work); a native API per platform |
 | `naga` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | Validates WGSL before a pipeline is built, so a bad shader fails with a message instead of a wrong picture (architecture.md 8.9) | Relying only on the error from pipeline creation, which arrives later and less specifically; `wgpu`'s own `naga` re-export, which the crate does not depend on |
+| `wgpu-naga-bridge` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The mapping from the GPU library's features to naga's capabilities, so that a shader this engine accepts is a shader the device accepts | Copying the mapping into the engine, where it would drift from the one the GPU library uses |
 | `pollster` | 1.0.3 | MIT OR Apache-2.0 | `gf_gpu` | Blocks on the asynchronous adapter and device requests from the main thread, where the event loop lives | An async runtime, which the windowing and GPU layers do not want |
 
 `wgpu` is used with **default features off** (`std`, `metal`, `dx12`,
@@ -91,7 +92,8 @@ the architecture document.
   the window handle would satisfy no trait `wgpu` knows about and no surface
   could be created. The version is checked by the compiler, not at runtime,
   but a mismatch is still a build failure to diagnose — so upgrade the set
-  together.
+  together. `wgpu-naga-bridge` joins the set: it converts between the two
+  types, so it has to be the version that matches `wgpu` and `naga`.
 
 ## Policy enforcement
 

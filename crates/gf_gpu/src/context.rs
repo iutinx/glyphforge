@@ -21,6 +21,8 @@ pub struct GpuContext {
     device: Device,
     queue: Queue,
     info: AdapterInfo,
+    /// What the adapter can do, below the level of features.
+    downlevel: wgpu::DownlevelFlags,
 }
 
 impl GpuContext {
@@ -81,9 +83,21 @@ impl GpuContext {
             "adapter selected"
         );
 
+        let downlevel = adapter.get_downlevel_capabilities().flags;
+
+        // Timestamp queries are asked for when the adapter has them, and
+        // not otherwise: the frame profiler falls back to the CPU clock
+        // where they are missing (docs/architecture.md 8.9).
+        let mut required_features = config.required_features;
+        if adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        } else {
+            tracing::info!("the adapter has no timestamp queries");
+        }
+
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("glyphforge device"),
-            required_features: config.required_features,
+            required_features,
             required_limits: config.required_limits.clone(),
             ..Default::default()
         }))?;
@@ -100,6 +114,7 @@ impl GpuContext {
             device,
             queue,
             info,
+            downlevel,
         })
     }
 
@@ -137,6 +152,27 @@ impl GpuContext {
     #[must_use]
     pub fn supports(&self, feature: wgpu::Features) -> bool {
         self.device.features().contains(feature)
+    }
+
+    /// The features the device has.
+    #[must_use]
+    pub fn features(&self) -> wgpu::Features {
+        self.device.features()
+    }
+
+    /// What the adapter can do, below the level of features.
+    ///
+    /// Shader validation needs this: what a shader may contain depends on
+    /// more than the feature flags.
+    #[must_use]
+    pub const fn downlevel_flags(&self) -> wgpu::DownlevelFlags {
+        self.downlevel
+    }
+
+    /// The capabilities of this device, for shader validation.
+    #[must_use]
+    pub fn shader_caps(&self) -> crate::shader::ShaderCaps {
+        crate::shader::ShaderCaps::new(self.device.features(), self.downlevel)
     }
 }
 

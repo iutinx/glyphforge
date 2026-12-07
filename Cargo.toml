@@ -40,6 +40,10 @@ wgpu = { version = "31.0.1", default-features = false, features = [
     "wgsl",
     "naga-ir",
 ] }
+# The same mapping between the GPU library's features and naga's
+# capabilities that the GPU library uses itself, so that a shader this
+# engine accepts is a shader the device accepts.
+wgpu-naga-bridge = "31.0.1"
 winit = "0.30.13"
 
 [workspace.lints.rust]

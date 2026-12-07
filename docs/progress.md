@@ -23,17 +23,19 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, headless smoke test. The sandbox opens a real window and presents frames through it |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), + the pipeline path | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test. The sandbox opens a real window and presents frames through it |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 
-### The GPU context and surface slices
+### The GPU context, surface and pipeline slices
 
 - `crates/gf_gpu/` — `config.rs` (`GpuBackend`, `GpuConfig`), `context.rs`
   (`GpuContext`), `surface.rs` (`GpuSurface`, `PresentPolicy`,
-  `AcquireOutcome`, `SkipReason`), `error.rs` (`GpuError`). Passes fmt,
-  clippy `-D warnings` and its own fourteen tests, including a headless
-  context that submits a command buffer.
+  `AcquireOutcome`, `SkipReason`), `shader.rs` (`ShaderLibrary`,
+  `ShaderCaps`, `ValidatedShader`, `ShaderError`), `cache.rs`
+  (`PipelineCache`, `Inputs`, `BuildFailure`), `timing.rs` (`FrameTimer`),
+  `error.rs` (`GpuError`), `device_tests.rs` (the tests that need a real
+  GPU). Passes fmt, clippy `-D warnings` and its own thirty-one tests.
 - `.github/workflows/ci.yml` — the Linux test job installs
   `mesa-vulkan-drivers libvulkan1 vulkan-tools` so the GPU smoke test has a
   software Vulkan driver to talk to.
@@ -49,13 +51,13 @@ The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 99 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 25 edges)"
+cargo test --workspace                                 # 116 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 26 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
-`gf_core` 42; `gf_platform` 25; `gf_gpu` 14.
+`gf_core` 42; `gf_platform` 25; `gf_gpu` 31.
 
 ## 2. Blocked on the author (still open)
 
@@ -107,6 +109,16 @@ should be called cross-platform until the run above has happened.
   reconfigured when it comes back. The sandbox presents 60 frames a second
   through it, stops drawing when the window is minimised, and starts again
   when it is restored (`--minimise-after`, `--restore-after`).
+- **`gf_gpu::shader`** — a WGSL source is parsed and validated by `naga`
+  before the GPU sees it, so a mistake is a message with a line and a column.
+  The library keeps the last working version: a shader that stops validating
+  is reported and the one that worked before stays in place.
+- **`gf_gpu::cache`** — pipelines are kept per slot and rebuilt when their
+  inputs change. A rebuild that fails leaves the previous pipeline in use, and
+  the same bad inputs are not retried every frame.
+- **`gf_gpu::timing`** — GPU timestamp queries where the adapter has them,
+  the CPU clock where it does not. The measurements are one frame late, so a
+  frame never waits for the GPU to be measured.
 
 Nothing renders yet: no cell grid, no glyphs, no atlas. The window shows a
 cleared colour. That is M1.3–M1.5.
@@ -117,6 +129,7 @@ cleared colour. That is M1.3–M1.5.
 |---|---|---|---|
 | M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done** |
 | M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | **done** |
+| M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | **done** |
 | M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | L1 |
 | M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | L2 → `gf_core` |
 | M1.4 | `gf_fontbake` | bakes R8 atlases, glyph tables and glyph descriptors per cell size; fonts (see below) | tool, L6 → `gf_cellgrid` |
@@ -235,6 +248,65 @@ These differ from older `wgpu` versions and cost the most time to establish.
   `raw-window-handle` directly instead, so the traits it names are not at the
   mercy of a re-export.
 
+### naga 31.0.1
+
+- `naga::front::wgsl::parse_str(source) -> Result<Module, ParseError>`.
+- `naga::valid::Validator::new(ValidationFlags::all(), capabilities)` and
+  `validator.validate(&module)` — the validator is **not** `Copy`: it takes
+  `&mut self`, so make a new one per validation.
+- `validate` returns `Result<ModuleInfo, Box<WithSpan<ValidationError>>>`.
+- Where the problem is: `ParseError::location(source) -> Option<SourceLocation>`
+  and `WithSpan::location(source) -> Option<SourceLocation>`;
+  `SourceLocation` has `line_number` (1-based), `line_position` (1-based
+  column in bytes) and `offset`.
+- The readable message: `ParseError::emit_to_string(source)` and
+  `WithSpan::emit_to_string(source)` quote the source with a marker.
+- `naga::valid::Capabilities` is **not** derived from anything `wgpu` exposes.
+  `wgpu-naga-bridge::features_to_naga_capabilities(features, downlevel)`
+  does it, and it is the same mapping the GPU library uses internally — the
+  engine depends on the bridge rather than copying the mapping.
+
+### wgpu 31, shaders
+
+- `ShaderSource::Naga(Cow<'static, naga::Module>)` — the module is handed to
+  the GPU by value, so it is cloned (the `naga-ir` feature exists for this).
+  The module has to be the *same* `naga` crate as the one `wgpu` uses, or the
+  types do not match.
+- `Device::create_shader_module(ShaderModuleDescriptor { label, source })` —
+  two fields only, and it returns the module, not a `Result`.
+- **The GPU library validates the module again**, even when it is given as
+  Naga IR (`create_validator(...).validate(&module)` in `wgpu-core`). The
+  engine's own validation is for the *message* and for failing soft, not for
+  saving work.
+
+### wgpu 31, timestamps
+
+- `Features::TIMESTAMP_QUERY` is enough for `RenderPassDescriptor::timestamp_writes`.
+  The two extra features (`TIMESTAMP_QUERY_INSIDE_ENCODERS`,
+  `TIMESTAMP_QUERY_INSIDE_PASSES`) are only for writing timestamps at
+  arbitrary points, and the latter is **not available on Apple GPUs**.
+- `QuerySetDescriptor { label, ty: QueryType::Timestamp, count }`; a part of
+  a frame needs two slots (start and end).
+- `RenderPassTimestampWrites { query_set, beginning_of_pass_write_index,
+  end_of_pass_write_index }`.
+- `encoder.resolve_query_set(&set, 0..count, &buffer, 0)` — the destination
+  offset must be a multiple of `QUERY_RESOLVE_BUFFER_ALIGNMENT` (256), and the
+  buffer needs the `QUERY_RESOLVE` usage.
+- `queue.get_timestamp_period()` is the **nanoseconds per tick** (1.0 on Metal,
+  1.0 on WebGPU).
+- `buffer.map_async(MapMode::Read, 0..size, callback)` — three arguments, and
+  the callback style; `get_mapped_range(0..size)` returns a `Result`.
+- `device.poll(PollType::wait_indefinitely())` waits for the GPU;
+  `PollType::Poll` does not block.
+- **On Metal the timestamps of a pass can only be resolved by a *later*
+  command buffer.** Resolving in the same command buffer as the pass gives
+  zeros. The timer therefore submits a command buffer of its own, after the
+  frame's own submission.
+- **A pass with no draw commands writes no samples on Metal**: the samples
+  are taken at the vertex and fragment stage boundaries, and the stages do not
+  run for an empty pass. A frame that only clears measures zero, which is
+  correct but worth knowing.
+
 ### raw-window-handle 0.6.2
 
 - `HasWindowHandle::window_handle(&self) -> Result<WindowHandle<'_>, HandleError>`
@@ -284,12 +356,13 @@ These differ from older `wgpu` versions and cost the most time to establish.
    assumed green until that has run.
 2. Keep this file updated as each slice lands: the branch table, the test
    counts and the "next steps" list should reflect reality, not intention.
-3. Continue with **M1.2c** (the shader library: `naga` validation with a
-   fail-soft fallback that keeps the previous pipeline, the pipeline cache,
-   and timestamp queries with a CPU fallback), then M1.3, M1.4, M1.5.
+3. Continue with **M1.3** (`gf_cellgrid`: `Cell`, `GpuCell` as 16 bytes with
+   `repr(C)`, `CellBuffer`, `CellLayerDesc`, the glyph set and atlas types,
+   the layout test with WGSL parity from one source, and the CPU rasteriser),
+   then M1.4, M1.5, M1.6.
    Section 5 lists the API facts those slices depend on; re-check them
    against the pinned versions' sources before relying on anything new.
-4. Two things the M1.2b slice left open, on purpose:
+4. Three things the M1.2b and M1.2c slices left open, on purpose:
    - **The colour convention.** `GpuSurface::clear` takes linear RGBA, and
      the surface format is sRGB. The packed cell colours (`fg`/`bg` in
      `GpuCell`, M1.3) still have to decide between sRGB-encoded bytes and
@@ -299,3 +372,12 @@ These differ from older `wgpu` versions and cost the most time to establish.
      `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
      lists `vsync` as a setting, so the policy will have to reach it
      through the app layer in M2.
+   - **The `#include` preprocessor.** §8.9 mentions one. Every shader until
+     glyphize (M4) is a single file, so it was deferred to M4, where the
+     shaders finally need it. Hot reload from disk is `gf_assets`' job in
+     M2; today the sources are embedded with `include_str!`.
+   - **A pipeline that draws.** The pipeline cache and the shader library
+     are proven by the tests, but the engine has no pass that draws yet:
+     the sandbox only clears the window, so its GPU times are zero (a pass
+     with no draw commands writes no timestamps on Metal). The present pass
+     in M1.5 is the first real user of all three.

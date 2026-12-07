@@ -10,11 +10,20 @@
 //! Everything visual above this layer describes *what* to draw, never *how* to
 //! talk to the driver.
 
+pub mod cache;
 pub mod config;
 pub mod context;
 pub mod error;
+pub mod shader;
 pub mod surface;
+pub mod timing;
 
+#[cfg(test)]
+mod device_tests;
+
+pub use cache::{BuildFailure, Inputs, PipelineCache};
 pub use context::GpuContext;
 pub use error::{GpuError, Result};
+pub use shader::{ShaderCaps, ShaderError, ShaderLibrary, ValidatedShader};
 pub use surface::{AcquireOutcome, GpuSurface, PresentPolicy, SkipReason};
+pub use timing::FrameTimer;

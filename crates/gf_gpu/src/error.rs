@@ -30,6 +30,10 @@ pub enum GpuError {
     #[error("shader validation failed: {0}")]
     ShaderValidation(String),
 
+    /// A shader did not validate.
+    #[error(transparent)]
+    Shader(#[from] crate::shader::ShaderError),
+
     /// The surface was lost and has to be recreated.
     #[error("the surface was lost")]
     SurfaceLost,

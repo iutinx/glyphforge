@@ -22,8 +22,9 @@
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
-    Color, CompositeAlphaMode, CurrentSurfaceTexture, Device, PresentMode, Queue, Surface,
-    SurfaceConfiguration, SurfaceTexture, TextureFormat, TextureUsages, TextureView,
+    Color, CompositeAlphaMode, CurrentSurfaceTexture, Device, PresentMode, Queue,
+    RenderPassTimestampWrites, Surface, SurfaceConfiguration, SurfaceTexture, TextureFormat,
+    TextureUsages, TextureView,
 };
 
 use crate::context::GpuContext;
@@ -283,8 +284,15 @@ impl<'window> GpuSurface<'window> {
     /// The colour is linear RGBA, which is what a render pass writes: the
     /// surface format is sRGB, so the driver encodes it on the way out.
     ///
+    /// The timestamps are the ones the frame profiler measures the pass
+    /// with, when there are any.
+    ///
     /// Returns whether there was a frame to draw into.
-    pub fn clear(&mut self, rgba: [f32; 4]) -> bool {
+    pub fn clear(
+        &mut self,
+        rgba: [f32; 4],
+        timestamps: Option<RenderPassTimestampWrites<'_>>,
+    ) -> bool {
         let Some(frame) = self.frame.as_ref() else {
             return false;
         };
@@ -312,7 +320,7 @@ impl<'window> GpuSurface<'window> {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: timestamps,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
