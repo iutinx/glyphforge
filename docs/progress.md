@@ -23,7 +23,7 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` + the GPU context and surface slices | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, headless smoke test. The sandbox opens a real window and presents frames through it |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, headless smoke test. The sandbox opens a real window and presents frames through it |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 
