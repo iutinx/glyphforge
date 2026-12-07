@@ -1,0 +1,233 @@
+# Glyphforge — handover and status
+
+Written 2026-12-07, at the end of a session that took the project from an empty
+repository to a working platform and GPU layer. Everything below is verified
+fact, not intention, except where it says "planned".
+
+The M1 plan is summarised in section 4 below. The version agreed with the
+author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
+
+## 1. Where the repository stands
+
+Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
+local folder was moved to `~/Documents/40Projects/glyphforge` and the remote
+URL updated).
+
+Toolchain: Rust **1.100.1**, pinned in `rust-toolchain.toml` (ADR 0001),
+edition 2024, rust-version 1.100. Install with rustup; the pinned toolchain
+installs itself.
+
+### Branches (all pushed)
+
+| Branch | Commits | Contents |
+|---|---|---|
+| `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
+| `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
+| `m1-platform` | `71e22a9` + the GPU context slice | `gf_platform`: window, event loop, traits; `gf_gpu`: context and headless smoke test. The sandbox opens a real window |
+
+The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
+
+### M1.2a, the GPU context slice
+
+- `crates/gf_gpu/` — `config.rs` (`GpuBackend`, `GpuConfig`), `context.rs`
+  (`GpuContext`), `error.rs` (`GpuError`). Passes fmt, clippy `-D warnings`
+  and its own four tests, including a headless context that submits a command
+  buffer.
+- `.github/workflows/ci.yml` — the Linux test job installs
+  `mesa-vulkan-drivers libvulkan1 vulkan-tools` so the GPU smoke test has a
+  software Vulkan driver to talk to.
+- Dependency versions now all live in `[workspace.dependencies]`, and `wgpu`
+  is configured there with default features off. The build confirms it: no
+  `wasm-bindgen`, `web-sys` or `js-sys` appears anywhere in `gf_gpu`'s tree.
+
+### Verification that passes right now
+
+```sh
+cargo fmt --all --check                                # clean
+cargo clippy --workspace --all-targets -- -D warnings  # clean
+cargo test --workspace                                 # 89 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 23 edges)"
+cargo deny check                                       # all four checks ok
+```
+
+Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
+`gf_core` 42; `gf_platform` 25; `gf_gpu` 4.
+
+## 2. Blocked on the author (do this first)
+
+CI has **never run** (0 workflow runs). The workflow triggers on pushes to
+`main` and on pull requests, and `main` does not exist.
+
+1. Settings → Branches → rename the default branch `m0-workspace-skeleton`
+   to `main`.
+2. Open the PR: `https://github.com/iutinx/glyphforge/compare/main...m0-gf-core?expand=1`
+3. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`.
+
+Watch the jobs through the public API (no `gh` installed):
+
+```sh
+curl -s "https://api.github.com/repos/iutinx/glyphforge/actions/runs?per_page=5" \
+  | jq -r '.workflow_runs[] | "\(.name) \(.status) \(.conclusion)"'
+```
+
+Windows behaviour is only verifiable this way; there is no Windows machine
+locally.
+
+## 3. What each piece proves
+
+- **`gf_cli layers`** — the layer table of architecture.md §4.3 enforced
+  mechanically, not by discipline. The `deliberate_violation` test builds a
+  throwaway workspace on disk with a same-layer dependency and proves the
+  checker rejects it.
+- **`gf_core::random`** — the RNG golden vectors were generated from the
+  *reference C implementations* (prng.di.unimi.it splitmix64.c and
+  xoshiro256starstar.c), not from our own code, so they are a real
+  cross-platform anchor. This caught a transcription typo of 30 in a
+  constant.
+- **`gf_core::dmath`** — `libm` bit patterns are pinned, so a `libm` upgrade
+  or a platform divergence fails loudly.
+- **`gf_gpu`** — creates a real device with no surface (Metal on this Mac)
+  and submits a command buffer.
+- **`gf_platform`** — the sandbox opens a real window: a 640×480 *logical*
+  window reported as 1280×960 *physical* at scale factor 2.0, with resize,
+  DPI, focus and minimise events logged, exiting 0.
+
+Nothing renders yet: no cell grid, no glyphs, no atlas, no surface. The
+window is blank. That is M1.3–M1.5.
+
+## 4. Remaining Milestone 1
+
+| Slice | Crate | Contents | Dependency direction |
+|---|---|---|---|
+| M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done, uncommitted** |
+| M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | L1 → `gf_core` |
+| M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | L1 |
+| M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | L2 → `gf_core` |
+| M1.4 | `gf_fontbake` | bakes R8 atlases, glyph tables and glyph descriptors per cell size; fonts (see below) | tool, L6 → `gf_cellgrid` |
+| M1.5 | `gf_render` | cell buffer + atlas upload, one fullscreen draw (appendix B), layer uniforms, GPU timing HUD as cells | L4 → `gf_gpu`, `gf_cellgrid` |
+| M1.6 | CI + polish | resize/DPI checks, perf measurement, docs | — |
+
+M1 acceptance: 60 fps for 65k cells on an integrated GPU; runs on macOS and
+Windows; the atlas renders box-drawing, blocks and Cyrillic correctly;
+resize, minimise and DPI changes are handled.
+
+Then: spikes **S1** (does the glyphize look reach reference quality?), **S8**
+(camera movement vs glyph shimmer), **S2** (performance at 30k/65k/130k cells),
+**S3** (UI readability over a busy world) — before M3/M4. Then M2 (app model,
+sim, assets, input).
+
+### Fonts (decided, not yet downloaded)
+
+- **Iosevka** — primary, SIL OFL 1.1 (confirmed).
+- **GNU Unifont** — fallback for box drawing, block elements, braille and
+  symbols. Dual-licensed SIL OFL 1.1 + GPLv2+ with font-embedding exception
+  (confirmed); the `.otf` is about 5 MB.
+- Bundle both **unmodified** in `assets/fonts/` with a `LICENSES.md`
+  recording version, licence and SHA-256. Fetch a single Iosevka TTF
+  variant — the family TTC packages run 50–54 MB each.
+- Bake targets: world 6×12 and 12×24, UI 10×20 and 20×40; regular **and**
+  bold (the `GpuCell` `BOLD` flag needs an alternate atlas); glyph descriptors
+  (4×8 coverage, mean, orientation) because spike S1's shape-matching mode
+  needs them.
+
+## 5. API facts verified in this session (do not rediscover them)
+
+These cost the most time to establish. All verified against the pinned
+versions' sources.
+
+### winit 0.30.13
+
+- `EventLoop::run` is **deprecated**; use `EventLoop::run_app(&mut app)` with
+  a `winit::application::ApplicationHandler` impl. The trait in 0.30.13
+  returns `()`, not `Result`: `resumed(&mut self, &ActiveEventLoop)`,
+  `window_event(&mut self, &ActiveEventLoop, WindowId, WindowEvent)`,
+  `about_to_wait(&mut self, &ActiveEventLoop)`.
+- `EventLoop::create_window` is deprecated; use `ActiveEventLoop::create_window`.
+- `WindowEvent::Focused(bool)` carries focus loss as `false`; there is no
+  `Unfocused` variant. `WindowEvent::Occluded(bool)` means occluded.
+- The press/release type is `winit::event::ElementState`, not `KeyState`.
+- `winit::keyboard::Key<Str = SmolStr>` has variants
+  `Named(NamedKey)`, `Character(Str)`, `Unidentified(NativeKey)`,
+  `Dead(Option<char>)`.
+- `MouseScrollDelta::PixelDelta(PhysicalPosition<f64>)` takes **one** field;
+  `LineDelta(f32, f32)` takes two.
+- `Fullscreen::Exclusive(VideoModeHandle)` and
+  `Fullscreen::Borderless(Option<MonitorHandle>)`. Get a video mode from
+  `monitor.video_modes()` (an iterator); `monitor.video_mode()` does not exist.
+- `Window::is_minimized()` returns `Option<bool>`.
+- `Window` implements `rwh_06::HasWindowHandle` and `HasDisplayHandle`
+  behind the default-on `rwh_06` feature.
+
+### wgpu 31.0.1
+
+- `Instance::new(InstanceDescriptor)` takes the descriptor **by value**, and
+  `InstanceDescriptor` has **no `Default`**: all five fields must be given
+  (`backends`, `flags`, `memory_budget_thresholds`, `backend_options`,
+  `display`).
+- `RequestAdapterOptions` has four fields: `power_preference`,
+  `force_fallback_adapter`, `compatible_surface`, `apply_limit_buckets`.
+  `compatible_surface` is only mandatory for WebGL, so headless contexts work.
+- `Instance::request_adapter` and `Adapter::request_device` are async; use
+  `pollster::block_on`. An adapter may only be used once for `request_device`.
+- `Queue::submit([command_buffer])`; `CommandBuffer::submit` is gone.
+- `SurfaceTarget::DisplayAndWindow(Box<dyn DisplayAndWindowHandle>)`, and
+  `DisplayAndWindowHandle` is blanket-implemented for any type implementing
+  `HasWindowHandle + HasDisplayHandle` — which is how `gf_platform`'s handle
+  reaches `gf_gpu` without either crate depending on the other.
+- `wgpu::naga` is re-exported, but `gf_gpu` depends on `naga` directly
+  instead, so shader validation does not depend on that re-export.
+- Used with **default features off** (`std`, `metal`, `dx12`, `vulkan`,
+  `wgsl`, `naga-ir`): the defaults pull in webgpu and wasm-bindgen.
+
+### raw-window-handle 0.6.2
+
+- `HasWindowHandle::window_handle(&self) -> Result<WindowHandle<'_>, HandleError>`
+  and `HasDisplayHandle::display_handle(&self) -> Result<DisplayHandle<'_>, HandleError>`.
+  The traits live in `src/borrowed.rs`; `HasRawWindowHandle` is the old 0.5 style.
+- A trait object may only have **one** non-auto trait, so a window handle
+  that must expose both traits is a concrete type that forwards to them
+  (`gf_platform::window::NativeWindowHandle`).
+
+### directories 6.0.0
+
+- `ProjectDirs::data_dir()`, `config_dir()` and `cache_dir()` return
+  `&Path`, **not** `Option<&Path>`.
+
+### cargo-deny 0.22.3
+
+- `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
+  `no-default-features`, `exclude-dev`, `exclude-unpublished` — there is no
+  `all-targets`.
+- `[licenses] private = { ignore = true }` exempts unpublished workspace
+  members, which is why the engine's own crates (no `license` field yet,
+  open question O12) pass the license policy.
+- `directories` → `dirs-sys` → `option-ext` is **MPL-2.0**; it is allowed
+  explicitly in `deny.toml` with a comment.
+
+## 6. Decisions and deviations to be aware of
+
+- **ADR 0001** — toolchain pin (1.100.1) and edition 2024.
+- **ADR 0002** — layers for the reserved crates: `gf_net` and `gf_script` are
+  L6 leaves, `gf_reflect` is L2 because `gf_world`'s reflection facade is its
+  only consumer. The layer table in architecture.md §4.3 was updated to match.
+- **Deviation (flagged for the author):** the layer rules now apply to
+  **dev-dependencies** too, which is stricter than the document's wording. It
+  means a lower-layer crate tested through `gf_testing` will need an ADR and
+  an exception entry. This was documented in architecture.md §4.3.
+- **Deviation:** the RNG is implemented in-tree (xoshiro256\*\* + SplitMix64)
+  rather than taken from `rand_xoshiro`, so determinism does not ride on a
+  third-party crate's release cadence. Recorded in `docs/deps.md` under
+  "Deliberately not taken".
+- **Note:** the engine's own licence is still undecided (open question O12).
+  The workspace crates deliberately carry no `license` field.
+
+## 7. First steps for the next session
+
+1. Ask the author whether the default branch has been renamed and the PRs
+   opened; watch CI on all three operating systems. Nothing else should be
+   assumed green until that has run.
+2. Keep this file updated as each slice lands: the branch table, the test
+   counts and the "next steps" list should reflect reality, not intention.
+3. Continue with M1.2b (the surface lifecycle), then M1.2c, M1.3, M1.4, M1.5.
+   Section 5 lists the API facts those slices depend on; re-check them against
+   the pinned versions' sources before relying on anything new.
