@@ -11,3 +11,6 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_core.workspace = true
+gf_platform.workspace = true
+tracing = "0.1.44"

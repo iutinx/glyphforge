@@ -22,6 +22,14 @@ rather than trusting this table.
 | `tracing-subscriber` | 0.3.23 | MIT | `gf_core` | Installs the global subscriber in `gf_core::logging` | Rolling our own formatter |
 | `uuid` | 1.29.3 | Apache-2.0 OR MIT | `gf_core` | Backs `AssetId`, so asset references survive renames and moves (architecture.md 11.1) | 128-bit integers without formatting (no standard textual form) |
 | `proptest` | 1.12.0 | MIT OR Apache-2.0 | `gf_core` (dev only) | Property tests for RNG streams, tick arithmetic and range invariants | `quickcheck` (less expressive); example-based tests only |
+| `winit` | 0.30.13 | Apache-2.0 | `gf_platform` | The window and the event loop. The standard Rust windowing crate, and the one whose raw-window-handle integration matches what the GPU layer needs | `tao` (winit's predecessor); `sdl2` (a C library); writing a backend per platform |
+| `directories` | 6.0.0 | MIT OR Apache-2.0 | `gf_platform` | Resolves user directories the way each platform expects (architecture.md 12.3) | Hand-rolled per-OS paths; `dirs-next` (older) |
+| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `gf_platform` | The window and display handle traits, which is how the window crosses the layer boundary without dragging a windowing library upward | The GPU library's own handle trait, which would tie the platform layer to the GPU |
+
+Transitive licences worth knowing: `directories` pulls `dirs-sys` and
+`option-ext`, the latter under MPL-2.0. That is OSI-approved and file-level
+copyleft, and it covers only the files of the crate that carries it, which the
+engine does not modify, so `deny.toml` allows it explicitly.
 
 Conventions that constrain future additions (architecture.md 4.5):
 
