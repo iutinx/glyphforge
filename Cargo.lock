@@ -666,6 +666,7 @@ version = "0.1.0"
 dependencies = [
  "naga",
  "pollster",
+ "raw-window-handle",
  "thiserror 2.0.21",
  "tracing",
  "wgpu",
@@ -1789,6 +1790,7 @@ name = "sandbox"
 version = "0.1.0"
 dependencies = [
  "gf_core",
+ "gf_gpu",
  "gf_platform",
  "tracing",
 ]

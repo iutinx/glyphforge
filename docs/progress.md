@@ -23,37 +23,41 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` + the GPU context slice | `gf_platform`: window, event loop, traits; `gf_gpu`: context and headless smoke test. The sandbox opens a real window |
+| `m1-platform` | `71e22a9` + the GPU context and surface slices | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, headless smoke test. The sandbox opens a real window and presents frames through it |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 
-### M1.2a, the GPU context slice
+### The GPU context and surface slices
 
 - `crates/gf_gpu/` — `config.rs` (`GpuBackend`, `GpuConfig`), `context.rs`
-  (`GpuContext`), `error.rs` (`GpuError`). Passes fmt, clippy `-D warnings`
-  and its own four tests, including a headless context that submits a command
-  buffer.
+  (`GpuContext`), `surface.rs` (`GpuSurface`, `PresentPolicy`,
+  `AcquireOutcome`, `SkipReason`), `error.rs` (`GpuError`). Passes fmt,
+  clippy `-D warnings` and its own fourteen tests, including a headless
+  context that submits a command buffer.
 - `.github/workflows/ci.yml` — the Linux test job installs
   `mesa-vulkan-drivers libvulkan1 vulkan-tools` so the GPU smoke test has a
   software Vulkan driver to talk to.
 - Dependency versions now all live in `[workspace.dependencies]`, and `wgpu`
   is configured there with default features off. The build confirms it: no
   `wasm-bindgen`, `web-sys` or `js-sys` appears anywhere in `gf_gpu`'s tree.
+- `gf_platform` gained `--minimise-after` and `--restore-after`, so the
+  minimise and restore paths can be checked from the command line instead of
+  by hand.
 
 ### Verification that passes right now
 
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 89 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 23 edges)"
+cargo test --workspace                                 # 99 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 25 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
-`gf_core` 42; `gf_platform` 25; `gf_gpu` 4.
+`gf_core` 42; `gf_platform` 25; `gf_gpu` 14.
 
-## 2. Blocked on the author (do this first)
+## 2. Blocked on the author (still open)
 
 CI has **never run** (0 workflow runs). The workflow triggers on pushes to
 `main` and on pull requests, and `main` does not exist.
@@ -73,6 +77,12 @@ curl -s "https://api.github.com/repos/iutinx/glyphforge/actions/runs?per_page=5"
 Windows behaviour is only verifiable this way; there is no Windows machine
 locally.
 
+**The author chose to defer this** (2026-12-07) and to keep building
+locally: the slices are additive, so a CI surprise later would not invalidate
+the work in between. Everything "green" in this document is therefore still
+green **only on macOS**, and that includes the determinism goldens. Nothing
+should be called cross-platform until the run above has happened.
+
 ## 3. What each piece proves
 
 - **`gf_cli layers`** — the layer table of architecture.md §4.3 enforced
@@ -91,16 +101,22 @@ locally.
 - **`gf_platform`** — the sandbox opens a real window: a 640×480 *logical*
   window reported as 1280×960 *physical* at scale factor 2.0, with resize,
   DPI, focus and minimise events logged, exiting 0.
+- **`gf_gpu::surface`** — the window's swap chain, end to end: created from
+  the platform's handle, configured as `Bgra8UnormSrgb` with vsync, resized
+  with the window, skipped entirely while the window is minimised, and
+  reconfigured when it comes back. The sandbox presents 60 frames a second
+  through it, stops drawing when the window is minimised, and starts again
+  when it is restored (`--minimise-after`, `--restore-after`).
 
-Nothing renders yet: no cell grid, no glyphs, no atlas, no surface. The
-window is blank. That is M1.3–M1.5.
+Nothing renders yet: no cell grid, no glyphs, no atlas. The window shows a
+cleared colour. That is M1.3–M1.5.
 
 ## 4. Remaining Milestone 1
 
 | Slice | Crate | Contents | Dependency direction |
 |---|---|---|---|
-| M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done, uncommitted** |
-| M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | L1 → `gf_core` |
+| M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done** |
+| M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | **done** |
 | M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | L1 |
 | M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | L2 → `gf_core` |
 | M1.4 | `gf_fontbake` | bakes R8 atlases, glyph tables and glyph descriptors per cell size; fonts (see below) | tool, L6 → `gf_cellgrid` |
@@ -179,6 +195,46 @@ versions' sources.
 - Used with **default features off** (`std`, `metal`, `dx12`, `vulkan`,
   `wgsl`, `naga-ir`): the defaults pull in webgpu and wasm-bindgen.
 
+### wgpu 31, surfaces (established in the M1.2b slice)
+
+These differ from older `wgpu` versions and cost the most time to establish.
+
+- `Instance::create_surface<'window>(target: impl Into<SurfaceTarget<'window>>)`
+  returns `Result<Surface<'window>, CreateSurfaceError>`. The surface
+  **borrows** the window handle for `'window`; a handle that is owned (an
+  `Arc` inside) gives a `'static` surface.
+- The handle type must be `Send + Sync`: `wgpu`'s own `WindowHandle` trait
+  requires `HasWindowHandle + WasmNotSendSync`, and on native
+  `WasmNotSendSync` means `Send + Sync`. `winit`'s window qualifies because
+  `objc2`'s `MainThreadBound<T>` is `Send + Sync` for any `T`.
+- `Surface::configure(&device, &config)` returns `()` and **panics** if
+  `config.width` or `config.height` is zero. A minimised window therefore
+  must never be configured — check the size first (this is why
+  `GpuSurface::resize` treats a zero size as "no drawable").
+- `Surface::get_current_texture()` returns an **enum**, not a `Result`:
+  `CurrentSurfaceTexture::{Success, Suboptimal, Timeout, Occluded, Outdated,
+  Lost, Validation}`. `Success` and `Suboptimal` carry the texture; the rest
+  do not.
+- `present` lives on the **queue**, not on the texture:
+  `Queue::present(surface_texture)`. A `SurfaceTexture` that is dropped
+  without being presented is discarded by `wgpu`.
+- `SurfaceConfiguration` is `wgt::SurfaceConfiguration<Vec<TextureFormat>>`
+  with nine fields: `usage`, `format`, `color_space`, `width`, `height`,
+  `present_mode`, `desired_maximum_frame_latency` (2 by default), `alpha_mode`
+  and `view_formats`. `Surface::get_default_config(adapter, w, h)` returns a
+  ready-made one, which is easier than listing the fields.
+- `SurfaceCapabilities` has `formats`, `format_capabilities`, `present_modes`,
+  `alpha_modes` and `usages`. `Fifo` is the only present mode every
+  platform supports; `Mailbox` is Windows-only in practice.
+- `SurfaceTexture` holds a public `texture: Texture` field; the view is made
+  with `texture.create_view(&TextureViewDescriptor::default())`.
+- `RenderPassDescriptor` has a `multiview_mask` field and
+  `RenderPassColorAttachment` has `depth_slice`; both must be given.
+- `wgpu::Color` components are `f64`.
+- `wgpu` re-exports the handle crate as `wgpu::rwh`, but `gf_gpu` depends on
+  `raw-window-handle` directly instead, so the traits it names are not at the
+  mercy of a re-export.
+
 ### raw-window-handle 0.6.2
 
 - `HasWindowHandle::window_handle(&self) -> Result<WindowHandle<'_>, HandleError>`
@@ -228,6 +284,18 @@ versions' sources.
    assumed green until that has run.
 2. Keep this file updated as each slice lands: the branch table, the test
    counts and the "next steps" list should reflect reality, not intention.
-3. Continue with M1.2b (the surface lifecycle), then M1.2c, M1.3, M1.4, M1.5.
-   Section 5 lists the API facts those slices depend on; re-check them against
-   the pinned versions' sources before relying on anything new.
+3. Continue with **M1.2c** (the shader library: `naga` validation with a
+   fail-soft fallback that keeps the previous pipeline, the pipeline cache,
+   and timestamp queries with a CPU fallback), then M1.3, M1.4, M1.5.
+   Section 5 lists the API facts those slices depend on; re-check them
+   against the pinned versions' sources before relying on anything new.
+4. Two things the M1.2b slice left open, on purpose:
+   - **The colour convention.** `GpuSurface::clear` takes linear RGBA, and
+     the surface format is sRGB. The packed cell colours (`fg`/`bg` in
+     `GpuCell`, M1.3) still have to decide between sRGB-encoded bytes and
+     linear values, and where that decision lives. Do it once, in one
+     place.
+   - **The present mode.** `PresentPolicy` is a parameter of
+     `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
+     lists `vsync` as a setting, so the policy will have to reach it
+     through the app layer in M2.

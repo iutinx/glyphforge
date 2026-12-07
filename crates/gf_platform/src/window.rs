@@ -98,6 +98,15 @@ pub trait PlatformWindow {
 
     /// Asks for a redraw.
     fn request_redraw(&self);
+
+    /// Minimises or restores the window.
+    fn set_minimized(&self, minimized: bool);
+
+    /// Whether the window is minimised right now.
+    ///
+    /// The window knows better than the event stream: the occlusion events
+    /// are not always in step with the window's own state.
+    fn is_minimized(&self) -> bool;
 }
 
 /// The live window.
@@ -151,6 +160,14 @@ impl PlatformWindow for NativeWindow {
 
     fn request_redraw(&self) {
         self.window.request_redraw();
+    }
+
+    fn set_minimized(&self, minimized: bool) {
+        self.window.set_minimized(minimized);
+    }
+
+    fn is_minimized(&self) -> bool {
+        self.window.is_minimized().unwrap_or(false)
     }
 }
 

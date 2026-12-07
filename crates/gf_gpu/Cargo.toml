@@ -13,6 +13,11 @@ workspace = true
 [dependencies]
 naga.workspace = true
 pollster.workspace = true
+# The window handle traits, which are how a window crosses into this layer
+# without either crate depending on the other (docs/architecture.md 4.3).
+# The version has to agree with the one `wgpu` uses, or the handles are
+# different traits and the surface cannot be made.
+raw-window-handle.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wgpu.workspace = true

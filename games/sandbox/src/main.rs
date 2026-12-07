@@ -1,18 +1,104 @@
 //! Development playground. Every engine feature gets exercised here before
 //! it is used by a real game.
 //!
-//! Milestone 1: opens a window through the platform layer and reports what
-//! the platform tells it, so window creation, resizing, DPI changes and
-//! input can be checked by hand.
+//! Milestone 1: opens a window through the platform layer, reports what the
+//! platform tells it, and presents a frame through the GPU layer, so window
+//! creation, resizing, DPI changes, input and the surface lifecycle can be
+//! checked by hand.
 
 use std::process::ExitCode;
 
 use gf_core::logging;
-use gf_platform::config::{PlatformConfig, USAGE};
+use gf_gpu::config::{GpuBackend, GpuConfig};
+use gf_gpu::{AcquireOutcome, GpuContext, GpuError, GpuSurface, PresentPolicy};
+use gf_platform::config::{BackendPreference, PlatformConfig, USAGE};
 use gf_platform::error::PlatformError;
 use gf_platform::events::WindowEvent;
 use gf_platform::fs::{PlatformFs, UserDirKind};
 use gf_platform::platform::{Flow, Platform};
+use gf_platform::window::{NativeWindowHandle, PlatformWindow};
+
+/// The GPU side of the sandbox: a context, and the window's surface.
+///
+/// The surface is kept separately from the context because a lost surface has
+/// to be recreated while the context lives on.
+struct Renderer {
+    context: GpuContext,
+    surface: Option<GpuSurface<'static>>,
+    /// How many frames have been presented.
+    frame: u32,
+}
+
+impl Renderer {
+    /// Creates the context and the first surface.
+    fn create(config: &GpuConfig, handle: NativeWindowHandle) -> Result<Self, GpuError> {
+        let context = GpuContext::new(config)?;
+        let surface = GpuSurface::create(&context, handle, PresentPolicy::default())?;
+        tracing::info!(
+            format = ?surface.format(),
+            present_mode = ?surface.present_mode(),
+            "surface ready"
+        );
+        Ok(Self {
+            context,
+            surface: Some(surface),
+            frame: 0,
+        })
+    }
+
+    /// Recreates the surface after it was lost.
+    fn recreate(&mut self, handle: NativeWindowHandle) -> Result<(), GpuError> {
+        let surface = GpuSurface::create(&self.context, handle, PresentPolicy::default())?;
+        tracing::info!(
+            format = ?surface.format(),
+            present_mode = ?surface.present_mode(),
+            "surface recreated"
+        );
+        self.surface = Some(surface);
+        Ok(())
+    }
+
+    /// Draws and presents one frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the surface was lost and has to be recreated.
+    fn draw(&mut self, size: (u32, u32), minimized: bool) -> Result<(), GpuError> {
+        let Some(surface) = self.surface.as_mut() else {
+            return Ok(());
+        };
+
+        if minimized {
+            // A minimised window has no drawable, so nothing is drawn until
+            // it comes back.
+            surface.resize(0, 0);
+            tracing::info!("the window has no drawable: no frame is drawn");
+            return Ok(());
+        }
+        surface.resize(size.0, size.1);
+
+        match surface.acquire() {
+            Ok(AcquireOutcome::Ready | AcquireOutcome::Suboptimal) => {}
+            Ok(AcquireOutcome::Skipped(reason)) => {
+                tracing::debug!(?reason, "frame skipped");
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
+
+        // The colour walks through the spectrum over a second, so the window
+        // shows that frames are really being presented.
+        let step = u8::try_from(self.frame % 120).unwrap_or(0);
+        let fade = f32::from(step) / 120.0;
+        surface.clear([0.05 + 0.30 * fade, 0.08, 0.30 - 0.20 * fade, 1.0]);
+        surface.present();
+        self.frame += 1;
+        if self.frame.is_multiple_of(60) {
+            tracing::info!(frames = self.frame, "frames presented");
+        }
+        Ok(())
+    }
+}
 
 fn main() -> ExitCode {
     logging::init("info");
@@ -29,6 +115,16 @@ fn main() -> ExitCode {
         }
     };
 
+    // The platform records the GPU preferences; the GPU layer acts on them.
+    let gpu_config = GpuConfig {
+        backend: backend(config.backend),
+        adapter_filter: config.adapter.clone(),
+        // The playground is a development tool, so the driver's own checks
+        // are worth having on.
+        debug: true,
+        ..GpuConfig::default()
+    };
+
     let platform = match Platform::new(config) {
         Ok(platform) => platform,
         Err(error) => {
@@ -36,6 +132,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    let mut renderer: Option<Renderer> = None;
 
     let result = platform.run(|event, context| {
         match event {
@@ -62,6 +160,50 @@ fn main() -> ExitCode {
             tracing::debug!(?input, "input");
         }
 
+        let state = *context.state();
+        let handle = context.window().and_then(PlatformWindow::handle);
+
+        // The window only exists once the platform has resumed, so the GPU
+        // side is built on the first event that carries a handle.
+        if renderer.is_none()
+            && let Some(handle) = handle.clone()
+        {
+            match Renderer::create(&gpu_config, handle) {
+                Ok(created) => renderer = Some(created),
+                Err(error) => {
+                    tracing::error!(%error, "could not start the GPU");
+                    return Flow::Exit;
+                }
+            }
+        }
+
+        if let Some(renderer) = renderer.as_mut() {
+            let result = renderer.draw(state.size, state.minimized);
+            match result {
+                Ok(()) => {}
+                Err(GpuError::SurfaceLost) => {
+                    // The surface has to be built again from a fresh handle.
+                    tracing::warn!("the surface was lost; it will be recreated");
+                    renderer.surface = None;
+                }
+                Err(error) => tracing::error!(%error, "could not draw a frame"),
+            }
+        }
+
+        // A surface that was lost is rebuilt before the next frame.
+        if let (Some(renderer), Some(handle)) = (renderer.as_mut(), handle)
+            && renderer.surface.is_none()
+            && let Err(error) = renderer.recreate(handle)
+        {
+            tracing::error!(%error, "could not recreate the surface");
+        }
+
+        // Ask for the next frame. A minimised window is left alone: there is
+        // nothing to draw, and asking would spin the CPU for no reason.
+        if !state.minimized {
+            context.request_redraw();
+        }
+
         Flow::Wait
     });
 
@@ -71,6 +213,16 @@ fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+/// Translates the platform's backend preference into the GPU layer's.
+fn backend(preference: BackendPreference) -> GpuBackend {
+    match preference {
+        BackendPreference::Auto => GpuBackend::Auto,
+        BackendPreference::Metal => GpuBackend::Metal,
+        BackendPreference::Dx12 => GpuBackend::Dx12,
+        BackendPreference::Vulkan => GpuBackend::Vulkan,
+    }
 }
 
 /// Where the engine would keep its user data. Printed on request so the

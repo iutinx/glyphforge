@@ -94,6 +94,14 @@ impl Platform {
         F: FnMut(WindowEvent, &mut PlatformContext<'_>) -> Flow,
     {
         let deadline = self.config.exit_after.map(|after| Instant::now() + after);
+        let minimise_deadline = self
+            .config
+            .minimise_after
+            .map(|after| Instant::now() + after);
+        let restore_deadline = self
+            .config
+            .restore_after
+            .map(|after| Instant::now() + after);
 
         let event_loop = EventLoop::new()?;
         let mut app = PlatformApp {
@@ -106,6 +114,9 @@ impl Platform {
             dirs: self.dirs,
             config: self.config,
             deadline,
+            minimise_deadline,
+            restore_deadline,
+            minimised: false,
             redraw_requested: false,
         };
 
@@ -125,6 +136,13 @@ struct PlatformApp<F> {
     dirs: Option<UserDirs>,
     config: PlatformConfig,
     deadline: Option<Instant>,
+    minimise_deadline: Option<Instant>,
+    restore_deadline: Option<Instant>,
+    /// Whether the platform asked the window to minimise.
+    ///
+    /// The operating system reports the change a moment later, and until it
+    /// does the window has no drawable, so the state is kept here as well.
+    minimised: bool,
     redraw_requested: bool,
 }
 
@@ -167,6 +185,20 @@ where
         if let Some(native) = self.window.as_ref() {
             self.state = native.state();
         }
+        if matches!(ours, WindowEvent::Restored) {
+            // A restored event also arrives when the window merely becomes
+            // visible again, so the window's own state decides whether it
+            // really came back.
+            let still_minimised = self.window.as_ref().is_some_and(NativeWindow::is_minimized);
+            if !still_minimised {
+                self.minimised = false;
+            }
+        }
+        // The platform asked for the minimise and the window may not have
+        // reported it yet: until it is restored, the state stays minimised.
+        if self.minimised {
+            self.state.minimized = true;
+        }
 
         let flow = {
             let mut context = PlatformContext {
@@ -192,6 +224,44 @@ where
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A smoke run can minimise the window, which is how the path a
+        // minimised window takes through the engine is checked.
+        if let Some(deadline) = self.minimise_deadline
+            && !self.minimised
+            && Instant::now() >= deadline
+        {
+            self.minimised = true;
+            self.state.minimized = true;
+            if let Some(native) = self.window.as_ref() {
+                native.set_minimized(true);
+            }
+            tracing::info!("window minimised");
+            // The smoke run happens once.
+            self.minimise_deadline = None;
+            // The application learns about the new state from the event
+            // stream, so it is given a turn.
+            self.redraw_requested = true;
+        }
+
+        // And the way back, which is the path a restored window takes
+        // through the engine.
+        if let Some(deadline) = self.restore_deadline
+            && self.minimised
+            && Instant::now() >= deadline
+        {
+            self.minimised = false;
+            self.state.minimized = false;
+            if let Some(native) = self.window.as_ref() {
+                native.set_minimized(false);
+            }
+            tracing::info!("window restored");
+            // The smoke run happens once.
+            self.restore_deadline = None;
+            // The application learns about the new state from the event
+            // stream, so it is given a turn.
+            self.redraw_requested = true;
+        }
+
         if self.redraw_requested {
             self.redraw_requested = false;
             if let Some(native) = self.window.as_ref() {

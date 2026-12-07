@@ -24,7 +24,7 @@ rather than trusting this table.
 | `proptest` | 1.12.0 | MIT OR Apache-2.0 | `gf_core` (dev only) | Property tests for RNG streams, tick arithmetic and range invariants | `quickcheck` (less expressive); example-based tests only |
 | `winit` | 0.30.13 | Apache-2.0 | `gf_platform` | The window and the event loop. The standard Rust windowing crate, and the one whose raw-window-handle integration matches what the GPU layer needs | `tao` (winit's predecessor); `sdl2` (a C library); writing a backend per platform |
 | `directories` | 6.0.0 | MIT OR Apache-2.0 | `gf_platform` | Resolves user directories the way each platform expects (architecture.md 12.3) | Hand-rolled per-OS paths; `dirs-next` (older) |
-| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `gf_platform` | The window and display handle traits, which is how the window crosses the layer boundary without dragging a windowing library upward | The GPU library's own handle trait, which would tie the platform layer to the GPU |
+| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `gf_platform`, `gf_gpu` | The window and display handle traits, which is how the window crosses the layer boundary without dragging a windowing library upward | The GPU library's own handle trait, which would tie the platform layer to the GPU |
 | `wgpu` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The GPU API: instance, adapter, device, queue, surfaces, pipelines. One codebase for Metal, DX12 and Vulkan (architecture.md 4.2) | `gfx-hal` (lower level, much more work); a native API per platform |
 | `naga` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | Validates WGSL before a pipeline is built, so a bad shader fails with a message instead of a wrong picture (architecture.md 8.9) | Relying only on the error from pipeline creation, which arrives later and less specifically; `wgpu`'s own `naga` re-export, which the crate does not depend on |
 | `pollster` | 1.0.3 | MIT OR Apache-2.0 | `gf_gpu` | Blocks on the asynchronous adapter and device requests from the main thread, where the event loop lives | An async runtime, which the windowing and GPU layers do not want |
@@ -83,6 +83,15 @@ the architecture document.
   A mismatched `wgpu` version makes `egui_wgpu`'s types incompatible with the
   engine's (architecture.md 13.3). Record the tested matrix here when the
   editor lands (milestone 7).
+
+- **`wgpu` + `naga` + `raw-window-handle`** must agree on their versions.
+  `wgpu` 31.0.1 uses `raw-window-handle` 0.6.2 and `naga` 31.0.1. The handle
+  traits have to be the *same* traits on both sides of the boundary: if
+  `gf_platform` and `gf_gpu` resolved different `raw-window-handle` versions,
+  the window handle would satisfy no trait `wgpu` knows about and no surface
+  could be created. The version is checked by the compiler, not at runtime,
+  but a mismatch is still a build failure to diagnose — so upgrade the set
+  together.
 
 ## Policy enforcement
 

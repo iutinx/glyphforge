@@ -22,6 +22,10 @@ pub enum GpuError {
     #[error("no adapter matched the requested preferences")]
     NoMatchingAdapter,
 
+    /// The adapter cannot present to this surface.
+    #[error("the surface is not supported by this adapter")]
+    UnsupportedSurface,
+
     /// A shader did not compile or validate.
     #[error("shader validation failed: {0}")]
     ShaderValidation(String),

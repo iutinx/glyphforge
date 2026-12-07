@@ -13,5 +13,8 @@
 pub mod config;
 pub mod context;
 pub mod error;
+pub mod surface;
 
+pub use context::GpuContext;
 pub use error::{GpuError, Result};
+pub use surface::{AcquireOutcome, GpuSurface, PresentPolicy, SkipReason};

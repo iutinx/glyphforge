@@ -17,6 +17,7 @@ anyhow = "1.0.105"
 cargo_metadata = "0.23.1"
 directories = "6.0.0"
 gf_core = { path = "crates/gf_core", version = "0.1.0" }
+gf_gpu = { path = "crates/gf_gpu", version = "0.1.0" }
 gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
 # `libm` makes glam prefer the pure-Rust math library over std, which keeps
 # its transcendental functions deterministic across platforms.

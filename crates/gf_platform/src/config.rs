@@ -21,6 +21,8 @@ Options:
   --backend <name>      auto | metal | dx12 | vulkan
   --adapter <name>      Prefer an adapter whose name contains this text
   --exit-after <secs>   Quit automatically after this many seconds
+  --minimise-after <secs>  Minimise the window after this many seconds
+  --restore-after <secs>   Restore the window after this many seconds
   -h, --help            Show this message";
 
 /// Which GPU backend to ask for.
@@ -120,6 +122,12 @@ pub struct PlatformConfig {
     pub adapter: Option<String>,
     /// Quit automatically after this long. Used by smoke runs.
     pub exit_after: Option<Duration>,
+    /// Minimise the window after this long. Used by smoke runs, to exercise
+    /// the path a minimised window takes through the engine.
+    pub minimise_after: Option<Duration>,
+    /// Restore the window after this long. Used by smoke runs, to exercise
+    /// the path back from a minimised window.
+    pub restore_after: Option<Duration>,
     /// Application name, used to resolve user directories.
     pub app_name: String,
 }
@@ -134,6 +142,8 @@ impl Default for PlatformConfig {
             backend: BackendPreference::Auto,
             adapter: None,
             exit_after: None,
+            minimise_after: None,
+            restore_after: None,
             app_name: "Glyphforge".to_string(),
         }
     }
@@ -166,6 +176,14 @@ impl PlatformConfig {
                 "--exit-after" => {
                     let seconds: u32 = number(&mut args, "--exit-after")?;
                     config.exit_after = Some(Duration::from_secs(u64::from(seconds)));
+                }
+                "--minimise-after" => {
+                    let seconds: u32 = number(&mut args, "--minimise-after")?;
+                    config.minimise_after = Some(Duration::from_secs(u64::from(seconds)));
+                }
+                "--restore-after" => {
+                    let seconds: u32 = number(&mut args, "--restore-after")?;
+                    config.restore_after = Some(Duration::from_secs(u64::from(seconds)));
                 }
                 "-h" | "--help" => return Err(PlatformError::HelpRequested),
                 other => {
@@ -230,6 +248,8 @@ mod tests {
         assert_eq!(config.backend, BackendPreference::Auto);
         assert!(config.adapter.is_none());
         assert!(config.exit_after.is_none());
+        assert!(config.minimise_after.is_none());
+        assert!(config.restore_after.is_none());
     }
 
     #[test]
@@ -249,6 +269,10 @@ mod tests {
             "Apple M",
             "--exit-after",
             "3",
+            "--minimise-after",
+            "1",
+            "--restore-after",
+            "2",
         ])
         .expect("valid arguments");
 
@@ -259,6 +283,8 @@ mod tests {
         assert_eq!(config.backend, BackendPreference::Metal);
         assert_eq!(config.adapter.as_deref(), Some("Apple M"));
         assert_eq!(config.exit_after, Some(Duration::from_secs(3)));
+        assert_eq!(config.minimise_after, Some(Duration::from_secs(1)));
+        assert_eq!(config.restore_after, Some(Duration::from_secs(2)));
     }
 
     #[test]
