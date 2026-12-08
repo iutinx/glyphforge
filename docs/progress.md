@@ -23,7 +23,7 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), + the pipeline path | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test. The sandbox opens a real window and presents frames through it |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 
