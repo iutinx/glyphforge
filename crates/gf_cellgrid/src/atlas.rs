@@ -9,6 +9,13 @@ use std::collections::BTreeMap;
 use gf_core::glam::UVec2;
 use serde::{Deserialize, Serialize};
 
+/// The version of the atlas file format.
+///
+/// The version is in the file, so that a file from an older bake can be
+/// recognised and refused rather than misread
+/// (docs/architecture.md 19.4).
+pub const ATLAS_FILE_VERSION: u32 = 1;
+
 /// The layout of a baked atlas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtlasDesc {
@@ -139,6 +146,31 @@ impl GlyphTable {
     }
 }
 
+/// An atlas as it is written to disk.
+///
+/// The file is written by `gf_fontbake` and read by the app layer. It
+/// names the image and the descriptor blob that go with it, so that a
+/// bundle is the three files and one description.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtlasFile {
+    /// The version of the format.
+    pub version: u32,
+    /// The size of one cell, in pixels.
+    pub cell_px: UVec2,
+    /// Which weight the atlas is: `regular` or `bold`.
+    pub weight: String,
+    /// The layout of the atlas image.
+    pub atlas: AtlasDesc,
+    /// The characters and where they are in the atlas.
+    pub table: GlyphTable,
+    /// The image file, next to this one.
+    pub image: String,
+    /// The descriptor file, next to this one.
+    pub descriptors: String,
+    /// How many glyphs came from the fallback font.
+    pub fallback_glyphs: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +225,23 @@ mod tests {
             "the ninth is on the next row"
         );
         assert_eq!(atlas.position(12), None, "there is no thirteenth glyph");
+    }
+
+    #[test]
+    fn an_atlas_file_carries_its_version() {
+        // The version is what tells an old file from a new one.
+        let file = AtlasFile {
+            version: ATLAS_FILE_VERSION,
+            cell_px: UVec2::new(6, 12),
+            weight: "regular".to_owned(),
+            atlas: AtlasDesc::grid(UVec2::new(6, 12), UVec2::new(30, 48), 5),
+            table: GlyphTable::new(),
+            image: "atlas_regular.png".to_owned(),
+            descriptors: "desc_regular.bin".to_owned(),
+            fallback_glyphs: 0,
+        };
+
+        assert_eq!(file.version, ATLAS_FILE_VERSION);
+        assert_eq!(file.cell_px, UVec2::new(6, 12));
     }
 }

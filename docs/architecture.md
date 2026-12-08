@@ -102,7 +102,7 @@ Status values: **Accepted** (settled), **Proposed** (default unless challenged),
 | D12 | Sim: **fixed timestep, deterministic, headless-capable** | Accepted | Tests, replays, future server | n/a |
 | D13 | Data formats: **RON** (authoring) -> packed **binary** (release), all versioned | Proposed | Human-editable plus fast load | Format pain |
 | D14 | Layout engine for game UI: evaluate **taffy** vs custom integer-cell layout | Open | Cells are integers; flex semantics are valuable | Spike S4 |
-| D15 | Font atlas: **bitmap atlas per cell size**, optional SDF mode | Proposed | Crisp glyphs at integer sizes | Smooth scaling needed |
+| D15 | Font atlas: **bitmap atlas per cell size**, optional SDF mode | Accepted (ADR 0003) | Crisp glyphs at integer sizes | Smooth scaling needed |
 | D16 | Reflection for inspector: **bevy_reflect standalone** vs custom derive | Open | Editor needs generic component UI | Before editor stage 2 |
 | D17 | Audio: **kira** (on cpal) | Proposed | Mixer, tweens, spatial | Audio needs outgrow it |
 | D18 | Golden-image tests compare **cell buffers**, not pixels | Accepted | GPU-independent, exact | n/a |

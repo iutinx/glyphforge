@@ -20,10 +20,15 @@ pub trait GlyphCoverage {
     /// The size of one cell, in pixels.
     fn cell_px(&self) -> UVec2;
 
-    /// The coverage of one glyph, one byte per pixel of the cell.
+    /// The coverage of one pixel of a glyph.
+    ///
+    /// The pixels of a glyph are not together in a baked atlas: the
+    /// atlas is a grid of cells, because that is how the GPU reads it
+    /// (docs/architecture.md appendix B), so the pixels of a glyph are
+    /// a row apart. The rasteriser asks for them one at a time.
     ///
     /// `None` when the atlas has no such glyph, which is drawn as nothing.
-    fn coverage(&self, glyph: u32) -> Option<&[u8]>;
+    fn coverage_at(&self, glyph: u32, x: u32, y: u32) -> Option<u8>;
 }
 
 /// An image of RGBA8 pixels.
@@ -111,15 +116,9 @@ pub fn rasterize(buffer: &CellBuffer, atlas: &impl GlyphCoverage) -> RgbaImage {
                 (cell.bg, cell.fg)
             };
 
-            let coverage = atlas.coverage(cell.glyph);
             for local_y in 0..cell_px.y {
                 for local_x in 0..cell_px.x {
-                    let value = coverage
-                        .and_then(|bitmap| {
-                            let index = local_y as usize * cell_px.x as usize + local_x as usize;
-                            bitmap.get(index).copied()
-                        })
-                        .unwrap_or(0);
+                    let value = atlas.coverage_at(cell.glyph, local_x, local_y).unwrap_or(0);
                     let alpha = f32::from(value) / 255.0;
                     let colour = Rgba8::blend_over(background, foreground, alpha);
                     image.set_pixel(x * cell_px.x + local_x, y * cell_px.y + local_y, colour);
@@ -136,7 +135,8 @@ mod tests {
     use super::*;
     use crate::cell::Cell;
 
-    /// An atlas with one glyph: a half covered cell.
+    /// An atlas with one glyph: a cell covered on three of its four pixels,
+    /// one of them half covered.
     struct HalfAtlas;
 
     impl GlyphCoverage for HalfAtlas {
@@ -144,11 +144,13 @@ mod tests {
             UVec2::new(2, 2)
         }
 
-        fn coverage(&self, glyph: u32) -> Option<&[u8]> {
-            match glyph {
-                1 => Some(&[0, 255, 0, 255]),
-                _ => None,
+        fn coverage_at(&self, glyph: u32, x: u32, y: u32) -> Option<u8> {
+            if glyph != 1 {
+                return None;
             }
+            let bitmap = [0_u8, 255, 128, 255];
+            let index = usize::try_from(y * 2 + x).ok()?;
+            bitmap.get(index).copied()
         }
     }
 
@@ -226,9 +228,9 @@ mod tests {
 
     #[test]
     fn the_blend_is_in_linear_light() {
-        // Half coverage between black and white: in linear light the result
-        // is darker than the middle of the sRGB range, because the sRGB
-        // middle is brighter than the linear middle.
+        // Half coverage between black and white is 188, not 128: the linear
+        // middle is brighter than the sRGB middle, because the sRGB transfer
+        // function lifts the dark end (see color.rs).
         let mut buffer = CellBuffer::new(1, 1);
         buffer.set_cell(
             0,
@@ -243,9 +245,9 @@ mod tests {
 
         let image = rasterize(&buffer, &HalfAtlas);
         let half = image.pixel(0, 1).expect("the pixel is there");
-        assert!(
-            half.r < 128,
-            "half coverage in linear light is below the middle: {half:?}"
+        assert_eq!(
+            half.r, 188,
+            "half coverage in linear light is brighter than the middle of the sRGB range"
         );
     }
 }

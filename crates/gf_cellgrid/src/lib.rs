@@ -30,7 +30,7 @@ pub mod raster;
 pub mod snapshot;
 pub mod tables;
 
-pub use atlas::{AtlasDesc, GlyphEntry, GlyphTable};
+pub use atlas::{ATLAS_FILE_VERSION, AtlasDesc, AtlasFile, GlyphEntry, GlyphTable};
 pub use buffer::CellBuffer;
 pub use cell::{CELL_FIELDS, Cell, CellFlags, GpuCell};
 pub use color::Rgba8;

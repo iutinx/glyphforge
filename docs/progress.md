@@ -51,13 +51,14 @@ The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 175 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 31 edges)"
+cargo test --workspace                                 # 214 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 44 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
-`gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 59.
+`gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 60;
+`gf_fontbake` 31 unit + 7 command line.
 
 ## 2. Blocked on the author (still open)
 
@@ -123,11 +124,30 @@ should be called cross-platform until the run above has happened.
   written down once and the WGSL mirror is generated from it, and the
   colours are packed sRGB with red in the low byte. The buffer is bounds
   safe, the rasteriser draws it to pixels in linear light, and the text
-  snapshot writes it out as characters. The sandbox prints a framed picture
-  of it — the engine's first glyphs, with no GPU involved.
+  snapshot writes it out as characters.
+- **`gf_fontbake`** — the fonts and the baker. Iosevka Term and Unifont
+  are bundled, and the baker draws them into coverage atlases of four
+  cell sizes and two weights, writes the glyph tables beside them, and
+  writes the shape features of every glyph as the plain bytes the GPU
+  uploads. The bake is deterministic, and the goldens in the baker hold
+  it to that.
+- **The sandbox draws a real picture.** The baked atlas is loaded, the
+  demo picture is drawn with it through the CPU rasteriser, and the
+  result is a PNG that reads as text:
 
-Nothing renders yet: no glyph atlas, so the window still shows a cleared
-colour. That is M1.4 and M1.5.
+  ```text
+  ╔══════════════════════════════════════╗
+  ║ Glyphforge cell grid                 ║
+  ║ 16 bytes per cell, one glyph         ║
+  ║ Iosevka Term, with Unifont behind it ║
+  ║ ▀▄█▓▒░ ⠿⠟                            ║
+  ╚══════════════════════════════════════╝
+  ```
+
+  `cargo run -p sandbox -- --png out.png` writes it as an image.
+
+Nothing reaches the screen yet: the window still shows a cleared colour,
+because no pass draws the cells. That is M1.5.
 
 ## 4. Remaining Milestone 1
 
@@ -136,10 +156,8 @@ colour. That is M1.4 and M1.5.
 | M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done** |
 | M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | **done** |
 | M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | **done** |
-| M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | **done** |
-| M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | L1 |
-| M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | L2 → `gf_core` |
-| M1.4 | `gf_fontbake` | bakes R8 atlases, glyph tables and glyph descriptors per cell size; fonts (see below) | tool, L6 → `gf_cellgrid` |
+| M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | **done** (L2 → `gf_core`) |
+| M1.4 | `gf_fontbake` | the fonts, the baker, the R8 atlases, the glyph tables and the glyph descriptors per cell size and weight; the sandbox draws the demo with the baked atlas | **done** (tool, L6 → `gf_cellgrid`) |
 | M1.5 | `gf_render` | cell buffer + atlas upload, one fullscreen draw (appendix B), layer uniforms, GPU timing HUD as cells | L4 → `gf_gpu`, `gf_cellgrid` |
 | M1.6 | CI + polish | resize/DPI checks, perf measurement, docs | — |
 
@@ -152,19 +170,27 @@ Then: spikes **S1** (does the glyphize look reach reference quality?), **S8**
 **S3** (UI readability over a busy world) — before M3/M4. Then M2 (app model,
 sim, assets, input).
 
-### Fonts (decided, not yet downloaded)
+### Fonts (bundled and baked)
 
-- **Iosevka** — primary, SIL OFL 1.1 (confirmed).
-- **GNU Unifont** — fallback for box drawing, block elements, braille and
-  symbols. Dual-licensed SIL OFL 1.1 + GPLv2+ with font-embedding exception
-  (confirmed); the `.otf` is about 5 MB.
-- Bundle both **unmodified** in `assets/fonts/` with a `LICENSES.md`
-  recording version, licence and SHA-256. Fetch a single Iosevka TTF
-  variant — the family TTC packages run 50–54 MB each.
-- Bake targets: world 6×12 and 12×24, UI 10×20 and 20×40; regular **and**
-  bold (the `GpuCell` `BOLD` flag needs an alternate atlas); glyph descriptors
-  (4×8 coverage, mean, orientation) because spike S1's shape-matching mode
-  needs them.
+- **Iosevka Term 34.9.2** — primary, SIL OFL 1.1. The *Term* family: its
+  glyphs are half an em wide, so a cell of six pixels holds a glyph of six
+  pixels. The unhinted package is the one bundled, because the baker
+  draws the outlines itself and never uses the hints of the font.
+- **GNU Unifont 18.0.02** — fallback, dual-licensed SIL OFL 1.1 and
+  GPLv2+ with the font embedding exception. 18.x ships **OTF**, not TTF.
+- Both are in `assets/fonts/`, unmodified, with `LICENSES.md` (version,
+  licence, source, SHA-256) and the licence texts beside them.
+- The Iosevka release has **no single-file assets**: the smallest package
+  is `PkgTTF-Unhinted-IosevkaTerm-34.9.2.zip` at 123 MB (the TTC packages
+  are 144 MB, the hinted ones 178 MB). The zip is fetched once, its hash
+  checked against the one Iosevka publishes, and only the two faces are
+  kept — 17 MB in the repository.
+- Baked: 6×12, 12×24, 10×20 and 20×40, regular and bold — eight atlases
+  of 592 glyphs, plus the glyph tables and the descriptors. The bake is
+  deterministic, and `--check` says so when the files on disk are not
+  what the baker would write.
+- Only one character came from the fallback font: U+2800, the blank
+  braille pattern. Iosevka has everything else the manifest asks for.
 
 ## 5. API facts verified in this session (do not rediscover them)
 
@@ -335,6 +361,52 @@ These differ from older `wgpu` versions and cost the most time to establish.
 - `std::mem::offset_of!` is the way to check the offsets of a `repr(C)`
   struct without unsafe.
 
+### ab_glyph 0.2.32
+
+- **`PxScale` does not mean what it looks like.** The horizontal scale is
+  pixels per **em**, and the vertical scale is pixels per **height of the
+  font** (the ascender plus the descender). Those are different numbers:
+  Iosevka Term's height is 1250 units and its em is 1000, so
+  `PxScale::from(12.0)` draws the glyphs **squashed to 80%**. The baker
+  builds the scale itself, `PxScale { x: per_unit * units_per_em, y:
+  per_unit * height }`, so the glyphs keep their shape.
+- **`OutlinedGlyph::draw` draws the glyph in its own box.** The position
+  of the glyph cancels out: the callback's `(0, 0)` is the top left of
+  the *ink*, not of the cell. The box has to be placed in the cell by
+  hand, using the bounds of the outline.
+- **`Outline.bounds` is already turned the right way up**: `min.y` is the
+  top of the ink (the font's `y_max`) and `max.y` is the bottom. The
+  baseline of the font is at the height zero.
+- `Font::outline(id)` gives the outline in font units, which is what the
+  placement is worked out from. `Font::outline_glyph` gives the same
+  outline, scaled and positioned.
+- The first glyph of a font is the one for a character it does not have,
+  so `font.glyph_id(ch) != GlyphId(0)` is how a character is asked for.
+
+### the atlas layout
+
+- The atlas is a **grid of cells**, because that is how the GPU reads it
+  (architecture.md appendix B): the glyph at index *n* is at
+  `(n % cols, n / cols)`, and the pixels of a glyph are **a row apart**,
+  not together. A baked atlas therefore cannot hand out a glyph's
+  coverage as one block, which is why the trait the rasteriser reads
+  coverage through asks for **one pixel at a time**
+  (`GlyphCoverage::coverage_at`).
+- The bake puts the tile of a glyph where `AtlasDesc::position` says, and
+  the loader reads it back with the width of the atlas as the stride.
+
+### the fonts
+
+- Iosevka Term: em 1000, ascender 965, descender 285 — a line box of
+  1250, a quarter taller than the em. A cell of one em has to cut
+  something, so the baker centres the line box in the cell and cuts the
+  top and the bottom equally.
+- The advance is 500 units, half the em, so a cell of six pixels is
+  exactly one glyph wide.
+- Unifont 18.x is an **OTF** built from the bitmaps of the font, and it
+  has the drawing characters Iosevka lacks — here, only U+2800, the
+  blank braille pattern, was needed.
+
 ### raw-window-handle 0.6.2
 
 - `HasWindowHandle::window_handle(&self) -> Result<WindowHandle<'_>, HandleError>`
@@ -384,13 +456,22 @@ These differ from older `wgpu` versions and cost the most time to establish.
    assumed green until that has run.
 2. Keep this file updated as each slice lands: the branch table, the test
    counts and the "next steps" list should reflect reality, not intention.
-3. Continue with **M1.3** (`gf_cellgrid`: `Cell`, `GpuCell` as 16 bytes with
-   `repr(C)`, `CellBuffer`, `CellLayerDesc`, the glyph set and atlas types,
-   the layout test with WGSL parity from one source, and the CPU rasteriser),
-   then M1.4, M1.5, M1.6.
+3. Continue with **M1.5** (`gf_render`: upload the cell buffer and the atlas,
+   one fullscreen draw, the layer uniforms, the timing HUD as cells), then
+   M1.6 (CI and polish).
    Section 5 lists the API facts those slices depend on; re-check them
    against the pinned versions' sources before relying on anything new.
-4. Three things the M1.2b, M1.2c and M1.3 slices left open, on purpose:
+4. The M1.5 present pass has to answer two questions the CPU rasteriser
+   already answers:
+   - **Where the sRGB to linear conversion happens.** The cells hold
+     sRGB bytes and the blend is in linear light (8.9). The rasteriser
+     decodes, mixes and encodes; the shader must do the same, and the
+     parity test between them is what proves it.
+   - **The atlas sampling.** The atlas is a grid of cells, so the shader
+     computes the cell from the pixel, works out the glyph's tile and
+     samples the coverage (appendix B). The coverage is one byte per
+     pixel, so the texture is `R8Unorm` and the sampler is nearest.
+5. Things the earlier slices left open, on purpose:
    - **The present mode.** `PresentPolicy` is a parameter of
      `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
      lists `vsync` as a setting, so the policy will have to reach it
@@ -409,3 +490,10 @@ These differ from older `wgpu` versions and cost the most time to establish.
      the shaders do the sRGB to linear conversion — the present pass in
      M1.5 writes it, and the CPU rasteriser is the reference it is checked
      against.
+6. **The atlas loader in the sandbox is temporary.** `games/sandbox/src/atlas.rs`
+   reads the three files of an atlas by hand. The asset layer of M2
+   (`gf_assets`) replaces it; the file format itself — `gf_cellgrid::AtlasFile`,
+   with its version — is the part that stays.
+7. **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
+   blocks of characters the bake draws. When the asset layer arrives, that
+   list becomes a file, and the baker reads it.

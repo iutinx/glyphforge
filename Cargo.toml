@@ -13,6 +13,8 @@ repository = "https://github.com/iutinx/glyphforge"
 # in docs/deps.md (name, version, license, why, alternatives) per the
 # definition of done in docs/architecture.md section 19.4.
 [workspace.dependencies]
+# Font rasterising, offline: the glyphs are baked once, not at runtime.
+ab_glyph = "0.2.32"
 anyhow = "1.0.105"
 # Pod casting, so a cell can be uploaded to the GPU as it is.
 bytemuck = { version = "1.25.2", features = ["derive"] }
@@ -28,9 +30,13 @@ gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
 glam = { version = "0.34.3", features = ["libm", "serde"] }
 libm = "0.2.16"
 naga = "31.0.1"
+# The atlas images: PNG in and PNG out.
+png = "0.18.1"
 pollster = "1.0.3"
 proptest = "1.12.0"
 raw-window-handle = "0.6.2"
+# The asset file format: RON, the format the data files use.
+ron = "0.12.3"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"

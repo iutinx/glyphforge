@@ -5,13 +5,17 @@
 //! platform tells it, and presents a frame through the GPU layer, so window
 //! creation, resizing, DPI changes, input and the surface lifecycle can be
 //! checked by hand.
+//!
+//! It also draws the demo picture with the baked atlas on the CPU, so the
+//! path from the font to the pixels can be looked at.
 
+mod atlas;
+mod demo;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use gf_cellgrid::atlas::{GlyphEntry, GlyphTable};
-use gf_cellgrid::buffer::CellBuffer;
-use gf_cellgrid::cell::Cell;
-use gf_cellgrid::color::Rgba8;
+use gf_cellgrid::raster::rasterize;
 use gf_cellgrid::snapshot::to_text;
 use gf_core::logging;
 use gf_gpu::config::{GpuBackend, GpuConfig};
@@ -22,6 +26,11 @@ use gf_platform::events::WindowEvent;
 use gf_platform::fs::{PlatformFs, UserDirKind};
 use gf_platform::platform::{Flow, Platform};
 use gf_platform::window::{NativeWindowHandle, PlatformWindow};
+
+use crate::atlas::BakedAtlas;
+
+/// Where the baked atlas is, relative to the root of the repository.
+const ATLAS_DIRECTORY: &str = "assets/fonts/bake/6x12";
 
 /// The GPU side of the sandbox: a context, and the window's surface.
 ///
@@ -130,11 +139,18 @@ impl Renderer {
 fn main() -> ExitCode {
     logging::init("info");
 
-    // The engine's first glyphs: a cell buffer written out as text, with no
-    // GPU involved at all.
-    println!("{}", demo_text());
+    let options = match SandboxOptions::parse(std::env::args().skip(1)) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
 
-    let config = match PlatformConfig::from_args(std::env::args().skip(1)) {
+    // The engine's first glyphs: the baked atlas, drawn on the CPU.
+    draw_demo(&options);
+
+    let config = match PlatformConfig::from_args(options.rest) {
         Ok(config) => config,
         Err(PlatformError::HelpRequested) => {
             println!("{USAGE}");
@@ -256,75 +272,68 @@ fn backend(preference: BackendPreference) -> GpuBackend {
     }
 }
 
-/// A cell buffer with a frame and some text in it, written out as text.
-///
-/// This is what the cell grid produces: a grid of characters, each with a
-/// glyph, a foreground colour and a background colour.
-fn demo_text() -> String {
-    /// The width of the frame, in cells.
-    const WIDTH: usize = 40;
+/// The options of the sandbox itself, on top of the platform's.
+struct SandboxOptions {
+    /// Where to write the picture of the demo.
+    png: Option<PathBuf>,
+    /// The arguments the platform gets.
+    rest: Vec<String>,
+}
 
-    let mut lines = vec![
-        format!("╔{}╗", "═".repeat(WIDTH - 2)),
-        format!("║ {:<width$} ║", "Glyphforge cell grid", width = WIDTH - 4),
-        format!(
-            "║ {:<width$} ║",
-            "16 bytes per cell, one glyph",
-            width = WIDTH - 4
-        ),
-        format!("╚{}╝", "═".repeat(WIDTH - 2)),
-    ];
-    // The width of the picture is the width of its longest line.
-    let width = u32::try_from(
-        lines
-            .iter()
-            .map(|line| line.chars().count())
-            .max()
-            .unwrap_or(0),
-    )
-    .unwrap_or(0);
-    let height = u32::try_from(lines.len()).unwrap_or(0);
-    lines.shrink_to_fit();
-
-    let mut buffer = CellBuffer::new(width, height);
-    let mut table = GlyphTable::new();
-    let mut next_index = 1_u32;
-
-    for (row, line) in lines.iter().enumerate() {
-        for (column, ch) in line.chars().enumerate() {
-            let x = u32::try_from(column).unwrap_or(0);
-            let y = u32::try_from(row).unwrap_or(0);
-
-            // The table maps a character to its glyph; the cell holds the
-            // index of that glyph.
-            let index = if let Some(entry) = table.lookup(ch) {
-                entry.index
-            } else {
-                table.insert(
-                    ch,
-                    GlyphEntry {
-                        index: next_index,
-                        cells: 1,
-                    },
-                );
-                next_index += 1;
-                next_index - 1
-            };
-
-            buffer.set_cell(
-                x,
-                y,
-                Cell {
-                    glyph: index,
-                    fg: Rgba8::new(220, 220, 220, 255),
-                    bg: Rgba8::new(20, 20, 30, 255),
-                    flags: gf_cellgrid::cell::CellFlags::default(),
-                },
-            );
+impl SandboxOptions {
+    /// Reads the arguments, keeping the ones the platform does not know.
+    fn parse(args: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut png = None;
+        let mut rest = Vec::new();
+        let mut args = args.peekable();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--png" => {
+                    let value = args.next().ok_or("--png needs a file")?;
+                    png = Some(PathBuf::from(value));
+                }
+                other => rest.push(other.to_owned()),
+            }
         }
+        Ok(Self { png, rest })
     }
+}
 
-    to_text(&buffer, &table)
+/// Draws the demo picture with the baked atlas, and prints it.
+///
+/// The picture is drawn on the CPU, with the reference rasteriser of the
+/// cell grid, so it can be looked at without a GPU (docs/architecture.md
+/// 15.2).
+fn draw_demo(options: &SandboxOptions) {
+    let directory = PathBuf::from(ATLAS_DIRECTORY);
+    let atlas = match BakedAtlas::load(&directory, "regular") {
+        Ok(atlas) => atlas,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "the baked atlas is not there; the font baker has to run first"
+            );
+            return;
+        }
+    };
+
+    tracing::info!(
+        glyphs = atlas.file.atlas.glyph_count,
+        fallback = atlas.file.fallback_glyphs,
+        descriptors = atlas.descriptors.len(),
+        "the baked atlas is loaded"
+    );
+
+    let buffer = demo::demo(atlas.table());
+    println!("{}", to_text(&buffer, atlas.table()));
+
+    let Some(path) = &options.png else {
+        return;
+    };
+    let image = rasterize(&buffer, &atlas);
+    if let Err(error) = atlas::write_png(path, &image) {
+        tracing::error!(%error, "could not write the picture");
+    }
 }
 
 /// Where the engine would keep its user data. Printed on request so the
