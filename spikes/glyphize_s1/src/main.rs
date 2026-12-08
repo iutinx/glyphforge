@@ -15,6 +15,7 @@ mod knobs;
 mod material;
 mod scene;
 mod shade;
+mod window;
 mod world;
 
 use std::iter::Peekable;
@@ -51,6 +52,10 @@ fn main() -> ExitCode {
 /// Draws the scene, glyphizes it, and writes the picture.
 fn run() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
+
+    if options.window {
+        return window::run(&options);
+    }
 
     picture(&options)
 }
@@ -199,7 +204,10 @@ pub struct Options {
     pub png: PathBuf,
     /// Where to write the world before the glyphize.
     pub lit: Option<PathBuf>,
-
+    /// Whether the spike opens a window.
+    pub window: bool,
+    /// How long the window stays open, in seconds.
+    pub seconds: Option<u64>,
     /// The size of the picture, in pixels.
     pub size: UVec2,
     /// The size of one cell, in pixels.
@@ -240,6 +248,8 @@ impl Options {
         Self {
             png: PathBuf::from("s1.png"),
             lit: None,
+            window: false,
+            seconds: None,
             size: UVec2::new(2560, 1440),
             cell_px: UVec2::new(12, 24),
             supersample: 1,
@@ -269,6 +279,13 @@ impl Options {
             "--lit" => {
                 let value = args.next().context("--lit needs a file")?;
                 self.lit = Some(PathBuf::from(value));
+            }
+            "--window" => {
+                self.window = true;
+            }
+            "--seconds" => {
+                let value = args.next().context("--seconds needs a number")?;
+                self.seconds = Some(value.parse()?);
             }
             "--size" => {
                 let value = args.next().context("--size needs a size")?;
