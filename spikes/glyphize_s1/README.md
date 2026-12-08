@@ -49,6 +49,11 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | `--fallback <a\|b\|c>` | The mode of the materials that have no opinion (a) |
 | `--edges` | Lay the edges over the glyph of the cell, whichever mode it is |
 | `--normal <4\|8\|16>` | The normal of the G-buffer: eight bits, sixteen bits octahedral, or four bits as a control |
+| `--snap <none\|cell\|quarter>` | How the camera is snapped to the cells |
+| `--frames <n>` | How many frames the picture is measured over |
+| `--pan <f>` | How far the camera goes a frame, in design units |
+| `--dump <prefix>` | Where the frames of the measurement are written |
+| `--hysteresis <f>` | How much worse the glyph of the last frame may be before it changes |
 | `--gamma <f>` | The curve of the brightness that picks the glyph |
 | `--edge-threshold <f>` | How strong an edge has to be before it is drawn |
 | `--weight-shape <f>` | How much the shape of the glyph counts towards the match |
@@ -66,6 +71,8 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | `-`, `=` | how strong an edge has to be |
 | `;`, `'` | how much the shape of the glyph counts |
 | `,`, `.` | how much the edge of the glyph counts |
+| `s` | the snap of the camera: free, a cell, or a quarter of a cell |
+| `h` | the hysteresis, on and off |
 | `p` | write the window out as a picture |
 | `escape` | quit |
 

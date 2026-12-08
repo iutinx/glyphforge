@@ -411,6 +411,10 @@ impl Options {
                 let value = args.next().context("--pan needs a number")?;
                 self.pan = value.parse()?;
             }
+            "--hysteresis" => {
+                let value = args.next().context("--hysteresis needs a number")?;
+                self.knobs.hysteresis = value.parse()?;
+            }
             "--gamma" => {
                 let value = args.next().context("--gamma needs a number")?;
                 self.knobs.gamma = value.parse()?;

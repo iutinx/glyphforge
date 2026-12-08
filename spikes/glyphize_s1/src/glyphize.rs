@@ -58,9 +58,11 @@ struct Settings {
     default_mode: u32,
     /// Whether the edges are laid over the glyph of the cell.
     edge_over: u32,
+    /// How much worse the glyph of the last frame may be before it
+    /// changes.
+    hysteresis: f32,
     _padding0: u32,
     _padding1: u32,
-    _padding2: u32,
 }
 
 /// What the pass glyphizes.
@@ -89,6 +91,8 @@ pub struct GlyphizeInput<'a> {
     pub knobs: &'a crate::knobs::Knobs,
     /// The buffer the cells are written into.
     pub cells: &'a Buffer,
+    /// The cells of the last frame, for the hysteresis.
+    pub cells_prev: &'a Buffer,
     /// The colour of the world.
     pub lit: &'a TextureView,
     /// The material of the world, as the G-buffer holds it.
@@ -158,6 +162,10 @@ impl GlyphizePass {
                 BindGroupEntry {
                     binding: 7,
                     resource: descriptors.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 8,
+                    resource: input.cells_prev.as_entire_binding(),
                 },
             ],
         });
@@ -299,6 +307,16 @@ fn bind_group_layout(device: &Device) -> BindGroupLayout {
                 },
                 count: None,
             },
+            BindGroupLayoutEntry {
+                binding: 8,
+                visibility: ShaderStages::COMPUTE,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     })
 }
@@ -343,9 +361,9 @@ fn settings(input: &GlyphizeInput<'_>) -> Settings {
         depth_edge_weight: input.knobs.depth_edge_weight,
         default_mode: input.default_mode.as_u32(),
         edge_over: u32::from(input.edge_over),
+        hysteresis: input.knobs.hysteresis,
         _padding0: 0,
         _padding1: 0,
-        _padding2: 0,
     }
 }
 

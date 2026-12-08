@@ -216,6 +216,13 @@ fn turn(world: &mut World, key: Key, pressed: bool) {
                 Snap::Quarter => Snap::None,
             };
         }
+        Key::Character('h' | 'H') => {
+            world.knobs.hysteresis = if world.knobs.hysteresis > 0.0 {
+                0.0
+            } else {
+                0.15
+            };
+        }
         Key::Character('[') => world.knobs.gamma = (world.knobs.gamma - 0.05).max(0.05),
         Key::Character(']') => world.knobs.gamma = (world.knobs.gamma + 0.05).min(4.0),
         Key::Character('-') => {

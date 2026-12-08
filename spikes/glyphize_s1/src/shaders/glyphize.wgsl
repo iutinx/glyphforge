@@ -31,9 +31,11 @@ struct Settings {
     default_mode: u32,
     // Whether the edges are laid over the glyph of the cell.
     edge_over: u32,
+    // How much worse the glyph of the last frame may be before it
+    // changes.
+    hysteresis: f32,
     _padding0: u32,
     _padding1: u32,
-    _padding2: u32,
 };
 
 // A material of the world, and how it is drawn (architecture.md 9.5).
@@ -91,6 +93,18 @@ const DESC_SAMPLES: u32 = 32u;
 @group(0) @binding(6) var depth: texture_2d<f32>;
 // The shape of every glyph of the atlas (architecture.md 9.3).
 @group(0) @binding(7) var<storage, read> descs: array<u32>;
+// The cells of the last frame, for the hysteresis (architecture.md 9.1).
+@group(0) @binding(8) var<storage, read> cells_prev: array<u32>;
+
+// The glyph that means "there was none".
+const NO_GLYPH: u32 = 0xFFFFFFFFu;
+
+// The brightness of the block, on the grid of the descriptors. It is
+// the work of the cell, and every function below reads it.
+var<private> grid: array<f32, 32>;
+
+// The direction the brightness of the block grows in.
+var<private> density: vec2<f32>;
 
 // The brightness of a colour.
 fn luma(colour: vec3<f32>) -> f32 {
@@ -145,25 +159,13 @@ fn sign_extend(byte: u32) -> i32 {
     return i32(byte << 24u) >> 24u;
 }
 
-// The glyph whose shape is the closest to the shape of the block.
+// The brightness of the block, on the grid of the descriptors.
 //
 // The block is downsampled to the grid of the descriptors (four by
-// eight), and every candidate of the material is scored: how close its
-// mean is to the mean of the block, how close its coverage is to the
-// brightness of the block, and how close the direction its coverage
-// grows in is to the direction the brightness of the block grows in.
-//
-// The direction is the same feature the baker wrote down (the coverage
-// of the glyph is denser on one side than on the other), so the two
-// sides of the comparison mean the same thing.
-fn match_shape(
-    origin: vec2<u32>,
-    block: vec2<u32>,
-    mean_of_block: f32,
-    material: Material,
-) -> u32 {
-    // The brightness of the block, on the grid of the descriptors.
-    var grid: array<f32, 32>;
+// eight), and the direction the brightness grows in is kept: the
+// descriptor of a glyph keeps the same direction, so the two sides of
+// the comparison mean the same thing.
+fn gather_grid(origin: vec2<u32>, block: vec2<u32>) {
     var left = 0.0;
     var right = 0.0;
     var top = 0.0;
@@ -198,43 +200,67 @@ fn match_shape(
         }
     }
 
-    // The direction the brightness of the block grows in. The halves of
-    // the grid hold sixteen samples each, and the descriptor keeps the
-    // same scale.
-    let gradient_x = (right - left) / 32.0;
-    let gradient_y = (bottom - top) / 32.0;
+    // The halves of the grid hold sixteen samples each, and the
+    // descriptor keeps the same scale.
+    density = vec2<f32>((right - left) / 32.0, (bottom - top) / 32.0);
+}
 
-    // The best of the candidates.
+// The mean of a glyph.
+fn glyph_mean(glyph: u32) -> f32 {
+    let base = glyph * DESC_WORDS;
+    return f32(descs[base + 8u] & 0xFFu) / 255.0;
+}
+
+// How far the brightness of the block is from the mean of the glyph.
+//
+// This is the measure of the modes that have no shape to match: the
+// ramp and the edge-aware ramp.
+fn mean_error(glyph: u32, brightness: f32) -> f32 {
+    let difference = brightness - glyph_mean(glyph);
+    return difference * difference;
+}
+
+// How far the block is from the glyph, the way the shape matching
+// measures it: the mean, the shape, and the edge.
+fn shape_error(glyph: u32, brightness: f32, material: Material) -> f32 {
+    let base = glyph * DESC_WORDS;
+
+    // The mean of the glyph.
+    let mean_error = mean_error(glyph, brightness);
+
+    // The shape of the glyph.
+    var error = 0.0;
+    for (var sample = 0u; sample < DESC_SAMPLES; sample = sample + 1u) {
+        let coverage = f32((descs[base + sample / 4u] >> ((sample % 4u) * 8u)) & 0xFFu) / 255.0;
+        let difference = grid[sample] - coverage;
+        error = error + difference * difference;
+    }
+    error = error / f32(DESC_SAMPLES);
+
+    // The direction the coverage of the glyph grows in.
+    let word = descs[base + 8u];
+    let orientation_x = f32(sign_extend((word >> 8u) & 0xFFu)) / 255.0;
+    let orientation_y = f32(sign_extend((word >> 16u) & 0xFFu)) / 255.0;
+    let edge_x = density.x - orientation_x;
+    let edge_y = density.y - orientation_y;
+    let edge_error = edge_x * edge_x + edge_y * edge_y;
+
+    return material.weight_mean * mean_error
+        + material.weight_shape * error
+        + material.weight_edge * edge_error;
+}
+
+// The glyph whose shape is the closest to the shape of the block.
+//
+// Every candidate of the material is scored, and the best of them
+// wins.
+fn match_shape(brightness: f32, material: Material) -> u32 {
     var best_error = 1.0e9;
     var best_glyph = 0u;
+
     for (var i = 0u; i < material.candidate_length; i = i + 1u) {
         let candidate = ramps[material.candidate_offset + i];
-        let base = candidate * DESC_WORDS;
-
-        // The mean of the glyph.
-        let mean = f32(descs[base + 8u] & 0xFFu) / 255.0;
-        let mean_error = (mean_of_block - mean) * (mean_of_block - mean);
-
-        // The shape of the glyph.
-        var shape_error = 0.0;
-        for (var sample = 0u; sample < DESC_SAMPLES; sample = sample + 1u) {
-            let coverage = f32((descs[base + sample / 4u] >> ((sample % 4u) * 8u)) & 0xFFu) / 255.0;
-            let difference = grid[sample] - coverage;
-            shape_error = shape_error + difference * difference;
-        }
-        shape_error = shape_error / f32(DESC_SAMPLES);
-
-        // The direction the coverage of the glyph grows in.
-        let word = descs[base + 8u];
-        let orientation_x = f32(sign_extend((word >> 8u) & 0xFFu)) / 255.0;
-        let orientation_y = f32(sign_extend((word >> 16u) & 0xFFu)) / 255.0;
-        let edge_x = gradient_x - orientation_x;
-        let edge_y = gradient_y - orientation_y;
-        let edge_error = edge_x * edge_x + edge_y * edge_y;
-
-        let error = material.weight_mean * mean_error
-            + material.weight_shape * shape_error
-            + material.weight_edge * edge_error;
+        let error = shape_error(candidate, brightness, material);
         if (error < best_error) {
             best_error = error;
             best_glyph = candidate;
@@ -348,8 +374,34 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     // The shape of the cell, against the shape of the glyphs (mode C).
-    if (mode == MODE_SHAPE && !edged) {
-        glyph = match_shape(origin, block, brightness_of_block, material);
+    let matched = mode == MODE_SHAPE && !edged;
+    if (matched) {
+        gather_grid(origin, block);
+        glyph = match_shape(brightness_of_block, material);
+    }
+
+    // The hysteresis (architecture.md 9.1): the glyph of the last frame
+    // stays, if it is nearly as good as the one that was chosen. A cell
+    // that is on the edge of two glyphs keeps the one it had, and the
+    // picture stops twinkling.
+    //
+    // The cells are four words each, and the glyph is the first word of
+    // them.
+    let previous_index = (cell.y * settings.grid.x + cell.x) * 4u;
+    let previous = cells_prev[previous_index];
+    if (settings.hysteresis > 0.0 && previous != NO_GLYPH) {
+        var error = mean_error(glyph, brightness_of_block);
+        if (matched) {
+            error = shape_error(glyph, brightness_of_block, material);
+        }
+        let before = mean_error(previous, brightness_of_block);
+        var before_error = before;
+        if (matched) {
+            before_error = shape_error(previous, brightness_of_block, material);
+        }
+        if (before_error <= error * (1.0 + settings.hysteresis)) {
+            glyph = previous;
+        }
     }
 
     // The colours of the material (architecture.md 9.4): the glyph

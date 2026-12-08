@@ -38,6 +38,8 @@ pub struct World {
     /// They are the world's own, so that the shimmer can be measured:
     /// the buffer of the layer cannot be read back.
     cells: wgpu::Buffer,
+    /// The cells of the last frame, for the hysteresis.
+    cells_prev: wgpu::Buffer,
     /// The materials of the world, as they are written.
     table: Vec<Material>,
     /// The knobs of the moment.
@@ -119,16 +121,7 @@ impl World {
         );
         // The cells of the world. The glyphize writes into them, and
         // they are copied into the layer that the present pass draws.
-        let cell_size = u64::try_from(std::mem::size_of::<gf_cellgrid::GpuCell>()).unwrap_or(16);
-        let count = u64::from(grid.x) * u64::from(grid.y);
-        let cells = context.device().create_buffer(&wgpu::BufferDescriptor {
-            label: Some("world cells"),
-            size: (count * cell_size).max(cell_size),
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let (cells, cells_prev) = cell_buffers(&context, grid);
 
         let scene = ScenePass::new(&context, scene_size, options.octahedral);
         let shade = ShadePass::new(
@@ -152,6 +145,7 @@ impl World {
                 edge_over: options.edges,
                 knobs: &options.knobs,
                 cells: &cells,
+                cells_prev: &cells_prev,
                 lit: shade.lit_view(),
                 material_view: scene.material_view(),
                 depth_view: scene.depth_view(),
@@ -167,6 +161,7 @@ impl World {
             shade,
             glyphize,
             cells,
+            cells_prev,
             table,
             knobs: options.knobs,
             camera: options.camera,
@@ -249,11 +244,43 @@ impl World {
         self.shade.draw(encoder);
         self.glyphize.dispatch(encoder);
         // The cells of the world are copied into the layer the present
-        // pass draws.
+        // pass draws, and they become the cells of the last frame.
         let size = self.layer.cell_buffer().size();
         encoder.copy_buffer_to_buffer(&self.cells, 0, self.layer.cell_buffer(), 0, size);
+        encoder.copy_buffer_to_buffer(&self.cells, 0, &self.cells_prev, 0, size);
         let pipeline = self.present.pipeline(format)?;
         self.layer.draw(pipeline, encoder, target, None);
         Ok(())
     }
+}
+
+/// The cells of the world, and the cells of the last frame.
+///
+/// The cells of the last frame start as "there was none", so that the
+/// hysteresis has nothing to keep on the first frame.
+fn cell_buffers(context: &GpuContext, grid: UVec2) -> (wgpu::Buffer, wgpu::Buffer) {
+    let device = context.device();
+    let cell_size = u64::try_from(std::mem::size_of::<gf_cellgrid::GpuCell>()).unwrap_or(16);
+    let count = u64::from(grid.x) * u64::from(grid.y);
+    let size = (count * cell_size).max(cell_size);
+    let usage =
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+
+    let cells = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("world cells"),
+        size,
+        usage,
+        mapped_at_creation: false,
+    });
+    let cells_prev = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("world cells of the last frame"),
+        size,
+        usage,
+        mapped_at_creation: false,
+    });
+
+    let empty = vec![0xFF_u8; usize::try_from(size).unwrap_or(0)];
+    context.queue().write_buffer(&cells_prev, 0, &empty);
+
+    (cells, cells_prev)
 }

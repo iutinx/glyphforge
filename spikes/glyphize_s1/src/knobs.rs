@@ -17,6 +17,9 @@ pub struct Knobs {
     pub material_edge_weight: f32,
     /// How much a step in the depth counts towards an edge.
     pub depth_edge_weight: f32,
+    /// How much worse the glyph of the last frame may be before it
+    /// changes.
+    pub hysteresis: f32,
     /// The weights of the match, when they are forced for every
     /// material.
     ///
@@ -36,6 +39,7 @@ impl Default for Knobs {
             edge_weight: 1.0,
             material_edge_weight: 0.35,
             depth_edge_weight: 0.6,
+            hysteresis: 0.15,
             match_weights: None,
         }
     }
@@ -67,7 +71,7 @@ impl Knobs {
     pub fn describe(&self) -> String {
         let weights = self.weights_or();
         format!(
-            "gamma {:.2}, edge {:.3} (weights {:.2}, {:.2}, {:.2}), match {:.2}, {:.2}, {:.2}",
+            "gamma {:.2}, edge {:.3} (weights {:.2}, {:.2}, {:.2}), match {:.2}, {:.2}, {:.2}, hysteresis {:.2}",
             self.gamma,
             self.edge_threshold,
             self.edge_weight,
@@ -76,6 +80,7 @@ impl Knobs {
             weights[0],
             weights[1],
             weights[2],
+            self.hysteresis,
         )
     }
 }
