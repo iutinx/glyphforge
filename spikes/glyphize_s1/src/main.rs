@@ -86,6 +86,8 @@ fn run() -> anyhow::Result<()> {
         tracing::info!(
             material = entry.name,
             ramp = entry.ramp,
+            candidates = entry.candidates,
+            mode = ?entry.mode,
             "a material of the world"
         );
     }

@@ -41,6 +41,18 @@ struct Material {
     edge_offset: u32,
     // How many edge glyphs the material has.
     edge_length: u32,
+    // Where the candidates of the material start in the ramp buffer.
+    candidate_offset: u32,
+    // How many candidates the material has.
+    candidate_length: u32,
+    // How the glyph of a cell of this material is picked.
+    mode: u32,
+    // How much the mean of the glyph counts towards the match.
+    weight_mean: f32,
+    // How much the shape of the glyph counts towards the match.
+    weight_shape: f32,
+    // How much the edge of the glyph counts towards the match.
+    weight_edge: f32,
     // How much darker the background is than the scene.
     bg_darken: f32,
     // How much brighter the glyph is than the scene.
@@ -51,7 +63,6 @@ struct Material {
     glow: f32,
     // How steady the material is. Not used yet.
     stability: f32,
-    _padding: u32,
 };
 
 @group(0) @binding(0) var<uniform> settings: Settings;
