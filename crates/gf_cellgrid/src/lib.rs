@@ -1,13 +1,42 @@
-//! Cells, cell buffers, glyph sets, font atlas data, CPU reference.
+//! The cell grid: cells, layers, glyph sets and font atlases.
 //!
-//! Layer L2 (docs/architecture.md section 4.3).
+//! Layer L2. Pure data and CPU algorithms: no GPU, no window, no assets
+//! (docs/architecture.md 4.2). Everything here can be tested on a machine
+//! with no graphics card, which is what makes the golden and snapshot tests
+//! possible (docs/architecture.md 15.2).
 //!
-//! Owns: `Cell`, `CellBuffer`, cell layer descriptors, glyph set and ramp
-//! data, font atlas data and runtime lookup, glyph descriptors, box-drawing
-//! and block glyph tables, the CPU reference rasteriser of a cell buffer to
-//! RGBA, and text-snapshot serialisation.
+//! # The cell layout
 //!
-//! Exposes: pure data and CPU algorithms.
+//! The layout of a cell is written down **once**, in [`cell::CELL_FIELDS`],
+//! and the WGSL mirror is generated from it. The layout test checks that
+//! the Rust struct and the WGSL agree, so the two cannot drift apart
+//! (docs/architecture.md 8.4).
 //!
-//! Must not: use wgpu directly. GPU upload lives in `gf_render`, which keeps
-//! this crate testable without a GPU.
+//! # Colours
+//!
+//! Cell colours are packed sRGB RGBA8, with red in the low byte, which is
+//! what the WGSL side unpacks (docs/architecture.md 8.4, 9.4). Blending
+//! happens in linear light (docs/architecture.md 8.9), through the
+//! deterministic functions in `gf_core::dmath`.
+
+pub mod atlas;
+pub mod buffer;
+pub mod cell;
+pub mod color;
+pub mod desc;
+pub mod glyph_set;
+pub mod layer;
+pub mod raster;
+pub mod snapshot;
+pub mod tables;
+
+pub use atlas::{AtlasDesc, GlyphEntry, GlyphTable};
+pub use buffer::CellBuffer;
+pub use cell::{CELL_FIELDS, Cell, CellFlags, GpuCell};
+pub use color::Rgba8;
+pub use desc::GlyphDesc;
+pub use glyph_set::{CodePointRange, GlyphRamp, GlyphSet, GlyphSetId, GlyphTag};
+pub use layer::{CellLayerDesc, GridSizing, LayerBlend, LayerFxMask, grid_dimensions, grid_origin};
+pub use raster::{GlyphCoverage, RgbaImage, rasterize};
+pub use snapshot::{to_colour_text, to_text};
+pub use tables::{BoxStyle, box_style, is_block_element, is_box_drawing};

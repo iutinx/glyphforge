@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_cellgrid.workspace = true
 gf_core.workspace = true
 gf_gpu.workspace = true
 gf_platform.workspace = true

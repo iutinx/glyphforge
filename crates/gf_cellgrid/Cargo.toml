@@ -1,6 +1,6 @@
 [package]
 name = "gf_cellgrid"
-description = "Cells, cell buffers, glyph sets, font atlas data, CPU reference."
+description = "Cells, layers, glyph sets, font atlases and the CPU reference rasteriser."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,10 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+# Pod casting, so a cell can be uploaded to the GPU as it is.
+bytemuck.workspace = true
+gf_core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

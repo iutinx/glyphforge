@@ -629,6 +629,12 @@ version = "0.1.0"
 [[package]]
 name = "gf_cellgrid"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "gf_core",
+ "proptest",
+ "serde",
+]
 
 [[package]]
 name = "gf_cli"
@@ -727,6 +733,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 dependencies = [
  "libm",
+ "serde_core",
 ]
 
 [[package]]
@@ -1790,6 +1797,7 @@ dependencies = [
 name = "sandbox"
 version = "0.1.0"
 dependencies = [
+ "gf_cellgrid",
  "gf_core",
  "gf_gpu",
  "gf_platform",

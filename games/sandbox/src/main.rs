@@ -8,6 +8,11 @@
 
 use std::process::ExitCode;
 
+use gf_cellgrid::atlas::{GlyphEntry, GlyphTable};
+use gf_cellgrid::buffer::CellBuffer;
+use gf_cellgrid::cell::Cell;
+use gf_cellgrid::color::Rgba8;
+use gf_cellgrid::snapshot::to_text;
 use gf_core::logging;
 use gf_gpu::config::{GpuBackend, GpuConfig};
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
@@ -124,6 +129,10 @@ impl Renderer {
 
 fn main() -> ExitCode {
     logging::init("info");
+
+    // The engine's first glyphs: a cell buffer written out as text, with no
+    // GPU involved at all.
+    println!("{}", demo_text());
 
     let config = match PlatformConfig::from_args(std::env::args().skip(1)) {
         Ok(config) => config,
@@ -245,6 +254,77 @@ fn backend(preference: BackendPreference) -> GpuBackend {
         BackendPreference::Dx12 => GpuBackend::Dx12,
         BackendPreference::Vulkan => GpuBackend::Vulkan,
     }
+}
+
+/// A cell buffer with a frame and some text in it, written out as text.
+///
+/// This is what the cell grid produces: a grid of characters, each with a
+/// glyph, a foreground colour and a background colour.
+fn demo_text() -> String {
+    /// The width of the frame, in cells.
+    const WIDTH: usize = 40;
+
+    let mut lines = vec![
+        format!("╔{}╗", "═".repeat(WIDTH - 2)),
+        format!("║ {:<width$} ║", "Glyphforge cell grid", width = WIDTH - 4),
+        format!(
+            "║ {:<width$} ║",
+            "16 bytes per cell, one glyph",
+            width = WIDTH - 4
+        ),
+        format!("╚{}╝", "═".repeat(WIDTH - 2)),
+    ];
+    // The width of the picture is the width of its longest line.
+    let width = u32::try_from(
+        lines
+            .iter()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0),
+    )
+    .unwrap_or(0);
+    let height = u32::try_from(lines.len()).unwrap_or(0);
+    lines.shrink_to_fit();
+
+    let mut buffer = CellBuffer::new(width, height);
+    let mut table = GlyphTable::new();
+    let mut next_index = 1_u32;
+
+    for (row, line) in lines.iter().enumerate() {
+        for (column, ch) in line.chars().enumerate() {
+            let x = u32::try_from(column).unwrap_or(0);
+            let y = u32::try_from(row).unwrap_or(0);
+
+            // The table maps a character to its glyph; the cell holds the
+            // index of that glyph.
+            let index = if let Some(entry) = table.lookup(ch) {
+                entry.index
+            } else {
+                table.insert(
+                    ch,
+                    GlyphEntry {
+                        index: next_index,
+                        cells: 1,
+                    },
+                );
+                next_index += 1;
+                next_index - 1
+            };
+
+            buffer.set_cell(
+                x,
+                y,
+                Cell {
+                    glyph: index,
+                    fg: Rgba8::new(220, 220, 220, 255),
+                    bg: Rgba8::new(20, 20, 30, 255),
+                    flags: gf_cellgrid::cell::CellFlags::default(),
+                },
+            );
+        }
+    }
+
+    to_text(&buffer, &table)
 }
 
 /// Where the engine would keep its user data. Printed on request so the

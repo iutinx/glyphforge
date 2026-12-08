@@ -51,13 +51,13 @@ The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 116 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 26 edges)"
+cargo test --workspace                                 # 175 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 31 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
-`gf_core` 42; `gf_platform` 25; `gf_gpu` 31.
+`gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 59.
 
 ## 2. Blocked on the author (still open)
 
@@ -119,9 +119,15 @@ should be called cross-platform until the run above has happened.
 - **`gf_gpu::timing`** — GPU timestamp queries where the adapter has them,
   the CPU clock where it does not. The measurements are one frame late, so a
   frame never waits for the GPU to be measured.
+- **`gf_cellgrid`** — the cell grid: a cell is sixteen bytes, the layout is
+  written down once and the WGSL mirror is generated from it, and the
+  colours are packed sRGB with red in the low byte. The buffer is bounds
+  safe, the rasteriser draws it to pixels in linear light, and the text
+  snapshot writes it out as characters. The sandbox prints a framed picture
+  of it — the engine's first glyphs, with no GPU involved.
 
-Nothing renders yet: no cell grid, no glyphs, no atlas. The window shows a
-cleared colour. That is M1.3–M1.5.
+Nothing renders yet: no glyph atlas, so the window still shows a cleared
+colour. That is M1.4 and M1.5.
 
 ## 4. Remaining Milestone 1
 
@@ -130,6 +136,7 @@ cleared colour. That is M1.3–M1.5.
 | M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done** |
 | M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | **done** |
 | M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | **done** |
+| M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | **done** |
 | M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | L1 |
 | M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | L2 → `gf_core` |
 | M1.4 | `gf_fontbake` | bakes R8 atlases, glyph tables and glyph descriptors per cell size; fonts (see below) | tool, L6 → `gf_cellgrid` |
@@ -307,6 +314,27 @@ These differ from older `wgpu` versions and cost the most time to establish.
   run for an empty pass. A frame that only clears measures zero, which is
   correct but worth knowing.
 
+### gf_cellgrid, the facts
+
+- `bytemuck`'s `Pod` and `Zeroable` **derive macros** need the `derive`
+  feature; without it the traits exist but cannot be derived.
+- `glam`'s vector types need glam's `serde` feature before they can travel
+  in an asset file.
+- **The colour convention, settled:** the cells hold packed sRGB RGBA8 with
+  **red in the low byte**, which is what the WGSL side unpacks
+  (architecture.md appendix B). Blending happens in **linear light**
+  (8.9), through the transfer functions in `gf_core::dmath`, so the goldens
+  are the same on every platform.
+- A consequence worth remembering: half coverage between black and white
+  is **188**, not 128. The linear middle is brighter than the sRGB middle,
+  which is the whole point of blending in linear light — and the reason a
+  terminal, which blends in sRGB space, looks different.
+- The cell layout is written down once, in `CELL_FIELDS`, and the WGSL
+  mirror is generated from it. The shader source is composed from that
+  text, so there is no second copy of the struct to drift.
+- `std::mem::offset_of!` is the way to check the offsets of a `repr(C)`
+  struct without unsafe.
+
 ### raw-window-handle 0.6.2
 
 - `HasWindowHandle::window_handle(&self) -> Result<WindowHandle<'_>, HandleError>`
@@ -362,12 +390,7 @@ These differ from older `wgpu` versions and cost the most time to establish.
    then M1.4, M1.5, M1.6.
    Section 5 lists the API facts those slices depend on; re-check them
    against the pinned versions' sources before relying on anything new.
-4. Three things the M1.2b and M1.2c slices left open, on purpose:
-   - **The colour convention.** `GpuSurface::clear` takes linear RGBA, and
-     the surface format is sRGB. The packed cell colours (`fg`/`bg` in
-     `GpuCell`, M1.3) still have to decide between sRGB-encoded bytes and
-     linear values, and where that decision lives. Do it once, in one
-     place.
+4. Three things the M1.2b, M1.2c and M1.3 slices left open, on purpose:
    - **The present mode.** `PresentPolicy` is a parameter of
      `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
      lists `vsync` as a setting, so the policy will have to reach it
@@ -381,3 +404,8 @@ These differ from older `wgpu` versions and cost the most time to establish.
      the sandbox only clears the window, so its GPU times are zero (a pass
      with no draw commands writes no timestamps on Metal). The present pass
      in M1.5 is the first real user of all three.
+   - **The colour convention is settled** (M1.3): packed sRGB RGBA8, red in
+     the low byte, blended in linear light. What is *not* settled is where
+     the shaders do the sRGB to linear conversion — the present pass in
+     M1.5 writes it, and the CPU rasteriser is the reference it is checked
+     against.

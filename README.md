@@ -14,7 +14,7 @@ skeleton, the mechanically enforced layer rules, and CI.
 | Milestone | Scope | State |
 |-----------|-------|-------|
 | M0 | Workspace, layering enforcement, CI, `gf_core` | code-complete, CI unverified |
-| M1 | Window, GPU, cell grid | in progress: platform layer, GPU context and surface |
+| M1 | Window, GPU, cell grid | in progress: platform layer, GPU context and surface, cell grid |
 | M2 | App model, sim, assets | not started |
 | M3 | 2.5D scene to G-buffer, lighting | not started |
 | M4 | Glyphize v1 | not started |
