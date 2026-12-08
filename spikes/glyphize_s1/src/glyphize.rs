@@ -85,6 +85,8 @@ pub struct GlyphizeInput<'a> {
     /// The shape matching fills the inside of a cell, and the edges draw
     /// its outline: the two together are the whole picture.
     pub edge_over: bool,
+    /// The knobs of the pass.
+    pub knobs: &'a crate::knobs::Knobs,
     /// The buffer the cells are written into.
     pub cells: &'a Buffer,
     /// The colour of the world.
@@ -100,6 +102,9 @@ pub struct GlyphizePass {
     pipeline: ComputePipeline,
     bind_group: BindGroup,
     workgroups: (u32, u32),
+    settings: Settings,
+    settings_uniform: Buffer,
+    materials_buffer: Buffer,
 }
 
 impl GlyphizePass {
@@ -112,9 +117,10 @@ impl GlyphizePass {
         let device = context.device();
         let layout = bind_group_layout(device);
         let pipeline = pipeline(device, &layout);
-        let settings = settings_buffer(device, context, input);
+        let settings = settings(input);
+        let settings_uniform = settings_buffer(device, context, &settings);
         let ramps = ramp_buffer(device, context, input.ramps);
-        let table = material_buffer(device, context, input.table);
+        let materials_buffer = material_buffer(device, context, input.table);
         let descriptors = descriptor_buffer(device, context, input.descriptors);
 
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
@@ -123,7 +129,7 @@ impl GlyphizePass {
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: settings.as_entire_binding(),
+                    resource: settings_uniform.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 1,
@@ -143,7 +149,7 @@ impl GlyphizePass {
                 },
                 BindGroupEntry {
                     binding: 5,
-                    resource: table.as_entire_binding(),
+                    resource: materials_buffer.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 6,
@@ -165,7 +171,42 @@ impl GlyphizePass {
             pipeline,
             bind_group,
             workgroups,
+            settings,
+            settings_uniform,
+            materials_buffer,
         }
+    }
+
+    /// Turns the knobs of the pass.
+    ///
+    /// The tuning session turns them while the world is on the screen,
+    /// so they cannot be written down once.
+    pub fn set_knobs(
+        &self,
+        queue: &wgpu::Queue,
+        knobs: &crate::knobs::Knobs,
+        edge_over: bool,
+    ) {
+        let mut settings = self.settings;
+        settings.luma_gamma = knobs.gamma;
+        settings.edge_threshold = knobs.edge_threshold;
+        settings.edge_weight = knobs.edge_weight;
+        settings.material_edge_weight = knobs.material_edge_weight;
+        settings.depth_edge_weight = knobs.depth_edge_weight;
+        settings.edge_over = u32::from(edge_over);
+        queue.write_buffer(&self.settings_uniform, 0, bytemuck::bytes_of(&settings));
+    }
+
+    /// Turns the weights of the match, which are per material.
+    pub fn set_materials(&self, queue: &wgpu::Queue, materials: &[crate::material::MaterialGpu]) {
+        if materials.is_empty() {
+            return;
+        }
+        queue.write_buffer(
+            &self.materials_buffer,
+            0,
+            bytemuck::cast_slice(materials),
+        );
     }
 
     /// Turns the G-buffer into cells.
@@ -297,24 +338,28 @@ fn pipeline(device: &Device, layout: &BindGroupLayout) -> ComputePipeline {
     })
 }
 
-/// The settings of the pass, on the GPU.
-fn settings_buffer(device: &Device, context: &GpuContext, input: &GlyphizeInput<'_>) -> Buffer {
-    let settings = Settings {
+/// The settings of the pass, as the shader sees them.
+fn settings(input: &GlyphizeInput<'_>) -> Settings {
+    Settings {
         grid: [input.grid.x, input.grid.y],
         cell_px: [input.cell_px.x, input.cell_px.y],
         supersample: input.supersample,
         material_count: u32::try_from(input.table.len()).unwrap_or(1),
-        luma_gamma: 1.0,
-        edge_threshold: 0.08,
-        edge_weight: 1.0,
-        material_edge_weight: 0.35,
-        depth_edge_weight: 0.6,
+        luma_gamma: input.knobs.gamma,
+        edge_threshold: input.knobs.edge_threshold,
+        edge_weight: input.knobs.edge_weight,
+        material_edge_weight: input.knobs.material_edge_weight,
+        depth_edge_weight: input.knobs.depth_edge_weight,
         default_mode: input.default_mode.as_u32(),
         edge_over: u32::from(input.edge_over),
         _padding0: 0,
         _padding1: 0,
         _padding2: 0,
-    };
+    }
+}
+
+/// The settings of the pass, on the GPU.
+fn settings_buffer(device: &Device, context: &GpuContext, settings: &Settings) -> Buffer {
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("glyphize settings"),
         size: std::mem::size_of::<Settings>() as u64,
@@ -323,7 +368,7 @@ fn settings_buffer(device: &Device, context: &GpuContext, input: &GlyphizeInput<
     });
     context
         .queue()
-        .write_buffer(&buffer, 0, bytemuck::bytes_of(&settings));
+        .write_buffer(&buffer, 0, bytemuck::bytes_of(settings));
     buffer
 }
 

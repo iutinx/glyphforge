@@ -1,0 +1,205 @@
+//! The world of the spike: the atlas, the layer, and the passes.
+//!
+//! Both ways of running the spike build one of these: the picture that
+//! is written out, and the window that is judged.
+
+use gf_core::glam::{IVec2, UVec2};
+use gf_gpu::GpuContext;
+use gf_gpu::config::GpuConfig;
+use gf_render::{Atlas, AtlasTexture, Layer, LayerUniforms, PresentPass};
+use wgpu::{CommandEncoder, TextureFormat, TextureView};
+
+use crate::glyphize::{GlyphizeInput, GlyphizePass};
+use crate::knobs::Knobs;
+use crate::material::{self, Material};
+use crate::scene::ScenePass;
+use crate::shade::ShadePass;
+use crate::Options;
+
+/// The world of the spike.
+pub struct World {
+    /// The GPU context.
+    pub context: GpuContext,
+    /// The atlas of the cells.
+    atlas: Atlas,
+    /// The pass that draws the cells.
+    present: PresentPass,
+    /// The layer of the world.
+    layer: Layer,
+    /// The pass that draws the world.
+    scene: ScenePass,
+    /// The pass that lights it.
+    shade: ShadePass,
+    /// The pass that turns it into cells.
+    glyphize: GlyphizePass,
+    /// The materials of the world, as they are written.
+    table: Vec<Material>,
+    /// The knobs of the moment.
+    pub knobs: Knobs,
+    /// Where the camera looks, in design units.
+    pub camera: [f32; 2],
+    /// The mode of every material, when it is forced.
+    pub mode: Option<material::Mode>,
+    /// Whether the edges are laid over the glyph of the cell.
+    pub edges: bool,
+    /// The time of the scene, in seconds.
+    pub time: f32,
+    /// How many bits the normal of the G-buffer is written with.
+    normal_bits: u32,
+}
+
+impl World {
+    /// Builds the world: the atlas, the layer, and the passes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the atlas cannot be read, or when the GPU
+    /// cannot be asked for what the world needs.
+    pub fn new(options: &Options) -> anyhow::Result<Self> {
+        let context = GpuContext::new(&GpuConfig::default())?;
+        let device = context.device();
+
+        // The atlas of the cells: the glyphs the ramps are made of.
+        let cell_px = options.cell_px;
+        let atlas = Atlas::load(&crate::atlas_directory(cell_px), "regular")?;
+        let atlas_texture = AtlasTexture::new(device, atlas.file.atlas.size_px, atlas.coverage());
+        tracing::info!(
+            glyphs = atlas.file.atlas.glyph_count,
+            ?cell_px,
+            descriptors = atlas.descriptors.len(),
+            "the atlas is loaded"
+        );
+
+        // The cells of the world.
+        let size = options.size;
+        let grid = UVec2::new(size.x / cell_px.x, size.y / cell_px.y);
+        let uniforms = LayerUniforms::new(
+            cell_px,
+            grid,
+            IVec2::ZERO,
+            atlas.file.atlas.cols,
+            atlas.file.atlas.cell_px,
+        );
+        let present = PresentPass::new(&context)?;
+        let empty = vec![0_u8; grid.x as usize * grid.y as usize * 16];
+        let layer = present.create_layer(&atlas_texture, grid, &empty, uniforms)?;
+
+        // The materials of the world.
+        let table = material::table();
+        let mut packed = material::pack(&table, atlas.table());
+        if let Some(mode) = options.mode {
+            // The mode of every material is forced, for the pictures
+            // that put the modes side by side.
+            material::force(&mut packed.materials, mode);
+        }
+        if let Some(weights) = options.knobs.weights() {
+            material::set_weights(&mut packed.materials, weights);
+        }
+
+        // The scene, the pass that lights it, and the pass that turns it
+        // into cells.
+        //
+        // The G-buffer is rendered at the size of the picture times the
+        // supersample, so that every cell covers more than one texel.
+        let scene_size = UVec2::new(
+            size.x.saturating_mul(options.supersample),
+            size.y.saturating_mul(options.supersample),
+        );
+        let scene = ScenePass::new(&context, scene_size, options.octahedral);
+        let shade = ShadePass::new(
+            &context,
+            scene_size,
+            scene.albedo_view(),
+            scene.normal_view(),
+            scene.emissive_view(),
+            options.octahedral,
+        );
+        let glyphize = GlyphizePass::new(
+            &context,
+            &GlyphizeInput {
+                grid,
+                cell_px,
+                supersample: options.supersample,
+                ramps: &packed.ramps,
+                table: &packed.materials,
+                descriptors: &atlas.descriptors,
+                default_mode: options.fallback,
+                edge_over: options.edges,
+                knobs: &options.knobs,
+                cells: layer.cell_buffer(),
+                lit: shade.lit_view(),
+                material_view: scene.material_view(),
+                depth_view: scene.depth_view(),
+            },
+        );
+
+        let mut world = Self {
+            context,
+            atlas,
+            present,
+            layer,
+            scene,
+            shade,
+            glyphize,
+            table,
+            knobs: options.knobs,
+            camera: options.camera,
+            mode: options.mode,
+            edges: options.edges,
+            time: options.time,
+            normal_bits: options.normal_bits,
+        };
+        world.apply();
+        Ok(world)
+    }
+
+    /// Puts the knobs and the mode of the moment on the GPU.
+    pub fn apply(&mut self) {
+        let materials = self.materials();
+        let queue = self.context.queue();
+        self.glyphize.set_knobs(queue, &self.knobs, self.edges);
+        self.glyphize.set_materials(queue, &materials);
+    }
+
+    /// The materials of the world, with the knobs and the mode of the
+    /// moment.
+    fn materials(&self) -> Vec<material::MaterialGpu> {
+        let mut packed = material::pack(&self.table, self.atlas.table());
+        if let Some(mode) = self.mode {
+            // The mode of every material is forced, for the pictures
+            // that put the modes side by side.
+            material::force(&mut packed.materials, mode);
+        }
+        if let Some(weights) = self.knobs.weights() {
+            material::set_weights(&mut packed.materials, weights);
+        }
+        packed.materials
+    }
+
+    /// Draws the light of the world into a target.
+    ///
+    /// The world before the glyphize: the banding of a normal is in
+    /// here, and nowhere else.
+    pub fn draw_lit(&self, encoder: &mut CommandEncoder, target: &TextureView) {
+        self.shade.draw_picture(encoder, target);
+    }
+
+    /// Draws one frame of the world into a target.
+    ///
+    /// The target is the picture that is written out, or the window.
+    pub fn render(
+        &mut self,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        format: TextureFormat,
+    ) -> anyhow::Result<()> {
+        self.scene
+            .set_camera(self.context.queue(), self.camera, self.time, self.normal_bits);
+        self.scene.draw(encoder);
+        self.shade.draw(encoder);
+        self.glyphize.dispatch(encoder);
+        let pipeline = self.present.pipeline(format)?;
+        self.layer.draw(pipeline, encoder, target, None);
+        Ok(())
+    }
+}

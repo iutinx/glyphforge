@@ -7,30 +7,31 @@
 //!
 //! ```sh
 //! cargo run --manifest-path spikes/glyphize_s1/Cargo.toml -- --png s1.png
+//! cargo run --manifest-path spikes/glyphize_s1/Cargo.toml -- --window
 //! ```
 
 mod glyphize;
+mod knobs;
 mod material;
 mod scene;
 mod shade;
+mod world;
 
+use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context as _;
-use gf_core::glam::{IVec2, UVec2};
+use gf_core::glam::UVec2;
 use gf_core::logging;
-use gf_gpu::GpuContext;
-use gf_gpu::config::GpuConfig;
-use gf_render::{Atlas, AtlasTexture, LayerUniforms, PresentPass};
 use wgpu::{
     CommandEncoderDescriptor, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     TextureViewDescriptor,
 };
 
-use crate::glyphize::{GlyphizeInput, GlyphizePass};
-use crate::scene::ScenePass;
-use crate::shade::ShadePass;
+use crate::knobs::Knobs;
+use crate::material::Mode;
+use crate::world::World;
 
 /// Where the baked atlases are, relative to the root of the repository.
 const ATLAS_ROOT: &str = "assets/fonts/bake";
@@ -51,93 +52,16 @@ fn main() -> ExitCode {
 fn run() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
 
-    let context = GpuContext::new(&GpuConfig::default())?;
-    let device = context.device();
+    picture(&options)
+}
 
-    // The atlas of the cells: the glyphs the ramps are made of.
-    let cell_px = options.cell_px;
-    let atlas = Atlas::load(&atlas_directory(cell_px), "regular")?;
-    let atlas_texture = AtlasTexture::new(device, atlas.file.atlas.size_px, atlas.coverage());
-    tracing::info!(
-        glyphs = atlas.file.atlas.glyph_count,
-        ?cell_px,
-        "the atlas is loaded"
-    );
-
-    // The picture and the cells.
-    let size = options.size;
-    let grid = UVec2::new(size.x / cell_px.x, size.y / cell_px.y);
-    let uniforms = LayerUniforms::new(
-        cell_px,
-        grid,
-        IVec2::ZERO,
-        atlas.file.atlas.cols,
-        atlas.file.atlas.cell_px,
-    );
-    let mut present = PresentPass::new(&context)?;
-    let empty = vec![0_u8; grid.x as usize * grid.y as usize * 16];
-    let layer = present.create_layer(&atlas_texture, grid, &empty, uniforms)?;
-
-    // The materials of the world, and the ramps of them.
-    let table = material::table();
-    let mut packed = material::pack(&table, atlas.table());
-    if let Some(mode) = options.mode {
-        // The mode of every material is forced, for the pictures that
-        // put the modes side by side.
-        material::force(&mut packed.materials, mode);
-    }
-    for entry in &table {
-        tracing::info!(
-            material = entry.name,
-            ramp = entry.ramp,
-            candidates = entry.candidates,
-            mode = ?entry.mode,
-            "a material of the world"
-        );
-    }
-    tracing::info!(
-        glyphs = atlas.file.atlas.glyph_count,
-        descriptors = atlas.descriptors.len(),
-        "the shape of the glyphs is loaded"
-    );
-
-    // The scene, the pass that lights it, and the pass that turns it
-    // into cells.
-    //
-    // The G-buffer is rendered at the size of the picture times the
-    // supersample, so that every cell covers more than one texel.
-    let scene_size = UVec2::new(
-        size.x.saturating_mul(options.supersample),
-        size.y.saturating_mul(options.supersample),
-    );
-    let scene = ScenePass::new(&context, scene_size, options.octahedral);
-    let shade = ShadePass::new(
-        &context,
-        scene_size,
-        scene.albedo_view(),
-        scene.normal_view(),
-        scene.emissive_view(),
-        options.octahedral,
-    );
-    let glyphize = GlyphizePass::new(
-        &context,
-        &GlyphizeInput {
-            grid,
-            cell_px,
-            supersample: options.supersample,
-            ramps: &packed.ramps,
-            table: &packed.materials,
-            descriptors: &atlas.descriptors,
-            default_mode: options.fallback,
-            edge_over: options.edges,
-            cells: layer.cell_buffer(),
-            lit: shade.lit_view(),
-            material_view: scene.material_view(),
-            depth_view: scene.depth_view(),
-        },
-    );
+/// Draws the world, glyphizes it, and writes the picture.
+fn picture(options: &Options) -> anyhow::Result<()> {
+    let mut world = World::new(options)?;
+    let device = world.context.device();
 
     // The picture the cells are drawn into.
+    let size = options.size;
     let (target, target_view) = picture_target(device, size);
 
     // The frame: the scene, the light of it, the glyphize, and the
@@ -145,32 +69,22 @@ fn run() -> anyhow::Result<()> {
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("frame"),
     });
-    scene.set_camera(
-        context.queue(),
-        options.camera,
-        options.time,
-        options.normal_bits,
-    );
-    scene.draw(&mut encoder);
-    shade.draw(&mut encoder);
-    glyphize.dispatch(&mut encoder);
-    let pipeline = present.pipeline(TextureFormat::Rgba8UnormSrgb)?;
-    layer.draw(pipeline, &mut encoder, &target_view, None);
-    context.queue().submit([encoder.finish()]);
+    world.render(&mut encoder, &target_view, TextureFormat::Rgba8UnormSrgb)?;
+    world.context.queue().submit([encoder.finish()]);
 
     // The picture, read back out of the GPU.
-    let pixels = gf_render::offscreen::read_texture(&context, &target, size)?;
+    let pixels = gf_render::offscreen::read_texture(&world.context, &target, size)?;
     write_png(&options.png, size, &pixels)?;
     tracing::info!(
         ?size,
-        ?grid,
-        cells = grid.x.saturating_mul(grid.y),
+        cells = size.x / options.cell_px.x * (size.y / options.cell_px.y),
+        knobs = options.knobs.describe(),
         "the picture is written"
     );
 
     // The world before the glyphize, and what its normals cost.
     if options.lit.is_some() {
-        write_lit_picture(&context, &options, &shade)?;
+        write_lit_picture(&world, options)?;
     }
 
     Ok(())
@@ -180,12 +94,8 @@ fn run() -> anyhow::Result<()> {
 ///
 /// The banding of a normal is in the light of the world and nowhere
 /// else, so the probe looks at the world itself.
-fn write_lit_picture(
-    context: &GpuContext,
-    options: &Options,
-    shade: &ShadePass,
-) -> anyhow::Result<()> {
-    let device = context.device();
+fn write_lit_picture(world: &World, options: &Options) -> anyhow::Result<()> {
+    let device = world.context.device();
     let size = UVec2::new(
         options.size.x.saturating_mul(options.supersample),
         options.size.y.saturating_mul(options.supersample),
@@ -195,10 +105,10 @@ fn write_lit_picture(
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("lit"),
     });
-    shade.draw_picture(&mut encoder, &view);
-    context.queue().submit([encoder.finish()]);
+    world.draw_lit(&mut encoder, &view);
+    world.context.queue().submit([encoder.finish()]);
 
-    let pixels = gf_render::offscreen::read_texture(context, &target, size)?;
+    let pixels = gf_render::offscreen::read_texture(&world.context, &target, size)?;
     let path = options.lit.as_ref().context("no picture of the world")?;
     write_png(path, size, &pixels)?;
     let (runs, levels) = banding(&pixels, size, options.supersample);
@@ -262,7 +172,12 @@ fn picture_target(device: &wgpu::Device, size: UVec2) -> (wgpu::Texture, wgpu::T
 }
 
 /// Writes an image of pixels as a PNG.
-fn write_png(path: &Path, size: UVec2, pixels: &[u8]) -> anyhow::Result<()> {
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be made, or when the picture
+/// cannot be encoded.
+pub fn write_png(path: &Path, size: UVec2, pixels: &[u8]) -> anyhow::Result<()> {
     let file = std::fs::File::create(path)?;
     let mut encoder = png::Encoder::new(file, size.x, size.y);
     encoder.set_color(png::ColorType::Rgba);
@@ -273,42 +188,56 @@ fn write_png(path: &Path, size: UVec2, pixels: &[u8]) -> anyhow::Result<()> {
 }
 
 /// The directory the atlas of a cell size is in.
-fn atlas_directory(cell_px: UVec2) -> PathBuf {
+#[must_use]
+pub fn atlas_directory(cell_px: UVec2) -> PathBuf {
     Path::new(ATLAS_ROOT).join(format!("{}x{}", cell_px.x, cell_px.y))
 }
 
 /// What the spike was asked for.
-struct Options {
+pub struct Options {
     /// Where to write the picture.
-    png: PathBuf,
+    pub png: PathBuf,
     /// Where to write the world before the glyphize.
-    lit: Option<PathBuf>,
+    pub lit: Option<PathBuf>,
+
     /// The size of the picture, in pixels.
-    size: UVec2,
+    pub size: UVec2,
     /// The size of one cell, in pixels.
-    cell_px: UVec2,
+    pub cell_px: UVec2,
     /// How many G-buffer pixels there are to a cell pixel.
-    supersample: u32,
+    pub supersample: u32,
     /// Where the camera looks, in design units.
-    camera: [f32; 2],
+    pub camera: [f32; 2],
     /// The time of the scene, in seconds.
-    time: f32,
+    pub time: f32,
     /// The mode of every material, when it is forced.
-    mode: Option<material::Mode>,
+    pub mode: Option<Mode>,
     /// The mode of the materials that have no opinion of their own.
-    fallback: material::Mode,
+    pub fallback: Mode,
     /// Whether the edges are laid over the glyph of the cell.
-    edges: bool,
+    pub edges: bool,
     /// Whether the normal of the G-buffer is packed octahedrally.
-    octahedral: bool,
+    pub octahedral: bool,
     /// How many bits the normal of the G-buffer is written with.
-    normal_bits: u32,
+    pub normal_bits: u32,
+    /// The knobs of the glyphize.
+    pub knobs: Knobs,
 }
 
 impl Options {
     /// Reads the arguments.
     fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Self> {
-        let mut options = Self {
+        let mut options = Self::default();
+        let mut args = args.peekable();
+        while let Some(arg) = args.next() {
+            options.set(&arg, &mut args)?;
+        }
+        Ok(options)
+    }
+
+    /// The settings the spike starts with.
+    fn default() -> Self {
+        Self {
             png: PathBuf::from("s1.png"),
             lit: None,
             size: UVec2::new(2560, 1440),
@@ -318,79 +247,106 @@ impl Options {
             camera: [1280.0, 720.0],
             time: 0.0,
             mode: None,
-            fallback: material::Mode::Ramp,
+            fallback: Mode::Ramp,
             edges: false,
             octahedral: false,
             normal_bits: 8,
-        };
-
-        let mut args = args.peekable();
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--png" => {
-                    let value = args.next().context("--png needs a file")?;
-                    options.png = PathBuf::from(value);
-                }
-                "--lit" => {
-                    let value = args.next().context("--lit needs a file")?;
-                    options.lit = Some(PathBuf::from(value));
-                }
-                "--size" => {
-                    let value = args.next().context("--size needs a size")?;
-                    options.size = parse_size(&value)?;
-                }
-                "--cell" => {
-                    let value = args.next().context("--cell needs a size")?;
-                    options.cell_px = parse_size(&value)?;
-                }
-                "--supersample" => {
-                    let value = args.next().context("--supersample needs a number")?;
-                    options.supersample = value.parse()?;
-                }
-                "--camera" => {
-                    let value = args.next().context("--camera needs a position")?;
-                    options.camera = parse_position(&value)?;
-                }
-                "--time" => {
-                    let value = args.next().context("--time needs a number")?;
-                    options.time = value.parse()?;
-                }
-                "--mode" => {
-                    let value = args.next().context("--mode needs a mode")?;
-                    options.mode = Some(parse_mode(&value)?);
-                }
-                "--fallback" => {
-                    let value = args.next().context("--fallback needs a mode")?;
-                    options.fallback = parse_mode(&value)?;
-                }
-                "--edges" => {
-                    options.edges = true;
-                }
-                "--normal" => {
-                    let value = args.next().context("--normal needs a format")?;
-                    match value.as_str() {
-                        "8" | "rgba8" => {
-                            options.octahedral = false;
-                            options.normal_bits = 8;
-                        }
-                        "16" | "rg16" | "octahedral" => {
-                            options.octahedral = true;
-                            options.normal_bits = 8;
-                        }
-                        "4" => {
-                            // The positive control of the probe: a normal
-                            // of four bits has to show its banding.
-                            options.octahedral = false;
-                            options.normal_bits = 4;
-                        }
-                        _ => anyhow::bail!("the normal format is one of 4, 8, 16"),
-                    }
-                }
-                other => anyhow::bail!("unknown option `{other}`"),
-            }
+            knobs: Knobs::default(),
         }
+    }
 
-        Ok(options)
+    /// Reads one flag and what follows it.
+    fn set(
+        &mut self,
+        arg: &str,
+        args: &mut Peekable<impl Iterator<Item = String>>,
+    ) -> anyhow::Result<()> {
+        match arg {
+            "--png" => {
+                let value = args.next().context("--png needs a file")?;
+                self.png = PathBuf::from(value);
+            }
+            "--lit" => {
+                let value = args.next().context("--lit needs a file")?;
+                self.lit = Some(PathBuf::from(value));
+            }
+            "--size" => {
+                let value = args.next().context("--size needs a size")?;
+                self.size = parse_size(&value)?;
+            }
+            "--cell" => {
+                let value = args.next().context("--cell needs a size")?;
+                self.cell_px = parse_size(&value)?;
+            }
+            "--supersample" => {
+                let value = args.next().context("--supersample needs a number")?;
+                self.supersample = value.parse()?;
+            }
+            "--camera" => {
+                let value = args.next().context("--camera needs a position")?;
+                self.camera = parse_position(&value)?;
+            }
+            "--time" => {
+                let value = args.next().context("--time needs a number")?;
+                self.time = value.parse()?;
+            }
+            "--mode" => {
+                let value = args.next().context("--mode needs a mode")?;
+                self.mode = Some(parse_mode(&value)?);
+            }
+            "--fallback" => {
+                let value = args.next().context("--fallback needs a mode")?;
+                self.fallback = parse_mode(&value)?;
+            }
+            "--edges" => {
+                self.edges = true;
+            }
+            "--normal" => {
+                let value = args.next().context("--normal needs a format")?;
+                match value.as_str() {
+                    "8" | "rgba8" => {
+                        self.octahedral = false;
+                        self.normal_bits = 8;
+                    }
+                    "16" | "rg16" | "octahedral" => {
+                        self.octahedral = true;
+                        self.normal_bits = 8;
+                    }
+                    "4" => {
+                        // The positive control of the probe: a normal
+                        // of four bits has to show its banding.
+                        self.octahedral = false;
+                        self.normal_bits = 4;
+                    }
+                    _ => anyhow::bail!("the normal format is one of 4, 8, 16"),
+                }
+            }
+            "--gamma" => {
+                let value = args.next().context("--gamma needs a number")?;
+                self.knobs.gamma = value.parse()?;
+            }
+            "--edge-threshold" => {
+                let value = args.next().context("--edge-threshold needs a number")?;
+                self.knobs.edge_threshold = value.parse()?;
+            }
+            "--weight-shape" => {
+                let value = args.next().context("--weight-shape needs a number")?;
+                self.set_weight(1, value.parse()?);
+            }
+            "--weight-edge" => {
+                let value = args.next().context("--weight-edge needs a number")?;
+                self.set_weight(2, value.parse()?);
+            }
+            other => anyhow::bail!("unknown option `{other}`"),
+        }
+        Ok(())
+    }
+
+    /// Turns one of the weights of the match.
+    fn set_weight(&mut self, index: usize, value: f32) {
+        let mut weights = self.knobs.weights_or();
+        weights[index] = value;
+        self.knobs.match_weights = Some(weights);
     }
 }
 
@@ -417,7 +373,6 @@ fn parse_position(text: &str) -> anyhow::Result<[f32; 2]> {
 }
 
 /// Reads a mode, such as "a".
-fn parse_mode(text: &str) -> anyhow::Result<material::Mode> {
-    material::Mode::parse(text)
-        .ok_or_else(|| anyhow::anyhow!("the mode is one of a, b, c, ramp, edge, shape"))
+fn parse_mode(text: &str) -> anyhow::Result<Mode> {
+    Mode::parse(text).ok_or_else(|| anyhow::anyhow!("the mode is one of a, b, c, ramp, edge, shape"))
 }

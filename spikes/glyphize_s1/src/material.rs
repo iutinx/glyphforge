@@ -296,3 +296,16 @@ pub fn force(materials: &mut [MaterialGpu], mode: Mode) {
         material.mode = mode.as_u32();
     }
 }
+
+/// Turns the weights of the match, which are the same for every
+/// material.
+///
+/// The weights are a setting of the material (9.5), and the tuning
+/// session turns them for all of them at once.
+pub fn set_weights(materials: &mut [MaterialGpu], weights: [f32; 3]) {
+    for material in materials {
+        material.weight_mean = weights[0];
+        material.weight_shape = weights[1];
+        material.weight_edge = weights[2];
+    }
+}
