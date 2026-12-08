@@ -102,6 +102,12 @@ pub trait PlatformWindow {
     /// Minimises or restores the window.
     fn set_minimized(&self, minimized: bool);
 
+    /// Asks for the window to be a size of its own.
+    ///
+    /// The size is in logical pixels, so a screen that draws twice as many
+    /// pixels has a window that is half as many logical pixels wide.
+    fn set_size(&self, width: u32, height: u32);
+
     /// Whether the window is minimised right now.
     ///
     /// The window knows better than the event stream: the occlusion events
@@ -164,6 +170,13 @@ impl PlatformWindow for NativeWindow {
 
     fn set_minimized(&self, minimized: bool) {
         self.window.set_minimized(minimized);
+    }
+
+    fn set_size(&self, width: u32, height: u32) {
+        let size = winit::dpi::LogicalSize::new(f64::from(width), f64::from(height));
+        if self.window.request_inner_size(size).is_none() {
+            tracing::warn!("the window could not be resized");
+        }
     }
 
     fn is_minimized(&self) -> bool {

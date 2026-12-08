@@ -102,6 +102,7 @@ impl Platform {
             .config
             .restore_after
             .map(|after| Instant::now() + after);
+        let resize_deadline = self.config.resize_after.map(|after| Instant::now() + after);
 
         let event_loop = EventLoop::new()?;
         let mut app = PlatformApp {
@@ -116,6 +117,7 @@ impl Platform {
             deadline,
             minimise_deadline,
             restore_deadline,
+            resize_deadline,
             minimised: false,
             redraw_requested: false,
         };
@@ -138,6 +140,7 @@ struct PlatformApp<F> {
     deadline: Option<Instant>,
     minimise_deadline: Option<Instant>,
     restore_deadline: Option<Instant>,
+    resize_deadline: Option<Instant>,
     /// Whether the platform asked the window to minimise.
     ///
     /// The operating system reports the change a moment later, and until it
@@ -258,6 +261,25 @@ where
             // The smoke run happens once.
             self.restore_deadline = None;
             // The application learns about the new state from the event
+            // stream, so it is given a turn.
+            self.redraw_requested = true;
+        }
+
+        // And a resize, which is the path a window of another size takes
+        // through the engine: the surface is reconfigured, and the layer
+        // of cells is made again.
+        if let Some(deadline) = self.resize_deadline
+            && Instant::now() >= deadline
+        {
+            if let (Some(native), Some((width, height))) =
+                (self.window.as_ref(), self.config.resize_to)
+            {
+                native.set_size(width, height);
+                tracing::info!(width, height, "window resized");
+            }
+            // The smoke run happens once.
+            self.resize_deadline = None;
+            // The application learns about the new size from the event
             // stream, so it is given a turn.
             self.redraw_requested = true;
         }

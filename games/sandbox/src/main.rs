@@ -233,12 +233,14 @@ impl Renderer {
 
         // The cells live in a buffer of their own, so the layer is made
         // again when the grid changes.
+        let mut made = false;
         if self.layer.is_none() || self.grid != world {
             let layer =
                 self.pass
                     .create_layer(&self.atlas_texture, world, picture.as_bytes(), uniforms)?;
             self.layer = Some(layer);
             self.grid = world;
+            made = true;
             tracing::info!(?world, ?visible, ?cell_px, "the layer is made");
         }
 
@@ -261,9 +263,12 @@ impl Renderer {
             // The picture of the window, when it is asked for. It is
             // taken before the present, because the frame is dropped
             // by the present.
-            if let Some(path) = self.window_picture.clone() {
+            //
+            // It is written when the layer is made, which is when the
+            // window has a shape of its own: the picture then shows the
+            // window as it is now, and not as it was.
+            if made && let Some(path) = self.window_picture.clone() {
                 save_window(&self.context, surface, &path);
-                self.window_picture = None;
             }
 
             surface.present();
@@ -707,5 +712,51 @@ fn describe_user_dirs() {
         if let Some(path) = platform_fs.user_dir(kind) {
             println!("{kind:?}: {}", path.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_is_read() {
+        assert_eq!(parse_size("256x256"), Ok(UVec2::new(256, 256)));
+        assert_eq!(parse_size("64,48"), Ok(UVec2::new(64, 48)));
+    }
+
+    #[test]
+    fn a_size_that_is_not_a_size_is_rejected() {
+        assert!(parse_size("wide").is_err());
+        assert!(parse_size("0x10").is_err());
+        assert!(parse_size("10x0").is_err());
+        assert!(parse_size("10").is_err());
+    }
+
+    #[test]
+    fn the_cells_of_a_screen_that_draws_twice_as_many_pixels_are_twice_as_big() {
+        // The cells follow the scale factor of the screen, so that a cell
+        // is the same size on the glass whatever the screen is.
+        assert_eq!(cell_px_for(1.0), UVec2::new(6, 12));
+        assert_eq!(cell_px_for(2.0), UVec2::new(12, 24));
+        assert_eq!(cell_px_for(1.5), UVec2::new(12, 24));
+        assert_eq!(cell_px_for(3.0), UVec2::new(12, 24));
+    }
+
+    #[test]
+    fn the_options_of_the_sandbox_are_read() {
+        let options = SandboxOptions::parse(
+            ["--world", "256x256", "--no-vsync", "--exit-after", "3"]
+                .into_iter()
+                .map(ToString::to_string),
+        )
+        .expect("valid arguments");
+
+        assert_eq!(options.world, Some(UVec2::new(256, 256)));
+        assert!(options.no_vsync);
+        assert_eq!(
+            options.rest,
+            vec!["--exit-after".to_string(), "3".to_string()]
+        );
     }
 }

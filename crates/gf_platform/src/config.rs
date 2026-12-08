@@ -23,6 +23,8 @@ Options:
   --exit-after <secs>   Quit automatically after this many seconds
   --minimise-after <secs>  Minimise the window after this many seconds
   --restore-after <secs>   Restore the window after this many seconds
+  --resize-after <secs>    Resize the window after this many seconds
+  --resize-to <WxH>        The size the window is resized to, in logical pixels
   -h, --help            Show this message";
 
 /// Which GPU backend to ask for.
@@ -128,6 +130,11 @@ pub struct PlatformConfig {
     /// Restore the window after this long. Used by smoke runs, to exercise
     /// the path back from a minimised window.
     pub restore_after: Option<Duration>,
+    /// Resize the window after this long. Used by smoke runs, to exercise
+    /// the path a resized window takes through the engine.
+    pub resize_after: Option<Duration>,
+    /// The size the window is resized to, in logical pixels.
+    pub resize_to: Option<(u32, u32)>,
     /// Application name, used to resolve user directories.
     pub app_name: String,
 }
@@ -144,6 +151,8 @@ impl Default for PlatformConfig {
             exit_after: None,
             minimise_after: None,
             restore_after: None,
+            resize_after: None,
+            resize_to: None,
             app_name: "Glyphforge".to_string(),
         }
     }
@@ -185,6 +194,14 @@ impl PlatformConfig {
                     let seconds: u32 = number(&mut args, "--restore-after")?;
                     config.restore_after = Some(Duration::from_secs(u64::from(seconds)));
                 }
+                "--resize-after" => {
+                    let seconds: u32 = number(&mut args, "--resize-after")?;
+                    config.resize_after = Some(Duration::from_secs(u64::from(seconds)));
+                }
+                "--resize-to" => {
+                    let raw = value(&mut args, "--resize-to")?;
+                    config.resize_to = Some(size(&raw)?);
+                }
                 "-h" | "--help" => return Err(PlatformError::HelpRequested),
                 other => {
                     return Err(PlatformError::InvalidConfig(format!(
@@ -222,6 +239,25 @@ fn value<I: Iterator<Item = String>>(
         .ok_or_else(|| PlatformError::InvalidConfig(format!("{name} needs a value")))
 }
 
+/// Reads a size, such as "800x600".
+fn size(raw: &str) -> Result<(u32, u32)> {
+    let (width, height) = raw.split_once(['x', ',']).ok_or_else(|| {
+        PlatformError::InvalidConfig(format!("--resize-to needs a size, got `{raw}`"))
+    })?;
+    let width = width.parse::<u32>().map_err(|_| {
+        PlatformError::InvalidConfig(format!("--resize-to needs a size, got `{raw}`"))
+    })?;
+    let height = height.parse::<u32>().map_err(|_| {
+        PlatformError::InvalidConfig(format!("--resize-to needs a size, got `{raw}`"))
+    })?;
+    if width == 0 || height == 0 {
+        return Err(PlatformError::InvalidConfig(format!(
+            "--resize-to needs a size that is not zero, got `{raw}`"
+        )));
+    }
+    Ok((width, height))
+}
+
 fn number<I: Iterator<Item = String>>(
     args: &mut std::iter::Peekable<I>,
     name: &str,
@@ -250,6 +286,8 @@ mod tests {
         assert!(config.exit_after.is_none());
         assert!(config.minimise_after.is_none());
         assert!(config.restore_after.is_none());
+        assert!(config.resize_after.is_none());
+        assert!(config.resize_to.is_none());
     }
 
     #[test]
@@ -273,6 +311,10 @@ mod tests {
             "1",
             "--restore-after",
             "2",
+            "--resize-after",
+            "1",
+            "--resize-to",
+            "800x600",
         ])
         .expect("valid arguments");
 
@@ -285,6 +327,16 @@ mod tests {
         assert_eq!(config.exit_after, Some(Duration::from_secs(3)));
         assert_eq!(config.minimise_after, Some(Duration::from_secs(1)));
         assert_eq!(config.restore_after, Some(Duration::from_secs(2)));
+        assert_eq!(config.resize_after, Some(Duration::from_secs(1)));
+        assert_eq!(config.resize_to, Some((800, 600)));
+    }
+
+    #[test]
+    fn a_size_that_is_not_a_size_is_rejected() {
+        let error = parse(&["--resize-to", "wide"]).expect_err("should fail");
+        assert!(matches!(error, PlatformError::InvalidConfig(_)));
+        let error = parse(&["--resize-to", "0x600"]).expect_err("should fail");
+        assert!(matches!(error, PlatformError::InvalidConfig(_)));
     }
 
     #[test]
