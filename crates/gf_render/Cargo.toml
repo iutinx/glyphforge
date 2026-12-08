@@ -14,9 +14,10 @@ workspace = true
 bytemuck.workspace = true
 gf_cellgrid.workspace = true
 gf_core.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
+gf_gpu.workspace = true
 png.workspace = true
 ron.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+

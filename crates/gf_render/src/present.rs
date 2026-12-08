@@ -6,6 +6,23 @@
 //! atlas. There is no geometry per cell, so the cost of the pass scales
 //! with the pixels of the window and not with the cells.
 
+use std::num::NonZeroU64;
+
+use gf_core::glam::UVec2;
+use gf_gpu::{GpuContext, Inputs, PipelineCache, ShaderLibrary};
+use wgpu::{
+    BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
+    ColorTargetState, CommandEncoder, Device, FragmentState, MipmapFilterMode, MultisampleState,
+    PipelineCompilationOptions, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor,
+    RenderPassTimestampWrites, RenderPipeline, RenderPipelineDescriptor, Sampler,
+    SamplerBindingType, ShaderModuleDescriptor, ShaderStages, TextureFormat, TextureSampleType,
+    TextureView, TextureViewDimension, VertexState,
+};
+
+use crate::error::RenderError;
+use crate::uniforms::{LayerUniforms, UNIFORM_SIZE};
+use crate::upload::AtlasTexture;
+
 /// The name the present shader is known by.
 pub const SHADER_NAME: &str = "present";
 
@@ -24,6 +41,334 @@ pub fn shader_source() -> String {
     source.push('\n');
     source.push_str(PASS_BODY);
     source
+}
+
+/// The pass that draws a layer of cells over the whole window.
+///
+/// The shader is validated when the pass is made, and the pipeline is
+/// built the first time a format is drawn into and kept for the next
+/// time (docs/architecture.md 8.9).
+pub struct PresentPass {
+    device: Device,
+    library: ShaderLibrary,
+    cache: PipelineCache<PresentKey, RenderPipeline>,
+    layout: BindGroupLayout,
+    sampler: Sampler,
+}
+
+/// The key a pipeline is cached under.
+///
+/// The format is held as its name, because the format of a texture has
+/// no order of its own and the cache wants a key that has one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PresentKey {
+    /// The format the pipeline draws into.
+    format: String,
+}
+
+impl PresentPass {
+    /// Creates the pass and validates its shader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shader does not validate. The shader is
+    /// validated before anything is built with it, so a broken shader is
+    /// a message and not a crash.
+    pub fn new(context: &GpuContext) -> Result<Self, RenderError> {
+        let mut library = ShaderLibrary::new();
+        let source = shader_source();
+        library
+            .update(SHADER_NAME, &source, context.shader_caps())
+            .map_err(|error| RenderError::Shader {
+                name: error.name().to_owned(),
+                message: error.message().to_owned(),
+            })?;
+
+        let device = context.device().clone();
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(SHADER_NAME),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(UNIFORM_SIZE as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(
+                            u64::try_from(std::mem::size_of::<gf_cellgrid::GpuCell>())
+                                .unwrap_or(16),
+                        ),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        // The atlas is sampled with the nearest neighbour: the coverage of
+        // a glyph is a picture of the glyph, and it must not be smoothed.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        Ok(Self {
+            device,
+            library,
+            cache: PipelineCache::new(),
+            layout,
+            sampler,
+        })
+    }
+
+    /// The pipeline for a format, built when it is needed.
+    ///
+    /// The pipeline is kept for the next frame, and built again only when
+    /// the format or the shader changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shader is missing or the pipeline cannot
+    /// be built.
+    pub fn pipeline(&mut self, format: TextureFormat) -> Result<&RenderPipeline, RenderError> {
+        let source = self
+            .library
+            .get(SHADER_NAME)
+            .ok_or_else(|| RenderError::MissingShader {
+                name: SHADER_NAME.to_owned(),
+            })?
+            .source();
+
+        let module = self.device.create_shader_module(ShaderModuleDescriptor {
+            label: Some(SHADER_NAME),
+            source,
+        });
+
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(SHADER_NAME),
+                bind_group_layouts: &[Some(&self.layout)],
+                immediate_size: 0,
+            });
+
+        let key = PresentKey {
+            format: format!("{format:?}"),
+        };
+        let inputs = Inputs::empty()
+            .with_bytes(shader_source().as_bytes())
+            .with_bytes(format!("{format:?}").as_bytes());
+
+        self.cache
+            .get_or_build(key, inputs, || -> Result<RenderPipeline, RenderError> {
+                Ok(self
+                    .device
+                    .create_render_pipeline(&RenderPipelineDescriptor {
+                        label: Some(SHADER_NAME),
+                        layout: Some(&layout),
+                        vertex: VertexState {
+                            module: &module,
+                            entry_point: Some("vs_main"),
+                            compilation_options: PipelineCompilationOptions::default(),
+                            buffers: &[],
+                        },
+                        fragment: Some(FragmentState {
+                            module: &module,
+                            entry_point: Some("fs_main"),
+                            compilation_options: PipelineCompilationOptions::default(),
+                            targets: &[Some(ColorTargetState {
+                                format,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        }),
+                        primitive: PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: MultisampleState::default(),
+                        multiview_mask: None,
+                        cache: None,
+                    }))
+            })
+            .map_err(|failure| RenderError::Pipeline {
+                message: failure.error.clone(),
+            })
+    }
+
+    /// The resources of one layer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the atlas does not hold the cells of the
+    /// grid.
+    pub fn create_layer(
+        &self,
+        atlas: &AtlasTexture,
+        grid: UVec2,
+        cells: &[u8],
+        uniforms: LayerUniforms,
+    ) -> Result<Layer, RenderError> {
+        let cell_size = u64::try_from(std::mem::size_of::<gf_cellgrid::GpuCell>()).unwrap_or(16);
+        let count = u64::from(grid.x) * u64::from(grid.y);
+        let wanted = count * cell_size;
+        let given = cells.len() as u64;
+        if given < wanted {
+            return Err(RenderError::Atlas {
+                message: format!(
+                    "the layer has {grid:?} cells, which is {wanted} bytes, but only {given} bytes were given"
+                ),
+            });
+        }
+
+        let uniform_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("layer uniforms"),
+            size: u64::try_from(UNIFORM_SIZE).unwrap_or(48),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.device
+            .queue()
+            .write_buffer(&uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+
+        let cell_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cells"),
+            size: wanted.max(cell_size),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !cells.is_empty() {
+            self.device.queue().write_buffer(&cell_buffer, 0, cells);
+        }
+
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("layer"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: cell_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(atlas.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+
+        Ok(Layer {
+            uniforms: uniform_buffer,
+            cells: cell_buffer,
+            bind_group,
+            grid,
+        })
+    }
+}
+
+/// The GPU resources of one layer.
+pub struct Layer {
+    uniforms: Buffer,
+    cells: Buffer,
+    bind_group: BindGroup,
+    grid: UVec2,
+}
+
+impl Layer {
+    /// How many cells the layer has.
+    #[must_use]
+    pub const fn grid(&self) -> UVec2 {
+        self.grid
+    }
+
+    /// Uploads new cells.
+    ///
+    /// The cells go to the GPU as they are: they are the bytes of the
+    /// cell grid already (docs/architecture.md 8.4).
+    pub fn upload_cells(&self, queue: &wgpu::Queue, cells: &[u8]) {
+        if cells.is_empty() {
+            return;
+        }
+        queue.write_buffer(&self.cells, 0, cells);
+    }
+
+    /// Uploads new uniforms.
+    pub fn upload_uniforms(&self, queue: &wgpu::Queue, uniforms: &LayerUniforms) {
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+    }
+
+    /// Draws the layer into a target.
+    ///
+    /// The target is cleared first, so that the pixels outside the grid
+    /// are the colour of the clear.
+    ///
+    /// The timestamps are the ones the frame profiler measures the pass
+    /// with, when there are any.
+    pub fn draw(
+        &self,
+        pipeline: &RenderPipeline,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        timestamps: Option<RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some(SHADER_NAME),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: timestamps,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        // One oversized triangle: three vertices cover the window.
+        pass.draw(0..3, 0..1);
+    }
 }
 
 #[cfg(test)]
@@ -78,5 +423,18 @@ mod tests {
             source.contains("srgb_to_linear(foreground.rgb)"),
             "the foreground is decoded before the mix"
         );
+    }
+
+    #[test]
+    fn the_source_names_the_bindings_the_layout_expects() {
+        // The layout of the pass and the shader have to agree, or the
+        // driver refuses the pipeline.
+        let source = shader_source();
+        for binding in 0..4 {
+            assert!(
+                source.contains(&format!("@binding({binding})")),
+                "the binding {binding} is missing"
+            );
+        }
     }
 }

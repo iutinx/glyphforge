@@ -46,17 +46,16 @@ fn unpack_rgba8(colour: u32) -> vec4<f32> {
         f32((colour >> 24u) & 255u)) / 255.0;
 }
 
-/// An sRGB value as linear light.
+/// An sRGB colour as linear light.
 ///
 /// The cells hold the colours the way an artist thinks of them, in sRGB,
 /// and the blending is done in linear light (docs/architecture.md 8.9).
 /// The transfer function is the one of `gf_core::dmath`, so that the
 /// shader and the reference rasteriser agree.
-fn srgb_to_linear(value: f32) -> f32 {
-    if (value <= 0.04045) {
-        return value / 12.92;
-    }
-    return pow((value + 0.055) / 1.055, 2.4);
+fn srgb_to_linear(value: vec3<f32>) -> vec3<f32> {
+    let low = value / 12.92;
+    let high = pow((value + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(low, high, value > vec3<f32>(0.04045));
 }
 
 @fragment

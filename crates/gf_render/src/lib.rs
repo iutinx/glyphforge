@@ -12,7 +12,12 @@
 //! Must not: mutate sim state. Data flows one way — sim, then extract,
 //! then render.
 
+pub mod error;
 pub mod present;
 pub mod uniforms;
+pub mod upload;
 
+pub use error::RenderError;
+pub use present::{Layer, PresentPass};
 pub use uniforms::LayerUniforms;
+pub use upload::AtlasTexture;
