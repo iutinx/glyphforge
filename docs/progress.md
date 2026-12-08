@@ -23,7 +23,7 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 
@@ -51,14 +51,14 @@ The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 214 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 44 edges)"
+cargo test --workspace                                 # 225 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 55 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
 `gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 60;
-`gf_fontbake` 31 unit + 7 command line.
+`gf_fontbake` 31 unit + 7 command line; `gf_render` 11.
 
 ## 2. Blocked on the author (still open)
 
@@ -125,6 +125,12 @@ should be called cross-platform until the run above has happened.
   colours are packed sRGB with red in the low byte. The buffer is bounds
   safe, the rasteriser draws it to pixels in linear light, and the text
   snapshot writes it out as characters.
+- **`gf_render`** — the present pass: one fullscreen draw that works out
+  the cell from the pixel, reads the cell from the storage buffer and
+  samples the coverage of the glyph from the atlas. The CPU rasteriser
+  and the GPU draw the same picture, and the test that compares them is
+  what pins the colour: the cells hold sRGB, the blending is in linear
+  light, and the shader decodes the colours before it mixes them.
 - **`gf_fontbake`** — the fonts and the baker. Iosevka Term and Unifont
   are bundled, and the baker draws them into coverage atlases of four
   cell sizes and two weights, writes the glyph tables beside them, and
@@ -332,13 +338,13 @@ These differ from older `wgpu` versions and cost the most time to establish.
 - `device.poll(PollType::wait_indefinitely())` waits for the GPU;
   `PollType::Poll` does not block.
 - **On Metal the timestamps of a pass can only be resolved by a *later*
-  command buffer.** Resolving in the same command buffer as the pass gives
-  zeros. The timer therefore submits a command buffer of its own, after the
-  frame's own submission.
-- **A pass with no draw commands writes no samples on Metal**: the samples
-  are taken at the vertex and fragment stage boundaries, and the stages do not
-  run for an empty pass. A frame that only clears measures zero, which is
-  correct but worth knowing.
+  command buffer.** The timer therefore submits a command buffer of its
+  own, after the frame's own submission.
+- What the samples do and do not measure, and why the measurement of a
+  frame that is drawn into the swap chain is sometimes empty, is in
+  "wgpu 31, the timestamps on Metal, in full" below. The note that a
+  same-buffer resolve "gives zeros" was wrong: it was measured with a
+  pass that had no draw commands.
 
 ### gf_cellgrid, the facts
 
@@ -382,6 +388,60 @@ These differ from older `wgpu` versions and cost the most time to establish.
   outline, scaled and positioned.
 - The first glyph of a font is the one for a character it does not have,
   so `font.glyph_id(ch) != GlyphId(0)` is how a character is asked for.
+
+### wgpu 31, the shapes that are not obvious
+
+- `PipelineLayoutDescriptor` has `bind_group_layouts: &[Option<&BindGroupLayout>]`
+  (the layouts are options) and **`immediate_size`**, not
+  `push_constant_ranges`: the push constants are called *immediate data*
+  now.
+- `TextureDescriptor` needs `texture_binding_view_dimension:
+  Option<TextureViewDimension>` — a new field, and it is not optional in
+  practice.
+- `SamplerDescriptor.mipmap_filter` is a `MipmapFilterMode` of its own, not
+  a `FilterMode`.
+- **`TextureFormat` has no `Ord`**, so a cache key that holds a format has
+  to hold its name.
+- `RenderPassDescriptor.multiview_mask` and
+  `RenderPipelineDescriptor.multiview_mask` are `Option<NonZeroU32>`.
+- `PollType::wait_indefinitely()` waits for the GPU; `PollType::Poll` does
+  not block — and on Metal the second one does **not** deliver the
+  callbacks of a finished readback promptly, so the timestamps arrive
+  late.
+
+### wgpu 31, the timestamps on Metal, in full
+
+- The samples of a pass are written into a **counter sample buffer** that
+  belongs to the query set, and the resolve reads it. `MTLCounterSampleBuffer`
+  is what the Metal backend attaches to the render pass.
+- **A resolve in the same command buffer as the pass works** — the
+  samples are there. The note that a same-buffer resolve "gives zeros"
+  was measured with a pass that had **no draw commands**, and a pass with
+  no draw commands writes no samples at all. Both things are true, and
+  they were confused.
+- A resolve in a **later** command buffer works too, and that is what the
+  timer does: the samples of a frame are only resolvable by a later
+  command buffer.
+- **The counter sample buffer is shared by every frame.** A resolve that
+  runs late can read the samples of the *next* frame, and the
+  measurement comes back empty. This is what the sandbox sees: the GPU
+  time of the pass is there on some frames and empty on others. A query
+  set per frame in flight would fix it; that is the profiler's problem,
+  and it is worth doing in M2.
+- The resolve is followed by a **compute shader** that normalises the
+  samples, and it is that shader that reads the counter sample buffer.
+- A pass with no draw commands writes no samples on Metal: the samples
+  are taken at the vertex and fragment stage boundaries, and the stages
+  do not run for an empty pass. A frame that only clears measures zero,
+  which is correct but worth knowing.
+
+### reading a texture back
+
+- The rows of a copy into a buffer must start at a multiple of **256
+  bytes**, so the rows of the picture that comes back are padded and the
+  padding has to be taken out. `Queue::write_texture` does not have that
+  rule.
+- The swap chain can be read back when its usage has `COPY_SRC`.
 
 ### the atlas layout
 
@@ -456,21 +516,27 @@ These differ from older `wgpu` versions and cost the most time to establish.
    assumed green until that has run.
 2. Keep this file updated as each slice lands: the branch table, the test
    counts and the "next steps" list should reflect reality, not intention.
-3. Continue with **M1.5** (`gf_render`: upload the cell buffer and the atlas,
-   one fullscreen draw, the layer uniforms, the timing HUD as cells), then
-   M1.6 (CI and polish).
+3. Continue with **M1.6** (CI and polish): the resize and DPI checks,
+   the performance measurement against the acceptance (60 fps for 65k
+   cells), and the last of the documentation.
    Section 5 lists the API facts those slices depend on; re-check them
    against the pinned versions' sources before relying on anything new.
-4. The M1.5 present pass has to answer two questions the CPU rasteriser
-   already answers:
-   - **Where the sRGB to linear conversion happens.** The cells hold
-     sRGB bytes and the blend is in linear light (8.9). The rasteriser
-     decodes, mixes and encodes; the shader must do the same, and the
-     parity test between them is what proves it.
-   - **The atlas sampling.** The atlas is a grid of cells, so the shader
-     computes the cell from the pixel, works out the glyph's tile and
-     samples the coverage (appendix B). The coverage is one byte per
-     pixel, so the texture is `R8Unorm` and the sampler is nearest.
+4. Two things M1.5 settled, and one it did not:
+   - **The colour.** The cells hold sRGB bytes and the blend is in linear
+     light (8.9). The shader decodes the background and the foreground,
+     mixes them and writes linear; the sRGB surface encodes on the way
+     out. The parity test between the GPU and the CPU rasteriser is what
+     proves it, and the sketch of appendix B now says the same.
+   - **The atlas.** It is a grid of cells, so the shader works out the
+     cell from the pixel and the tile of the glyph from the atlas; the
+     coverage is one byte per pixel, the texture is `R8Unorm` and the
+     sampler is the nearest one.
+   - **The measurement of a frame that is drawn into the swap chain is
+     sometimes empty on Metal**, because the counter sample buffer is
+     shared by every frame and a resolve that runs late reads the
+     samples of the next frame. A query set per frame in flight would
+     fix it. The offscreen path is measured every time, and that is what
+     the test of the pass checks.
 5. Things the earlier slices left open, on purpose:
    - **The present mode.** `PresentPolicy` is a parameter of
      `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
@@ -490,10 +556,11 @@ These differ from older `wgpu` versions and cost the most time to establish.
      the shaders do the sRGB to linear conversion — the present pass in
      M1.5 writes it, and the CPU rasteriser is the reference it is checked
      against.
-6. **The atlas loader in the sandbox is temporary.** `games/sandbox/src/atlas.rs`
-   reads the three files of an atlas by hand. The asset layer of M2
-   (`gf_assets`) replaces it; the file format itself — `gf_cellgrid::AtlasFile`,
-   with its version — is the part that stays.
+6. **The atlas loader is temporary.** `gf_render::atlas` reads the three
+   files of an atlas by hand, because the renderer owns the upload of the
+   atlases (architecture.md 4.2). The asset layer of M2 (`gf_assets`)
+   replaces it; the file format itself — `gf_cellgrid::AtlasFile`, with
+   its version — is the part that stays.
 7. **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
    blocks of characters the bake draws. When the asset layer arrives, that
    list becomes a file, and the baker reads it.

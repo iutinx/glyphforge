@@ -1677,6 +1677,15 @@ fn unpack_rgba8(c: u32) -> vec4<f32> {
         f32((c >> 16u) & 255u), f32((c >> 24u) & 255u)) / 255.0;
 }
 
+// The colours of the cells are sRGB, and the blending is in linear light
+// (8.9), so the two are decoded before they are mixed. The surface is
+// sRGB, so the driver encodes the result on the way out.
+fn srgb_to_linear(value: vec3<f32>) -> vec3<f32> {
+    let low = value / 12.92;
+    let high = pow((value + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(low, high, value > vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(frag.xy) - U.origin_px;
@@ -1689,7 +1698,10 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let gy = cell.glyph / U.atlas_cols;
     let texel = vec2<i32>(vec2<u32>(gx, gy) * U.atlas_cell_px + local);
     let cov = textureLoad(atlas, texel, 0).r;
-    return mix(unpack_rgba8(cell.bg), unpack_rgba8(cell.fg), cov);
+    let bg = unpack_rgba8(cell.bg);
+    let fg = unpack_rgba8(cell.fg);
+    let mixed = mix(srgb_to_linear(bg.rgb), srgb_to_linear(fg.rgb), cov);
+    return vec4<f32>(mixed, bg.a);
 }
 ```
 
