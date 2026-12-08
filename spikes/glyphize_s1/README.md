@@ -42,6 +42,8 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | `--mode <a\|b\|c>` | The mode of every material, past the opinion of each one |
 | `--fallback <a\|b\|c>` | The mode of the materials that have no opinion (a) |
 | `--edges` | Lay the edges over the glyph of the cell, whichever mode it is |
+| `--lit <file>` | Write the world before the glyphize, and measure its banding |
+| `--normal <4\|8\|16>` | The normal of the G-buffer: eight bits, sixteen bits octahedral, or four bits as a control |
 
 ## The slices
 

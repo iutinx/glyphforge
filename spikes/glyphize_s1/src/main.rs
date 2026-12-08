@@ -1,12 +1,9 @@
 //! Spike S1: does glyphize look good?
 //!
-//! The spike draws a small 2.5D scene into a G-buffer, turns the G-buffer
-//! into cells with the glyphize pass, and draws the cells with the present
-//! pass of the engine. The picture it writes is what the look of the
-//! glyphize is judged on (docs/architecture.md 18).
-//!
-//! Only mode A is here — the ramp. The edge-aware ramp and the shape
-//! matching come in the slices after this one.
+//! The spike draws a small 2.5D scene into a G-buffer, lights it, turns
+//! the G-buffer into cells with the glyphize pass, and draws the cells
+//! with the present pass of the engine. The picture it writes is what
+//! the look of the glyphize is judged on (docs/architecture.md 18).
 //!
 //! ```sh
 //! cargo run --manifest-path spikes/glyphize_s1/Cargo.toml -- --png s1.png
@@ -15,6 +12,7 @@
 mod glyphize;
 mod material;
 mod scene;
+mod shade;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,6 +30,7 @@ use wgpu::{
 
 use crate::glyphize::{GlyphizeInput, GlyphizePass};
 use crate::scene::ScenePass;
+use crate::shade::ShadePass;
 
 /// Where the baked atlases are, relative to the root of the repository.
 const ATLAS_ROOT: &str = "assets/fonts/bake";
@@ -55,7 +54,7 @@ fn run() -> anyhow::Result<()> {
     let context = GpuContext::new(&GpuConfig::default())?;
     let device = context.device();
 
-    // The atlas of the cells: the glyphs the ramp is made of.
+    // The atlas of the cells: the glyphs the ramps are made of.
     let cell_px = options.cell_px;
     let atlas = Atlas::load(&atlas_directory(cell_px), "regular")?;
     let atlas_texture = AtlasTexture::new(device, atlas.file.atlas.size_px, atlas.coverage());
@@ -102,8 +101,24 @@ fn run() -> anyhow::Result<()> {
         "the shape of the glyphs is loaded"
     );
 
-    // The scene, and the pass that turns it into cells.
-    let scene = ScenePass::new(&context, size);
+    // The scene, the pass that lights it, and the pass that turns it
+    // into cells.
+    //
+    // The G-buffer is rendered at the size of the picture times the
+    // supersample, so that every cell covers more than one texel.
+    let scene_size = UVec2::new(
+        size.x.saturating_mul(options.supersample),
+        size.y.saturating_mul(options.supersample),
+    );
+    let scene = ScenePass::new(&context, scene_size, options.octahedral);
+    let shade = ShadePass::new(
+        &context,
+        scene_size,
+        scene.albedo_view(),
+        scene.normal_view(),
+        scene.emissive_view(),
+        options.octahedral,
+    );
     let glyphize = GlyphizePass::new(
         &context,
         &GlyphizeInput {
@@ -116,36 +131,28 @@ fn run() -> anyhow::Result<()> {
             default_mode: options.fallback,
             edge_over: options.edges,
             cells: layer.cell_buffer(),
-            lit: scene.albedo_view(),
+            lit: shade.lit_view(),
             material_view: scene.material_view(),
             depth_view: scene.depth_view(),
         },
     );
 
     // The picture the cells are drawn into.
-    let target = device.create_texture(&TextureDescriptor {
-        label: Some("picture"),
-        size: wgpu::Extent3d {
-            width: size.x,
-            height: size.y,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8UnormSrgb,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
-    });
-    let target_view = target.create_view(&TextureViewDescriptor::default());
+    let (target, target_view) = picture_target(device, size);
 
-    // The frame: the scene, the glyphize, and the present.
+    // The frame: the scene, the light of it, the glyphize, and the
+    // present.
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("frame"),
     });
-    scene.set_camera(context.queue(), options.camera, options.time);
+    scene.set_camera(
+        context.queue(),
+        options.camera,
+        options.time,
+        options.normal_bits,
+    );
     scene.draw(&mut encoder);
+    shade.draw(&mut encoder);
     glyphize.dispatch(&mut encoder);
     let pipeline = present.pipeline(TextureFormat::Rgba8UnormSrgb)?;
     layer.draw(pipeline, &mut encoder, &target_view, None);
@@ -161,7 +168,97 @@ fn run() -> anyhow::Result<()> {
         "the picture is written"
     );
 
+    // The world before the glyphize, and what its normals cost.
+    if options.lit.is_some() {
+        write_lit_picture(&context, &options, &shade)?;
+    }
+
     Ok(())
+}
+
+/// Writes the world before the glyphize, and measures its banding.
+///
+/// The banding of a normal is in the light of the world and nowhere
+/// else, so the probe looks at the world itself.
+fn write_lit_picture(
+    context: &GpuContext,
+    options: &Options,
+    shade: &ShadePass,
+) -> anyhow::Result<()> {
+    let device = context.device();
+    let size = UVec2::new(
+        options.size.x.saturating_mul(options.supersample),
+        options.size.y.saturating_mul(options.supersample),
+    );
+    let (target, view) = picture_target(device, size);
+
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("lit"),
+    });
+    shade.draw_picture(&mut encoder, &view);
+    context.queue().submit([encoder.finish()]);
+
+    let pixels = gf_render::offscreen::read_texture(context, &target, size)?;
+    let path = options.lit.as_ref().context("no picture of the world")?;
+    write_png(path, size, &pixels)?;
+    let (runs, levels) = banding(&pixels, size, options.supersample);
+    tracing::info!(
+        runs,
+        levels,
+        skipped = levels.saturating_sub(runs),
+        "the shading of the stone, along a row"
+    );
+    Ok(())
+}
+
+/// The steps of the shading of the stone along a row.
+///
+/// The stone is round, so its shading is a smooth curve. A normal of
+/// eight bits turns that curve into steps, and every step skips a level
+/// or two: the world shows bands. The runs are the steps there are, and
+/// the levels are the steps there could have been.
+fn banding(pixels: &[u8], size: UVec2, supersample: u32) -> (usize, usize) {
+    let row = 1080 * supersample;
+    let first = 1350 * supersample;
+    let last = 1700 * supersample;
+    let mut runs = 0;
+    let mut previous = None;
+    let mut levels: Vec<u8> = Vec::new();
+
+    for x in first..last {
+        let index = usize::try_from(row * size.x + x).unwrap_or(0) * 4;
+        let value = pixels.get(index).copied().unwrap_or(0);
+        if previous != Some(value) {
+            runs += 1;
+            previous = Some(value);
+        }
+        if !levels.contains(&value) {
+            levels.push(value);
+        }
+    }
+
+    (runs, levels.len())
+}
+
+/// Makes the picture the cells are drawn into.
+fn picture_target(device: &wgpu::Device, size: UVec2) -> (wgpu::Texture, wgpu::TextureView) {
+    let target = device.create_texture(&TextureDescriptor {
+        label: Some("picture"),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8UnormSrgb,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let view = target.create_view(&TextureViewDescriptor::default());
+    (target, view)
 }
 
 /// Writes an image of pixels as a PNG.
@@ -184,6 +281,8 @@ fn atlas_directory(cell_px: UVec2) -> PathBuf {
 struct Options {
     /// Where to write the picture.
     png: PathBuf,
+    /// Where to write the world before the glyphize.
+    lit: Option<PathBuf>,
     /// The size of the picture, in pixels.
     size: UVec2,
     /// The size of one cell, in pixels.
@@ -200,6 +299,10 @@ struct Options {
     fallback: material::Mode,
     /// Whether the edges are laid over the glyph of the cell.
     edges: bool,
+    /// Whether the normal of the G-buffer is packed octahedrally.
+    octahedral: bool,
+    /// How many bits the normal of the G-buffer is written with.
+    normal_bits: u32,
 }
 
 impl Options {
@@ -207,6 +310,7 @@ impl Options {
     fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Self> {
         let mut options = Self {
             png: PathBuf::from("s1.png"),
+            lit: None,
             size: UVec2::new(2560, 1440),
             cell_px: UVec2::new(12, 24),
             supersample: 1,
@@ -216,6 +320,8 @@ impl Options {
             mode: None,
             fallback: material::Mode::Ramp,
             edges: false,
+            octahedral: false,
+            normal_bits: 8,
         };
 
         let mut args = args.peekable();
@@ -224,6 +330,10 @@ impl Options {
                 "--png" => {
                     let value = args.next().context("--png needs a file")?;
                     options.png = PathBuf::from(value);
+                }
+                "--lit" => {
+                    let value = args.next().context("--lit needs a file")?;
+                    options.lit = Some(PathBuf::from(value));
                 }
                 "--size" => {
                     let value = args.next().context("--size needs a size")?;
@@ -255,6 +365,26 @@ impl Options {
                 }
                 "--edges" => {
                     options.edges = true;
+                }
+                "--normal" => {
+                    let value = args.next().context("--normal needs a format")?;
+                    match value.as_str() {
+                        "8" | "rgba8" => {
+                            options.octahedral = false;
+                            options.normal_bits = 8;
+                        }
+                        "16" | "rg16" | "octahedral" => {
+                            options.octahedral = true;
+                            options.normal_bits = 8;
+                        }
+                        "4" => {
+                            // The positive control of the probe: a normal
+                            // of four bits has to show its banding.
+                            options.octahedral = false;
+                            options.normal_bits = 4;
+                        }
+                        _ => anyhow::bail!("the normal format is one of 4, 8, 16"),
+                    }
                 }
                 other => anyhow::bail!("unknown option `{other}`"),
             }

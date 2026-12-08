@@ -23,9 +23,6 @@ use wgpu::{
 /// The colour of the world.
 pub const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
-/// The normal of the world.
-pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
-
 /// How far away the world is.
 pub const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
 
@@ -34,6 +31,20 @@ pub const MATERIAL_FORMAT: TextureFormat = TextureFormat::R16Uint;
 
 /// What glows.
 pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// The format of the normal of the world.
+///
+/// The question of architecture.md 8.3 is which of the two the engine
+/// takes: three numbers of eight bits each, or two numbers of sixteen
+/// bits with the normal folded into them. The spike renders both.
+#[must_use]
+pub const fn normal_format(octahedral: bool) -> TextureFormat {
+    if octahedral {
+        TextureFormat::Rg16Float
+    } else {
+        TextureFormat::Rgba8Unorm
+    }
+}
 
 /// The shader of the scene.
 const SCENE_SHADER: &str = include_str!("shaders/scene.wgsl");
@@ -48,7 +59,8 @@ struct Camera {
     size: [f32; 2],
     /// The time, for the water.
     time: f32,
-    _padding: f32,
+    /// How many bits the normal is written with.
+    normal_bits: u32,
 }
 
 /// The pass that draws the scene into the G-buffer.
@@ -63,12 +75,16 @@ pub struct ScenePass {
 impl ScenePass {
     /// Creates the pass and the G-buffer.
     ///
+    /// The normal of the G-buffer is either three numbers of eight bits
+    /// or two numbers of sixteen bits with the normal folded into them,
+    /// and the shader that draws the world is the one that matches.
+    ///
     /// # Panics
     ///
     /// Panics when the shader does not compile, which is a mistake in the
     /// spike and not something that can happen at runtime.
     #[must_use]
-    pub fn new(context: &GpuContext, size: UVec2) -> Self {
+    pub fn new(context: &GpuContext, size: UVec2, octahedral: bool) -> Self {
         let device = context.device();
 
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -107,9 +123,13 @@ impl ScenePass {
             },
             fragment: Some(FragmentState {
                 module: &module,
-                entry_point: Some("fs_main"),
+                entry_point: Some(if octahedral {
+                    "fs_main_packed"
+                } else {
+                    "fs_main"
+                }),
                 compilation_options: PipelineCompilationOptions::default(),
-                targets: &targets(),
+                targets: &targets(octahedral),
             }),
             primitive: PrimitiveState::default(),
             depth_stencil: None,
@@ -122,7 +142,7 @@ impl ScenePass {
             offset: [0.0, 0.0],
             size: [as_f32(size.x), as_f32(size.y)],
             time: 0.0,
-            _padding: 0.0,
+            normal_bits: 8,
         };
         let camera_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("camera"),
@@ -136,7 +156,7 @@ impl ScenePass {
 
         let textures = [
             make_texture(device, ALBEDO_FORMAT, size, "gbuffer.albedo"),
-            make_texture(device, NORMAL_FORMAT, size, "gbuffer.normal"),
+            make_texture(device, normal_format(octahedral), size, "gbuffer.normal"),
             make_texture(device, DEPTH_FORMAT, size, "gbuffer.depth"),
             make_texture(device, MATERIAL_FORMAT, size, "gbuffer.material"),
             make_texture(device, EMISSIVE_FORMAT, size, "gbuffer.emissive"),
@@ -182,6 +202,18 @@ impl ScenePass {
         &self.views[3]
     }
 
+    /// The view of the normal of the world.
+    #[must_use]
+    pub const fn normal_view(&self) -> &TextureView {
+        &self.views[1]
+    }
+
+    /// The view of what glows.
+    #[must_use]
+    pub const fn emissive_view(&self) -> &TextureView {
+        &self.views[4]
+    }
+
     /// The view of the depth of the world.
     #[must_use]
     pub const fn depth_view(&self) -> &TextureView {
@@ -189,12 +221,12 @@ impl ScenePass {
     }
 
     /// Moves the camera, and sets the time of the scene.
-    pub fn set_camera(&self, queue: &wgpu::Queue, offset: [f32; 2], time: f32) {
+    pub fn set_camera(&self, queue: &wgpu::Queue, offset: [f32; 2], time: f32, normal_bits: u32) {
         let camera = Camera {
             offset,
             size: [as_f32(self.size.x), as_f32(self.size.y)],
             time,
-            _padding: 0.0,
+            normal_bits,
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&camera));
     }
@@ -264,10 +296,10 @@ impl ScenePass {
 }
 
 /// The targets of the G-buffer, in the order of the attachments.
-fn targets() -> [Option<ColorTargetState>; 5] {
+fn targets(octahedral: bool) -> [Option<ColorTargetState>; 5] {
     [
         ALBEDO_FORMAT,
-        NORMAL_FORMAT,
+        normal_format(octahedral),
         DEPTH_FORMAT,
         MATERIAL_FORMAT,
         EMISSIVE_FORMAT,
