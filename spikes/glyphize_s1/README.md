@@ -14,18 +14,21 @@ what the engine should do.
 1. **A scene.** A small 2.5D world — a plain with grass, a pool, a stone, a
    wall with lit windows, and the sky above it — drawn by a fragment shader
    into the five G-buffer targets of architecture.md §8.3: albedo, normal,
-   depth, material and emissive.
+   depth, material and emissive. Nothing is lit there: the shade pass lights
+   the G-buffer, the way the engine will.
 2. **The glyphize.** A compute pass, one thread per cell, that works out the
    statistics of the block of G-buffer pixels the cell covers and picks a
    glyph for it. All three modes of architecture.md §9.3 are here: the ramp,
    the edge-aware ramp, and the shape matching.
 3. **The present.** The present pass of the engine draws the cells, and the
-   picture is written out as a PNG.
+   picture is written out as a PNG — or drawn in a window, where the knobs
+   can be turned while the world is on the screen.
 
 ## Running it
 
 ```sh
 cargo run --manifest-path spikes/glyphize_s1/Cargo.toml -- --png s1.png
+cargo run --manifest-path spikes/glyphize_s1/Cargo.toml -- --window --size 1600x900
 ```
 
 The run has to be made from the root of the repository: the atlas it draws
@@ -34,6 +37,9 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | The flag | What it does |
 |---|---|
 | `--png <file>` | Where to write the picture |
+| `--lit <file>` | Where to write the world before the glyphize |
+| `--window` | Open a window instead of writing a picture |
+| `--seconds <n>` | How long the window stays open |
 | `--size <WxH>` | The size of the picture, in pixels (2560×1440) |
 | `--cell <WxH>` | The size of one cell, in pixels (12×24) |
 | `--supersample <n>` | How many G-buffer pixels there are to a cell pixel (1) |
@@ -42,8 +48,26 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | `--mode <a\|b\|c>` | The mode of every material, past the opinion of each one |
 | `--fallback <a\|b\|c>` | The mode of the materials that have no opinion (a) |
 | `--edges` | Lay the edges over the glyph of the cell, whichever mode it is |
-| `--lit <file>` | Write the world before the glyphize, and measure its banding |
 | `--normal <4\|8\|16>` | The normal of the G-buffer: eight bits, sixteen bits octahedral, or four bits as a control |
+| `--gamma <f>` | The curve of the brightness that picks the glyph |
+| `--edge-threshold <f>` | How strong an edge has to be before it is drawn |
+| `--weight-shape <f>` | How much the shape of the glyph counts towards the match |
+| `--weight-edge <f>` | How much the edge of the glyph counts towards the match |
+
+## The keys of the window
+
+| The key | What it does |
+|---|---|
+| the arrows | pan the world |
+| `1`, `2`, `3` | the ramp, the edges, the shape matching, for every material |
+| `0` | the modes of the materials, as they are written |
+| `e` | the edges over the glyph of the cell |
+| `[`, `]` | the curve of the brightness |
+| `-`, `=` | how strong an edge has to be |
+| `;`, `'` | how much the shape of the glyph counts |
+| `,`, `.` | how much the edge of the glyph counts |
+| `p` | write the window out as a picture |
+| `escape` | quit |
 
 ## The slices
 
