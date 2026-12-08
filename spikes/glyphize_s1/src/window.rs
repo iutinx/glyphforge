@@ -27,6 +27,7 @@ use gf_platform::window::{PlatformWindow, WindowState};
 
 use crate::Options;
 use crate::material::Mode;
+use crate::snap::Snap;
 use crate::world::World;
 
 /// Runs the window until it is closed.
@@ -206,6 +207,15 @@ fn turn(world: &mut World, key: Key, pressed: bool) {
         Key::Character('3') => world.mode = Some(Mode::Shape),
         Key::Character('0') => world.mode = None,
         Key::Character('e' | 'E') => world.edges = !world.edges,
+        Key::Character('s' | 'S') => {
+            // The snap of the camera: free, a cell, or a quarter of a
+            // cell.
+            world.snap = match world.snap {
+                Snap::None => Snap::Cell,
+                Snap::Cell => Snap::Quarter,
+                Snap::Quarter => Snap::None,
+            };
+        }
         Key::Character('[') => world.knobs.gamma = (world.knobs.gamma - 0.05).max(0.05),
         Key::Character(']') => world.knobs.gamma = (world.knobs.gamma + 0.05).min(4.0),
         Key::Character('-') => {
@@ -242,6 +252,7 @@ fn turn(world: &mut World, key: Key, pressed: bool) {
         tracing::info!(
             mode = ?world.mode,
             edges = world.edges,
+            snap = world.snap.name(),
             knobs = world.knobs.describe(),
             "the settings of the moment"
         );

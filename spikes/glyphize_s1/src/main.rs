@@ -15,6 +15,8 @@ mod knobs;
 mod material;
 mod scene;
 mod shade;
+mod shimmer;
+mod snap;
 mod window;
 mod world;
 
@@ -32,6 +34,7 @@ use wgpu::{
 
 use crate::knobs::Knobs;
 use crate::material::Mode;
+use crate::snap::Snap;
 use crate::world::World;
 
 /// Where the baked atlases are, relative to the root of the repository.
@@ -57,7 +60,63 @@ fn run() -> anyhow::Result<()> {
         return window::run(&options);
     }
 
+    if options.frames > 1 {
+        return shimmer(&options);
+    }
+
     picture(&options)
+}
+
+/// Pans the world and measures the shimmer.
+///
+/// The shimmer is the twinkle of the glyphs when the camera moves: the
+/// world slides under the cells, and the glyph of a cell changes with
+/// it. The number of the cells that change between two frames is the
+/// measure of it.
+fn shimmer(options: &Options) -> anyhow::Result<()> {
+    let mut world = World::new(options)?;
+    let (target, view) = picture_target(world.context.device(), options.size);
+    let mut measure = shimmer::Shimmer::default();
+    let mut previous: Option<Vec<u8>> = None;
+
+    for frame in 0..options.frames {
+        world.camera[0] += options.pan;
+
+        let mut encoder =
+            world
+                .context
+                .device()
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("frame"),
+                });
+        world.render(&mut encoder, &view, TextureFormat::Rgba8UnormSrgb)?;
+        world.context.queue().submit([encoder.finish()]);
+
+        if let Some(prefix) = &options.dump {
+            let path = format!("{}{frame:03}.png", prefix.display());
+            let pixels = gf_render::offscreen::read_texture(&world.context, &target, options.size)?;
+            write_png(std::path::Path::new(&path), options.size, &pixels)?;
+        }
+
+        let cells = shimmer::read_cells(&world.context, world.cells(), world.cells().size())?;
+        if let Some(before) = &previous {
+            let changed = shimmer::changed(before, &cells);
+            measure.add(changed);
+            tracing::info!(frame, changed, "the cells that changed");
+        }
+        previous = Some(cells);
+    }
+
+    tracing::info!(
+        snap = options.snap.name(),
+        pan = options.pan,
+        frames = measure.frames,
+        mean = measure.mean(),
+        worst = measure.worst,
+        cells = world.cells().size() / 16,
+        "the shimmer of the picture"
+    );
+    Ok(())
 }
 
 /// Draws the world, glyphizes it, and writes the picture.
@@ -229,6 +288,14 @@ pub struct Options {
     pub normal_bits: u32,
     /// The knobs of the glyphize.
     pub knobs: Knobs,
+    /// How the camera is snapped to the cells.
+    pub snap: Snap,
+    /// How many frames the picture is measured over.
+    pub frames: u32,
+    /// How far the camera goes a frame, in design units.
+    pub pan: f32,
+    /// Where the frames of the measurement are written.
+    pub dump: Option<PathBuf>,
 }
 
 impl Options {
@@ -261,6 +328,10 @@ impl Options {
             octahedral: false,
             normal_bits: 8,
             knobs: Knobs::default(),
+            snap: Snap::None,
+            frames: 1,
+            pan: 12.0,
+            dump: None,
         }
     }
 
@@ -319,23 +390,26 @@ impl Options {
             }
             "--normal" => {
                 let value = args.next().context("--normal needs a format")?;
-                match value.as_str() {
-                    "8" | "rgba8" => {
-                        self.octahedral = false;
-                        self.normal_bits = 8;
-                    }
-                    "16" | "rg16" | "octahedral" => {
-                        self.octahedral = true;
-                        self.normal_bits = 8;
-                    }
-                    "4" => {
-                        // The positive control of the probe: a normal
-                        // of four bits has to show its banding.
-                        self.octahedral = false;
-                        self.normal_bits = 4;
-                    }
-                    _ => anyhow::bail!("the normal format is one of 4, 8, 16"),
-                }
+                let (octahedral, bits) = parse_normal(&value)?;
+                self.octahedral = octahedral;
+                self.normal_bits = bits;
+            }
+            "--snap" => {
+                let value = args.next().context("--snap needs a snap")?;
+                self.snap = Snap::parse(&value)
+                    .ok_or_else(|| anyhow::anyhow!("the snap is one of none, cell, quarter"))?;
+            }
+            "--dump" => {
+                let value = args.next().context("--dump needs a prefix")?;
+                self.dump = Some(PathBuf::from(value));
+            }
+            "--frames" => {
+                let value = args.next().context("--frames needs a number")?;
+                self.frames = value.parse()?;
+            }
+            "--pan" => {
+                let value = args.next().context("--pan needs a number")?;
+                self.pan = value.parse()?;
             }
             "--gamma" => {
                 let value = args.next().context("--gamma needs a number")?;
@@ -386,6 +460,19 @@ fn parse_position(text: &str) -> anyhow::Result<[f32; 2]> {
         x.parse().context("the first number is a number")?,
         y.parse().context("the second number is a number")?,
     ])
+}
+
+/// Reads the format of the normal of the G-buffer.
+///
+/// The four bits are the positive control of the probe: a normal of so
+/// few bits has to show its banding.
+fn parse_normal(text: &str) -> anyhow::Result<(bool, u32)> {
+    match text {
+        "8" | "rgba8" => Ok((false, 8)),
+        "16" | "rg16" | "octahedral" => Ok((true, 8)),
+        "4" => Ok((false, 4)),
+        _ => anyhow::bail!("the normal format is one of 4, 8, 16"),
+    }
 }
 
 /// Reads a mode, such as "a".

@@ -15,6 +15,7 @@ use crate::knobs::Knobs;
 use crate::material::{self, Material};
 use crate::scene::ScenePass;
 use crate::shade::ShadePass;
+use crate::snap::Snap;
 
 /// The world of the spike.
 pub struct World {
@@ -32,6 +33,11 @@ pub struct World {
     shade: ShadePass,
     /// The pass that turns it into cells.
     glyphize: GlyphizePass,
+    /// The cells the glyphize writes into.
+    ///
+    /// They are the world's own, so that the shimmer can be measured:
+    /// the buffer of the layer cannot be read back.
+    cells: wgpu::Buffer,
     /// The materials of the world, as they are written.
     table: Vec<Material>,
     /// The knobs of the moment.
@@ -46,6 +52,12 @@ pub struct World {
     pub time: f32,
     /// How many bits the normal of the G-buffer is written with.
     normal_bits: u32,
+    /// How the camera is snapped to the cells.
+    pub snap: Snap,
+    /// The size of one cell, in pixels.
+    cell_px: UVec2,
+    /// The size of the world, in pixels.
+    size: UVec2,
 }
 
 impl World {
@@ -105,6 +117,19 @@ impl World {
             size.x.saturating_mul(options.supersample),
             size.y.saturating_mul(options.supersample),
         );
+        // The cells of the world. The glyphize writes into them, and
+        // they are copied into the layer that the present pass draws.
+        let cell_size = u64::try_from(std::mem::size_of::<gf_cellgrid::GpuCell>()).unwrap_or(16);
+        let count = u64::from(grid.x) * u64::from(grid.y);
+        let cells = context.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world cells"),
+            size: (count * cell_size).max(cell_size),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let scene = ScenePass::new(&context, scene_size, options.octahedral);
         let shade = ShadePass::new(
             &context,
@@ -126,7 +151,7 @@ impl World {
                 default_mode: options.fallback,
                 edge_over: options.edges,
                 knobs: &options.knobs,
-                cells: layer.cell_buffer(),
+                cells: &cells,
                 lit: shade.lit_view(),
                 material_view: scene.material_view(),
                 depth_view: scene.depth_view(),
@@ -141,6 +166,7 @@ impl World {
             scene,
             shade,
             glyphize,
+            cells,
             table,
             knobs: options.knobs,
             camera: options.camera,
@@ -148,6 +174,9 @@ impl World {
             edges: options.edges,
             time: options.time,
             normal_bits: options.normal_bits,
+            snap: options.snap,
+            cell_px,
+            size,
         };
         world.apply();
         Ok(world)
@@ -176,6 +205,26 @@ impl World {
         packed.materials
     }
 
+    /// The size of a cell, in the design units of the world.
+    ///
+    /// The picture is scaled to fit the design, so a cell of twelve by
+    /// twenty-four pixels is a different number of design units when
+    /// the picture is a different size.
+    #[must_use]
+    pub fn cell_in_design_units(&self) -> [f32; 2] {
+        let scale = f32::from(u16::try_from(self.size.y).unwrap_or(u16::MAX)) / 1440.0;
+        [
+            f32::from(u16::try_from(self.cell_px.x).unwrap_or(u16::MAX)) / scale,
+            f32::from(u16::try_from(self.cell_px.y).unwrap_or(u16::MAX)) / scale,
+        ]
+    }
+
+    /// The cells of the world, as they are now.
+    #[must_use]
+    pub fn cells(&self) -> &wgpu::Buffer {
+        &self.cells
+    }
+
     /// Draws the light of the world into a target.
     ///
     /// The world before the glyphize: the banding of a normal is in
@@ -193,15 +242,16 @@ impl World {
         target: &TextureView,
         format: TextureFormat,
     ) -> anyhow::Result<()> {
-        self.scene.set_camera(
-            self.context.queue(),
-            self.camera,
-            self.time,
-            self.normal_bits,
-        );
+        let camera = self.snap.apply(self.camera, self.cell_in_design_units());
+        self.scene
+            .set_camera(self.context.queue(), camera, self.time, self.normal_bits);
         self.scene.draw(encoder);
         self.shade.draw(encoder);
         self.glyphize.dispatch(encoder);
+        // The cells of the world are copied into the layer the present
+        // pass draws.
+        let size = self.layer.cell_buffer().size();
+        encoder.copy_buffer_to_buffer(&self.cells, 0, self.layer.cell_buffer(), 0, size);
         let pipeline = self.present.pipeline(format)?;
         self.layer.draw(pipeline, encoder, target, None);
         Ok(())
