@@ -211,7 +211,7 @@ pub fn table() -> Vec<Material> {
             id: LIGHT,
             name: "light",
             // Sparkles, driven by what glows (9.5).
-            mode: Mode::Ramp,
+            mode: Mode::Shape,
             ramp: " *+#%@",
             edge: "",
             candidates: " *+#%@",

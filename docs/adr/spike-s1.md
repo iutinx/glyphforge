@@ -126,6 +126,70 @@ also loses the *strength* of an edge: a cell that is half in shadow and half
 in light is matched against the brightness, and the edge term only knows the
 direction. The tuning pass (S1e) is where these are turned.
 
+## S1e — the tuning, and the verdict
+
+The scene of the spike is lit *after* it is drawn: the scene pass writes what
+the world is made of — the colour of it, the normal of it, how far away it is,
+what glows — and a shade pass turns that into light. That is the way the
+engine will do it (§8.3, §8.9), and it is the only way to see what the
+packing of a normal costs.
+
+![the world before the glyphize, with the normal of eight bits](../spikes/glyphize_s1/pictures/s1e-lit-normal8.png)
+
+### The normal of the G-buffer — the question of §8.3
+
+`Rgba8Unorm` with the normal in three numbers, or `Rg16Float` with the normal
+folded into two numbers (octahedral). Both are four bytes a pixel. The spike
+renders the world both ways and measures the banding: the stone is round, so
+its shading is a smooth curve, and a normal of too few bits turns that curve
+into steps.
+
+| The normal | The steps of the stone's shading | The biggest jump | The difference from the sixteen-bit picture |
+|---|---|---|---|
+| four bits (the control) | 15 | 8 levels | 12 levels |
+| eight bits | 60 | 1 level | 1 level |
+| sixteen bits, octahedral | 60 | 1 level | — |
+
+**The answer: the format does not matter for the look.** The banding of an
+eight-bit normal is under the resolution of an eight-bit picture: the two
+worlds differ by at most one level, in nine cells in ten the same, and
+nowhere is there a band to see. The control is what makes the answer
+trustworthy — with four bits the stone drops to fifteen steps with jumps of
+eight levels, so the probe can see banding, and there is none at eight.
+
+The engine should therefore take **`Rgba8Unorm` with three numbers**: the same
+bandwidth as the octahedral one, and no folding and no unpacking to pay for.
+The only reason to want the sixteen-bit one is a pipeline that keeps more
+precision than eight bits a channel — the lighting of a deferred renderer on
+a high-dynamic-range surface — and the spike has no such pipeline.
+
+### The supersample — the question of O17
+
+The G-buffer at twice the resolution changes **nine cells in ten** not at all,
+and the ones that change are the ones at the edge of a shape. The difference
+is not there to be seen.
+
+**The answer: the supersample factor is one.** A cell of twelve by twenty-four
+pixels is two hundred and eighty-eight samples of the world, and the matching
+and the edges have more than enough to work with. The resolution of the
+G-buffer is the scene pass's business — a real game has geometry that needs
+the antialiasing — and not the glyphize's.
+
+![the supersample at one](../spikes/glyphize_s1/pictures/s1e-supersample1.png)
+
+### The instrument
+
+The tuning needs an eye and a hand, so the spike has a window: the arrows
+pan the world, `1`, `2` and `3` are the three modes for every material, `0`
+is the modes of the materials as they are written, `e` lays the edges over the
+glyph, and the brackets and the punctuation turn the knobs. Every setting is
+written to the log when it is turned, so the picture and the settings that
+made it are one thing.
+
+### The verdict
+
+<!-- The verdict of the author, after the tuning session. -->
+
 ## Still to come
 
 - **S1e** — the tuning, and the verdict: the author judges the pictures, and
