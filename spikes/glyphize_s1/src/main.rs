@@ -103,6 +103,7 @@ fn run() -> anyhow::Result<()> {
             cells: layer.cell_buffer(),
             lit: scene.albedo_view(),
             material_view: scene.material_view(),
+            depth_view: scene.depth_view(),
         },
     );
 

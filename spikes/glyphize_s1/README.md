@@ -45,7 +45,7 @@ with is the baked one of the repository (`assets/fonts/bake`).
 - **S1a** — the scaffold, the scene, and mode A with one ramp. *Done.*
 - **S1b** — the material table, the colour rules, and the ramp of each
   material.
-- **S1c** — mode B: the edge-aware ramp.
+- **S1c** — mode B: the edge-aware ramp. *Done.*
 - **S1d** — mode C: the shape matching, with the descriptors the baker baked.
 - **S1e** — the tuning, and the verdict.
 - **S8** — the camera against the shimmer, in the same spike.

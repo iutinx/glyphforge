@@ -182,6 +182,12 @@ impl ScenePass {
         &self.views[3]
     }
 
+    /// The view of the depth of the world.
+    #[must_use]
+    pub const fn depth_view(&self) -> &TextureView {
+        &self.views[2]
+    }
+
     /// Moves the camera, and sets the time of the scene.
     pub fn set_camera(&self, queue: &wgpu::Queue, offset: [f32; 2], time: f32) {
         let camera = Camera {

@@ -36,6 +36,9 @@ pub struct Material {
     pub name: &'static str,
     /// The ramp of it: the characters, from the empty one to the densest.
     pub ramp: &'static str,
+    /// The edge glyphs of it: the characters of the four orientations, in
+    /// the order the shader buckets them.
+    pub edge: &'static str,
     /// How much brighter the glyph is than the scene.
     pub fg_boost: f32,
     /// How much darker the background is than the scene.
@@ -52,6 +55,10 @@ pub struct MaterialGpu {
     pub ramp_offset: u32,
     /// How many glyphs the ramp holds.
     pub ramp_length: u32,
+    /// Where the edge glyphs of the material start in the ramp buffer.
+    pub edge_offset: u32,
+    /// How many edge glyphs the material has.
+    pub edge_length: u32,
     /// How much darker the background is than the scene.
     pub bg_darken: f32,
     /// How much brighter the glyph is than the scene.
@@ -76,6 +83,7 @@ pub fn table() -> Vec<Material> {
             name: "sky",
             // Sparse and light, the way the reference has it (9.5).
             ramp: " .",
+            edge: "",
             fg_boost: 1.0,
             bg_darken: 0.55,
             saturate: 0.6,
@@ -85,6 +93,7 @@ pub fn table() -> Vec<Material> {
             name: "grass",
             // Dense fine glyphs, low contrast (9.5).
             ramp: " .:;=+",
+            edge: "",
             fg_boost: 1.15,
             bg_darken: 0.30,
             saturate: 0.85,
@@ -94,6 +103,7 @@ pub fn table() -> Vec<Material> {
             name: "stone",
             // Block glyphs, or a dense ramp of them (9.5).
             ramp: " .:-=+*#",
+            edge: "|/-\\",
             fg_boost: 1.0,
             bg_darken: 0.22,
             saturate: 0.45,
@@ -103,6 +113,7 @@ pub fn table() -> Vec<Material> {
             name: "water",
             // Rings and sparkles (9.5).
             ramp: " .~*",
+            edge: "",
             fg_boost: 1.25,
             bg_darken: 0.35,
             saturate: 1.0,
@@ -112,6 +123,7 @@ pub fn table() -> Vec<Material> {
             name: "wall",
             // Pixel blocks (9.5).
             ramp: " .:-=+",
+            edge: "|/-\\",
             fg_boost: 1.0,
             bg_darken: 0.25,
             saturate: 0.7,
@@ -121,6 +133,7 @@ pub fn table() -> Vec<Material> {
             name: "light",
             // Sparkles, driven by what glows (9.5).
             ramp: " *+#%@",
+            edge: "",
             fg_boost: 1.3,
             bg_darken: 0.18,
             saturate: 1.0,
@@ -159,9 +172,16 @@ pub fn pack(table: &[Material], atlas: &GlyphTable) -> Packed {
             let index = atlas.lookup_or_fallback(ch).map_or(0, |entry| entry.index);
             ramps.push(index);
         }
+        let edge_offset = u32::try_from(ramps.len()).unwrap_or(0);
+        for ch in material.edge.chars() {
+            let index = atlas.lookup_or_fallback(ch).map_or(0, |entry| entry.index);
+            ramps.push(index);
+        }
         materials.push(MaterialGpu {
             ramp_offset: offset,
             ramp_length: u32::try_from(material.ramp.chars().count()).unwrap_or(1),
+            edge_offset,
+            edge_length: u32::try_from(material.edge.chars().count()).unwrap_or(0),
             bg_darken: material.bg_darken,
             fg_boost: material.fg_boost,
             saturate: material.saturate,
