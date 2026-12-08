@@ -17,8 +17,8 @@ what the engine should do.
    depth, material and emissive.
 2. **The glyphize.** A compute pass, one thread per cell, that works out the
    statistics of the block of G-buffer pixels the cell covers and picks a
-   glyph for it. Mode A (the ramp) so far; the edge-aware ramp and the shape
-   matching come next.
+   glyph for it. All three modes of architecture.md §9.3 are here: the ramp,
+   the edge-aware ramp, and the shape matching.
 3. **The present.** The present pass of the engine draws the cells, and the
    picture is written out as a PNG.
 
@@ -39,14 +39,18 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | `--supersample <n>` | How many G-buffer pixels there are to a cell pixel (1) |
 | `--camera <x,y>` | Where the camera looks, in design units (1280,720) |
 | `--time <seconds>` | The time of the scene, for the water |
+| `--mode <a\|b\|c>` | The mode of every material, past the opinion of each one |
+| `--fallback <a\|b\|c>` | The mode of the materials that have no opinion (a) |
+| `--edges` | Lay the edges over the glyph of the cell, whichever mode it is |
 
 ## The slices
 
 - **S1a** — the scaffold, the scene, and mode A with one ramp. *Done.*
 - **S1b** — the material table, the colour rules, and the ramp of each
-  material.
+  material. *Done.*
 - **S1c** — mode B: the edge-aware ramp. *Done.*
 - **S1d** — mode C: the shape matching, with the descriptors the baker baked.
+  *Done.*
 - **S1e** — the tuning, and the verdict.
 - **S8** — the camera against the shimmer, in the same spike.
 

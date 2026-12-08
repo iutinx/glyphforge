@@ -57,6 +57,17 @@ impl Mode {
             Self::Shape => 3,
         }
     }
+
+    /// The mode of a name, for the command line.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "a" | "ramp" => Some(Self::Ramp),
+            "b" | "edge" => Some(Self::Edge),
+            "c" | "shape" => Some(Self::Shape),
+            _ => None,
+        }
+    }
 }
 
 /// A material, and how the glyphize draws it.
@@ -273,4 +284,15 @@ pub fn pack(table: &[Material], atlas: &GlyphTable) -> Packed {
     }
 
     Packed { materials, ramps }
+}
+
+/// Forces every material into a mode.
+///
+/// The mode of a material is its own opinion, and this is the way past
+/// it: the pictures that put the modes side by side need every material
+/// to be in the same one.
+pub fn force(materials: &mut [MaterialGpu], mode: Mode) {
+    for material in materials {
+        material.mode = mode.as_u32();
+    }
 }

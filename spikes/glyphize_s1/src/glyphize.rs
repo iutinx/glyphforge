@@ -26,6 +26,12 @@ const BODY: &str = include_str!("shaders/glyphize.wgsl");
 /// How many cells a workgroup holds.
 const WORKGROUP: u32 = 8;
 
+/// How many words of four bytes a descriptor holds.
+///
+/// The descriptor is forty-eight bytes (architecture.md 9.3), and the
+/// shader reads it as words.
+const DESCRIPTOR_WORDS: usize = gf_cellgrid::desc::DESCRIPTOR_SIZE / 4;
+
 /// The settings of the pass, as the shader sees them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -48,9 +54,13 @@ struct Settings {
     material_edge_weight: f32,
     /// How much a step in the depth counts towards an edge.
     depth_edge_weight: f32,
+    /// The mode of the materials that have no opinion of their own.
+    default_mode: u32,
+    /// Whether the edges are laid over the glyph of the cell.
+    edge_over: u32,
     _padding0: u32,
-    _padding1: [u32; 2],
-    _padding2: [u32; 2],
+    _padding1: u32,
+    _padding2: u32,
 }
 
 /// What the pass glyphizes.
@@ -66,6 +76,15 @@ pub struct GlyphizeInput<'a> {
     pub ramps: &'a [u32],
     /// The material table of the world.
     pub table: &'a [crate::material::MaterialGpu],
+    /// The shape of every glyph of the atlas.
+    pub descriptors: &'a [gf_cellgrid::GlyphDesc],
+    /// The mode of the materials that have no opinion of their own.
+    pub default_mode: crate::material::Mode,
+    /// Whether the edges are laid over the glyph of the cell.
+    ///
+    /// The shape matching fills the inside of a cell, and the edges draw
+    /// its outline: the two together are the whole picture.
+    pub edge_over: bool,
     /// The buffer the cells are written into.
     pub cells: &'a Buffer,
     /// The colour of the world.
@@ -96,7 +115,7 @@ impl GlyphizePass {
         let settings = settings_buffer(device, context, input);
         let ramps = ramp_buffer(device, context, input.ramps);
         let table = material_buffer(device, context, input.table);
-
+        let descriptors = descriptor_buffer(device, context, input.descriptors);
 
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("glyphize"),
@@ -129,6 +148,10 @@ impl GlyphizePass {
                 BindGroupEntry {
                     binding: 6,
                     resource: BindingResource::TextureView(input.depth_view),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: descriptors.as_entire_binding(),
                 },
             ],
         });
@@ -234,6 +257,16 @@ fn bind_group_layout(device: &Device) -> BindGroupLayout {
                 },
                 count: None,
             },
+            BindGroupLayoutEntry {
+                binding: 7,
+                visibility: ShaderStages::COMPUTE,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     })
 }
@@ -276,9 +309,11 @@ fn settings_buffer(device: &Device, context: &GpuContext, input: &GlyphizeInput<
         edge_weight: 1.0,
         material_edge_weight: 0.35,
         depth_edge_weight: 0.6,
+        default_mode: input.default_mode.as_u32(),
+        edge_over: u32::from(input.edge_over),
         _padding0: 0,
-        _padding1: [0; 2],
-        _padding2: [0; 2],
+        _padding1: 0,
+        _padding2: 0,
     };
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("glyphize settings"),
@@ -325,5 +360,38 @@ fn material_buffer(
             .queue()
             .write_buffer(&buffer, 0, bytemuck::cast_slice(materials));
     }
+    buffer
+}
+
+/// The shape of every glyph, on the GPU.
+///
+/// The descriptors are read as words of four bytes, and the shader pulls
+/// the bytes out of them: the blob of a file is not lined up, and the
+/// bytes are the same on every machine.
+fn descriptor_buffer(
+    device: &Device,
+    context: &GpuContext,
+    descriptors: &[gf_cellgrid::GlyphDesc],
+) -> Buffer {
+    let mut words = Vec::with_capacity(descriptors.len() * DESCRIPTOR_WORDS);
+    for descriptor in descriptors {
+        for chunk in bytemuck::bytes_of(descriptor).as_chunks::<4>().0 {
+            words.push(u32::from_le_bytes(*chunk));
+        }
+    }
+    if words.is_empty() {
+        // A binding of nothing is not a binding the shader can read.
+        words.push(0);
+    }
+
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("descriptors"),
+        size: (words.len() * std::mem::size_of::<u32>()) as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    context
+        .queue()
+        .write_buffer(&buffer, 0, bytemuck::cast_slice(&words));
     buffer
 }

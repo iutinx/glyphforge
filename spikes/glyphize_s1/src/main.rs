@@ -81,7 +81,12 @@ fn run() -> anyhow::Result<()> {
 
     // The materials of the world, and the ramps of them.
     let table = material::table();
-    let packed = material::pack(&table, atlas.table());
+    let mut packed = material::pack(&table, atlas.table());
+    if let Some(mode) = options.mode {
+        // The mode of every material is forced, for the pictures that
+        // put the modes side by side.
+        material::force(&mut packed.materials, mode);
+    }
     for entry in &table {
         tracing::info!(
             material = entry.name,
@@ -91,6 +96,11 @@ fn run() -> anyhow::Result<()> {
             "a material of the world"
         );
     }
+    tracing::info!(
+        glyphs = atlas.file.atlas.glyph_count,
+        descriptors = atlas.descriptors.len(),
+        "the shape of the glyphs is loaded"
+    );
 
     // The scene, and the pass that turns it into cells.
     let scene = ScenePass::new(&context, size);
@@ -102,6 +112,9 @@ fn run() -> anyhow::Result<()> {
             supersample: options.supersample,
             ramps: &packed.ramps,
             table: &packed.materials,
+            descriptors: &atlas.descriptors,
+            default_mode: options.fallback,
+            edge_over: options.edges,
             cells: layer.cell_buffer(),
             lit: scene.albedo_view(),
             material_view: scene.material_view(),
@@ -181,6 +194,12 @@ struct Options {
     camera: [f32; 2],
     /// The time of the scene, in seconds.
     time: f32,
+    /// The mode of every material, when it is forced.
+    mode: Option<material::Mode>,
+    /// The mode of the materials that have no opinion of their own.
+    fallback: material::Mode,
+    /// Whether the edges are laid over the glyph of the cell.
+    edges: bool,
 }
 
 impl Options {
@@ -194,6 +213,9 @@ impl Options {
             // The camera looks at the middle of the design picture.
             camera: [1280.0, 720.0],
             time: 0.0,
+            mode: None,
+            fallback: material::Mode::Ramp,
+            edges: false,
         };
 
         let mut args = args.peekable();
@@ -223,6 +245,17 @@ impl Options {
                     let value = args.next().context("--time needs a number")?;
                     options.time = value.parse()?;
                 }
+                "--mode" => {
+                    let value = args.next().context("--mode needs a mode")?;
+                    options.mode = Some(parse_mode(&value)?);
+                }
+                "--fallback" => {
+                    let value = args.next().context("--fallback needs a mode")?;
+                    options.fallback = parse_mode(&value)?;
+                }
+                "--edges" => {
+                    options.edges = true;
+                }
                 other => anyhow::bail!("unknown option `{other}`"),
             }
         }
@@ -251,4 +284,10 @@ fn parse_position(text: &str) -> anyhow::Result<[f32; 2]> {
         x.parse().context("the first number is a number")?,
         y.parse().context("the second number is a number")?,
     ])
+}
+
+/// Reads a mode, such as "a".
+fn parse_mode(text: &str) -> anyhow::Result<material::Mode> {
+    material::Mode::parse(text)
+        .ok_or_else(|| anyhow::anyhow!("the mode is one of a, b, c, ramp, edge, shape"))
 }

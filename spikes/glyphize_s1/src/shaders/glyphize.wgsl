@@ -1,5 +1,5 @@
-// The glyphize pass of the spike: mode A, the ramp, and mode B, the
-// edge-aware ramp.
+// The glyphize pass of the spike: mode A, the ramp, mode B, the
+// edge-aware ramp, and mode C, the shape matching.
 //
 // This is the shape the pass will have in the engine (architecture.md
 // 9.1): one thread per cell, the statistics of the block of G-buffer
@@ -27,8 +27,13 @@ struct Settings {
     material_edge_weight: f32,
     // How much a step in the depth counts towards an edge.
     depth_edge_weight: f32,
+    // The mode of the materials that have no opinion of their own.
+    default_mode: u32,
+    // Whether the edges are laid over the glyph of the cell.
+    edge_over: u32,
     _padding0: u32,
-    _padding1: vec2<u32>,
+    _padding1: u32,
+    _padding2: u32,
 };
 
 // A material of the world, and how it is drawn (architecture.md 9.5).
@@ -65,6 +70,18 @@ struct Material {
     stability: f32,
 };
 
+// The modes of the selection (architecture.md 9.3). The numbers are the
+// ones of the material table.
+const MODE_FOLLOW: u32 = 0u;
+const MODE_RAMP: u32 = 1u;
+const MODE_EDGE: u32 = 2u;
+const MODE_SHAPE: u32 = 3u;
+
+// How many words of four bytes a descriptor holds.
+const DESC_WORDS: u32 = 12u;
+// How many samples the coverage grid of a descriptor holds.
+const DESC_SAMPLES: u32 = 32u;
+
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var<storage, read_write> cells: array<Cell>;
 @group(0) @binding(2) var lit: texture_2d<f32>;
@@ -72,6 +89,8 @@ struct Material {
 @group(0) @binding(4) var<storage, read> ramps: array<u32>;
 @group(0) @binding(5) var<storage, read> table: array<Material>;
 @group(0) @binding(6) var depth: texture_2d<f32>;
+// The shape of every glyph of the atlas (architecture.md 9.3).
+@group(0) @binding(7) var<storage, read> descs: array<u32>;
 
 // The brightness of a colour.
 fn luma(colour: vec3<f32>) -> f32 {
@@ -119,6 +138,110 @@ fn orientation(gradient: vec2<f32>) -> u32 {
     let angle = atan2(gradient.y, gradient.x) + 1.5707963;
     let steps = (angle + 3.14159265) / (2.0 * 3.14159265) * 4.0;
     return u32(floor(steps + 0.5)) % 4u;
+}
+
+// A byte of a descriptor, as a signed number.
+fn sign_extend(byte: u32) -> i32 {
+    return i32(byte << 24u) >> 24u;
+}
+
+// The glyph whose shape is the closest to the shape of the block.
+//
+// The block is downsampled to the grid of the descriptors (four by
+// eight), and every candidate of the material is scored: how close its
+// mean is to the mean of the block, how close its coverage is to the
+// brightness of the block, and how close the direction its coverage
+// grows in is to the direction the brightness of the block grows in.
+//
+// The direction is the same feature the baker wrote down (the coverage
+// of the glyph is denser on one side than on the other), so the two
+// sides of the comparison mean the same thing.
+fn match_shape(
+    origin: vec2<u32>,
+    block: vec2<u32>,
+    mean_of_block: f32,
+    material: Material,
+) -> u32 {
+    // The brightness of the block, on the grid of the descriptors.
+    var grid: array<f32, 32>;
+    var left = 0.0;
+    var right = 0.0;
+    var top = 0.0;
+    var bottom = 0.0;
+
+    for (var sample_y = 0u; sample_y < 8u; sample_y = sample_y + 1u) {
+        for (var sample_x = 0u; sample_x < 4u; sample_x = sample_x + 1u) {
+            let x0 = (block.x * sample_x) / 4u;
+            let x1 = max(x0 + 1u, (block.x * (sample_x + 1u)) / 4u);
+            let y0 = (block.y * sample_y) / 8u;
+            let y1 = max(y0 + 1u, (block.y * (sample_y + 1u)) / 8u);
+            var total = 0.0;
+            var samples = 0.0;
+            for (var y = y0; y < y1; y = y + 1u) {
+                for (var x = x0; x < x1; x = x + 1u) {
+                    total = total + brightness(vec2<i32>(origin + vec2<u32>(x, y)));
+                    samples = samples + 1.0;
+                }
+            }
+            let value = total / max(samples, 1.0);
+            grid[sample_y * 4u + sample_x] = value;
+            if (sample_x < 2u) {
+                left = left + value;
+            } else {
+                right = right + value;
+            }
+            if (sample_y < 4u) {
+                top = top + value;
+            } else {
+                bottom = bottom + value;
+            }
+        }
+    }
+
+    // The direction the brightness of the block grows in. The halves of
+    // the grid hold sixteen samples each, and the descriptor keeps the
+    // same scale.
+    let gradient_x = (right - left) / 32.0;
+    let gradient_y = (bottom - top) / 32.0;
+
+    // The best of the candidates.
+    var best_error = 1.0e9;
+    var best_glyph = 0u;
+    for (var i = 0u; i < material.candidate_length; i = i + 1u) {
+        let candidate = ramps[material.candidate_offset + i];
+        let base = candidate * DESC_WORDS;
+
+        // The mean of the glyph.
+        let mean = f32(descs[base + 8u] & 0xFFu) / 255.0;
+        let mean_error = (mean_of_block - mean) * (mean_of_block - mean);
+
+        // The shape of the glyph.
+        var shape_error = 0.0;
+        for (var sample = 0u; sample < DESC_SAMPLES; sample = sample + 1u) {
+            let coverage = f32((descs[base + sample / 4u] >> ((sample % 4u) * 8u)) & 0xFFu) / 255.0;
+            let difference = grid[sample] - coverage;
+            shape_error = shape_error + difference * difference;
+        }
+        shape_error = shape_error / f32(DESC_SAMPLES);
+
+        // The direction the coverage of the glyph grows in.
+        let word = descs[base + 8u];
+        let orientation_x = f32(sign_extend((word >> 8u) & 0xFFu)) / 255.0;
+        let orientation_y = f32(sign_extend((word >> 16u) & 0xFFu)) / 255.0;
+        let edge_x = gradient_x - orientation_x;
+        let edge_y = gradient_y - orientation_y;
+        let edge_error = edge_x * edge_x + edge_y * edge_y;
+
+        let error = material.weight_mean * mean_error
+            + material.weight_shape * shape_error
+            + material.weight_edge * edge_error;
+        if (error < best_error) {
+            best_error = error;
+            best_glyph = candidate;
+        }
+    }
+
+    return best_glyph;
 }
 
 @compute @workgroup_size(8, 8)
@@ -194,6 +317,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         + material_edge * settings.material_edge_weight
         + depth_edge * settings.depth_edge_weight;
 
+    // The mode of the cell (architecture.md 9.3): the material may have
+    // an opinion of its own, and the global default is the fallback.
+    var mode = settings.default_mode;
+    if (material.mode != MODE_FOLLOW) {
+        mode = material.mode;
+    }
+
     // The ramp of the material (architecture.md 9.3, mode A).
     let average = sum / count;
     let brightness_of_block = luma_sum / count;
@@ -201,10 +331,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let last = f32(material.ramp_length - 1u);
     let index = u32(clamp(floor(adjusted * last), 0.0, last));
 
-    // The edge of the cell, if it is strong enough (mode B).
+    // The glyph of the cell.
     var glyph = ramps[material.ramp_offset + index];
-    if (strength > settings.edge_threshold && material.edge_length >= 4u) {
-        glyph = ramps[material.edge_offset + orientation(gradient)];
+
+    // The edge of the cell, if it is strong enough (mode B).
+    //
+    // The edges can also be laid over the glyph of the other modes: the
+    // shape matching fills the inside of a cell, and the edge draws its
+    // outline.
+    var edged = false;
+    if (material.edge_length >= 4u && strength > settings.edge_threshold) {
+        if (mode == MODE_EDGE || settings.edge_over != 0u) {
+            glyph = ramps[material.edge_offset + orientation(gradient)];
+            edged = true;
+        }
+    }
+
+    // The shape of the cell, against the shape of the glyphs (mode C).
+    if (mode == MODE_SHAPE && !edged) {
+        glyph = match_shape(origin, block, brightness_of_block, material);
     }
 
     // The colours of the material (architecture.md 9.4): the glyph
