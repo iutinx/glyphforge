@@ -8,13 +8,16 @@ The name is a working title (open question O1 in the architecture document).
 
 ## Status
 
-Milestone 0 (Foundations). Nothing renders yet: this is the workspace
-skeleton, the mechanically enforced layer rules, and CI.
+Milestone 1 (Window, GPU, cell grid) is code-complete: the engine opens a
+real window and draws a world of cells in it, sixty-five thousand of them at
+sixty frames a second. Milestone 0 is code-complete too. **CI has never run**,
+so every number is macOS only — see the acceptance table in
+[`docs/progress.md`](docs/progress.md).
 
 | Milestone | Scope | State |
 |-----------|-------|-------|
 | M0 | Workspace, layering enforcement, CI, `gf_core` | code-complete, CI unverified |
-| M1 | Window, GPU, cell grid | in progress: platform layer, GPU context and surface, cell grid, font atlas, present pass |
+| M1 | Window, GPU, cell grid | code-complete: platform layer, GPU context and surface, cell grid, font atlas, present pass, the world of sixty-five thousand cells. Windows and CI unverified |
 | M2 | App model, sim, assets | not started |
 | M3 | 2.5D scene to G-buffer, lighting | not started |
 | M4 | Glyphize v1 | not started |
@@ -62,6 +65,14 @@ cargo fmt --all --check                                 # formatting
 cargo run -p gf_cli -- layers                           # layer-rule check
 cargo deny check                                        # licenses, bans, advisories
 cargo run -p sandbox                                    # dev playground
+```
+
+The sandbox exercises the engine by hand:
+
+```sh
+cargo run -p sandbox -- --world 256x256 --no-vsync     # a world of 65k cells
+cargo run -p sandbox -- --resize-after 1 --resize-to 800x600 --png-window out.png
+cargo run -p sandbox -- --png out.png                  # the picture, offscreen
 ```
 
 ## License

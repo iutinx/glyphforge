@@ -23,7 +23,7 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 
@@ -51,14 +51,14 @@ The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 225 tests
+cargo test --workspace                                 # 232 tests
 cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 55 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
 `gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 60;
-`gf_fontbake` 31 unit + 7 command line; `gf_render` 11.
+`gf_fontbake` 31 unit + 7 command line; `gf_render` 13; `sandbox` 4.
 
 ## 2. Blocked on the author (still open)
 
@@ -131,6 +131,13 @@ should be called cross-platform until the run above has happened.
   and the GPU draw the same picture, and the test that compares them is
   what pins the colour: the cells hold sRGB, the blending is in linear
   light, and the shader decodes the colours before it mixes them.
+- **The world can be bigger than the window.** The world is the whole
+  buffer of cells and the window shows the top left corner of it, so a
+  world of sixty-five thousand cells is held and uploaded while the
+  screen shows the part of it that fits. The device test draws such a
+  world into a window that is narrower than the world and compares every
+  pixel with the CPU rasteriser: the rows of the cells are the width of
+  the world and not the width of the window.
 - **`gf_fontbake`** — the fonts and the baker. Iosevka Term and Unifont
   are bundled, and the baker draws them into coverage atlases of four
   cell sizes and two weights, writes the glyph tables beside them, and
@@ -164,8 +171,8 @@ because no pass draws the cells. That is M1.5.
 | M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | **done** |
 | M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | **done** (L2 → `gf_core`) |
 | M1.4 | `gf_fontbake` | the fonts, the baker, the R8 atlases, the glyph tables and the glyph descriptors per cell size and weight; the sandbox draws the demo with the baked atlas | **done** (tool, L6 → `gf_cellgrid`) |
-| M1.5 | `gf_render` | cell buffer + atlas upload, one fullscreen draw (appendix B), layer uniforms, GPU timing HUD as cells | L4 → `gf_gpu`, `gf_cellgrid` |
-| M1.6 | CI + polish | resize/DPI checks, perf measurement, docs | — |
+| M1.5 | `gf_render` | cell buffer + atlas upload, one fullscreen draw (appendix B), layer uniforms, GPU timing HUD as cells | **done** (L4 → `gf_gpu`, `gf_cellgrid`) |
+| M1.6 | CI + polish | resize/DPI checks, perf measurement, docs | **done** (the CI part is the author's, see section 2) |
 
 M1 acceptance: 60 fps for 65k cells on an integrated GPU; runs on macOS and
 Windows; the atlas renders box-drawing, blocks and Cyrillic correctly;
@@ -175,6 +182,20 @@ Then: spikes **S1** (does the glyphize look reach reference quality?), **S8**
 (camera movement vs glyph shimmer), **S2** (performance at 30k/65k/130k cells),
 **S3** (UI readability over a busy world) — before M3/M4. Then M2 (app model,
 sim, assets, input).
+
+### The acceptance of milestone 1, and what it says
+
+Measured on the machine of the author: an Apple M4, Metal, macOS. Every
+number below is macOS only — see section 2.
+
+| The acceptance | What was measured | Where |
+|---|---|---|
+| 60 fps for 65k cells on an integrated GPU | The window presents a world of **65,536 cells** at 60 fps with vsync, and at **88 to 141 fps** without it (`--world 256x256 --no-vsync`). The whole world drawn at once, into a picture of 4.7 megapixels, takes **2.79 ms** on the GPU. The pass of the window takes **2.2 ms** (2560×1440) and **1.16 ms** after a resize to 800×600. | the sandbox, and the device tests of `gf_render` |
+| runs on macOS and Windows | **macOS: yes.** Windows: **not verified** — CI has never run, and there is no Windows machine here. | section 2 |
+| the atlas shows box-drawing, blocks and Cyrillic correctly | The demo picture of the window shows `╔═║╗`, `▀▄█▓▒░`, `⠿⠟` and `Привет, мир`; the goldens of the baker hold the atlas to that. | `cargo run -p sandbox`, the tests of `gf_fontbake` |
+| resize is handled | The window is resized during the run (`--resize-after 1 --resize-to 800x600`): the layer is made again with a grid of 133 by 50 cells, and the picture written is 1600×1200 and is right. | the sandbox, with `--png-window` |
+| minimise is handled | The window is minimised and restored during the run (`--minimise-after`, `--restore-after`); no frame is drawn while it is minimised. | the sandbox, the tests of `gf_gpu` |
+| DPI changes are handled | The scale factor of the screen is followed: the cells are 6×12 logical pixels at 1× and 12×24 at 2×, and the atlas is read again when it changes. **A change of screen is still a manual check** — no flag can move a window to another display. | the tests of the sandbox, and by hand |
 
 ### Fonts (bundled and baked)
 
@@ -223,6 +244,9 @@ versions' sources.
   `Fullscreen::Borderless(Option<MonitorHandle>)`. Get a video mode from
   `monitor.video_modes()` (an iterator); `monitor.video_mode()` does not exist.
 - `Window::is_minimized()` returns `Option<bool>`.
+- `Window::request_inner_size(LogicalSize)` returns
+  `Option<PhysicalSize<u32>>` — `None` when the request could not be
+  made. It is the way a window is resized from the program.
 - `Window` implements `rwh_06::HasWindowHandle` and `HasDisplayHandle`
   behind the default-on `rwh_06` feature.
 
@@ -337,9 +361,10 @@ These differ from older `wgpu` versions and cost the most time to establish.
   the callback style; `get_mapped_range(0..size)` returns a `Result`.
 - `device.poll(PollType::wait_indefinitely())` waits for the GPU;
   `PollType::Poll` does not block.
-- **On Metal the timestamps of a pass can only be resolved by a *later*
-  command buffer.** The timer therefore submits a command buffer of its
-  own, after the frame's own submission.
+- **On Metal the timestamps of a pass are resolved by a *later* command
+  buffer**, and the frame that is resolved is a few frames old. What
+  the samples do and do not measure is in "wgpu 31, the timestamps on
+  Metal, in full" below.
 - What the samples do and do not measure, and why the measurement of a
   frame that is drawn into the swap chain is sometimes empty, is in
   "wgpu 31, the timestamps on Metal, in full" below. The note that a
@@ -411,29 +436,47 @@ These differ from older `wgpu` versions and cost the most time to establish.
 
 ### wgpu 31, the timestamps on Metal, in full
 
-- The samples of a pass are written into a **counter sample buffer** that
-  belongs to the query set, and the resolve reads it. `MTLCounterSampleBuffer`
-  is what the Metal backend attaches to the render pass.
-- **A resolve in the same command buffer as the pass works** — the
-  samples are there. The note that a same-buffer resolve "gives zeros"
-  was measured with a pass that had **no draw commands**, and a pass with
-  no draw commands writes no samples at all. Both things are true, and
-  they were confused.
-- A resolve in a **later** command buffer works too, and that is what the
-  timer does: the samples of a frame are only resolvable by a later
-  command buffer.
-- **The counter sample buffer is shared by every frame.** A resolve that
-  runs late can read the samples of the *next* frame, and the
-  measurement comes back empty. This is what the sandbox sees: the GPU
-  time of the pass is there on some frames and empty on others. A query
-  set per frame in flight would fix it; that is the profiler's problem,
-  and it is worth doing in M2.
+This is the most expensive set of facts in the project, and they cost
+three slices to get right. Everything here was measured on Metal.
+
+- The samples of a pass live in a **counter sample buffer that belongs to
+  the query set**. Every query set has one of its own, so a query set per
+  frame in flight keeps the frames apart.
+- The samples are written by the **GPU, when the pass has run**: the
+  sample of the start is taken when the vertex stage starts, and the
+  sample of the end when the fragment stage ends.
+- **A resolve in the same command buffer as the pass races the fragment
+  stage.** The resolve can read the samples before they are written, and
+  the end of the pass then comes back as zero. The note that a
+  same-buffer resolve "gives zeros" was measured with a pass that had no
+  draw commands — and such a pass writes no samples at all. Both things
+  are true, and they were confused.
+- **A resolve in a later command buffer is right** — the pass has run by
+  then, and the samples are there.
+- **A window is three frames ahead.** The GPU is about three frames
+  behind the application: the pass of a frame has not run yet when the
+  frame is over. A resolve that reads a frame straight away therefore
+  reads the samples of an *earlier* frame — and the reading is empty, or
+  the time of another frame in it. What came back was the end of the
+  pass *before* the start of it, three frames older.
+- So the timer keeps a **ring of six frames in flight**, each with a
+  query set and buffers of its own, and **each frame resolves the oldest
+  frame of the ring**. Its pass has certainly run, so its samples are
+  certainly there. The reading is a few frames old, which is what a
+  profiler shows anyway.
+- A reading that is not there yet is not shown as zero: the frame before
+  it is shown instead.
+- A readback that is still in flight when its frame comes round again is
+  **cancelled** (`Buffer::unmap`), so the buffer is free and the frame
+  is measured.
 - The resolve is followed by a **compute shader** that normalises the
   samples, and it is that shader that reads the counter sample buffer.
 - A pass with no draw commands writes no samples on Metal: the samples
   are taken at the vertex and fragment stage boundaries, and the stages
   do not run for an empty pass. A frame that only clears measures zero,
   which is correct but worth knowing.
+- `Queue::present` commits a command buffer of its own, after the
+  command buffer of the frame.
 
 ### reading a texture back
 
@@ -513,54 +556,52 @@ These differ from older `wgpu` versions and cost the most time to establish.
 
 1. Ask the author whether the default branch has been renamed and the PRs
    opened; watch CI on all three operating systems. Nothing else should be
-   assumed green until that has run.
+   assumed green until that has happened. **The acceptance of milestone 1
+   says "runs on macOS and Windows", and the Windows half is still open.**
 2. Keep this file updated as each slice lands: the branch table, the test
    counts and the "next steps" list should reflect reality, not intention.
-3. Continue with **M1.6** (CI and polish): the resize and DPI checks,
-   the performance measurement against the acceptance (60 fps for 65k
-   cells), and the last of the documentation.
-   Section 5 lists the API facts those slices depend on; re-check them
-   against the pinned versions' sources before relying on anything new.
-4. Two things M1.5 settled, and one it did not:
-   - **The colour.** The cells hold sRGB bytes and the blend is in linear
-     light (8.9). The shader decodes the background and the foreground,
-     mixes them and writes linear; the sRGB surface encodes on the way
-     out. The parity test between the GPU and the CPU rasteriser is what
-     proves it, and the sketch of appendix B now says the same.
-   - **The atlas.** It is a grid of cells, so the shader works out the
-     cell from the pixel and the tile of the glyph from the atlas; the
-     coverage is one byte per pixel, the texture is `R8Unorm` and the
-     sampler is the nearest one.
-   - **The measurement of a frame that is drawn into the swap chain is
-     sometimes empty on Metal**, because the counter sample buffer is
-     shared by every frame and a resolve that runs late reads the
-     samples of the next frame. A query set per frame in flight would
-     fix it. The offscreen path is measured every time, and that is what
-     the test of the pass checks.
+3. **Milestone 1 is done** (see the acceptance table in section 4). The
+   next work is the risk spikes of architecture.md §18, in this order:
+   - **S1** — does glyphize look good from 2.5D layers? A scene of
+     albedo, normal, depth and material into a compute shader into cells,
+     with the modes A, B and C. Throwaway code in `spikes/`, and the
+     result in `docs/adr/spike-s1.md`.
+   - **S8** — camera movement against glyph shimmer, alongside S1.
+   - **S2** — performance at 30k, 65k and 130k cells. The stress harness
+     of the sandbox (`--world 256x256`) is the tool for it.
+   - **S3** — UI readability over a busy world.
+   Then **M2**: `gf_app`, `gf_sim`, `gf_world`, `gf_assets` (the atlas
+   loader moves there), `gf_input`, the headless runner and the first
+   replay.
+4. What M1.6 settled, and one thing it did not:
+   - **The present pass costs pixels, not cells.** The whole world of
+     sixty-five thousand cells, drawn at once into a picture of 4.7
+     megapixels, takes 2.79 ms. The per-cell cost is the upload: a
+     megabyte of cells a frame. That is where the budget of a cell goes,
+     and it is what spike S2 has to look at when the glyphize pass adds
+     a cost per cell.
+   - **The reading of a frame comes from the frames before it.** The GPU
+     is about three frames behind in a window, so the samples of the
+     frame that was just submitted are not there yet. The timer resolves
+     the oldest frame of its ring. The full story is in section 5.
+   - **Not settled: the DPI change across screens.** The scale factor of
+     the screen is followed, but a window cannot be moved to another
+     display from the command line, so that check is by hand.
 5. Things the earlier slices left open, on purpose:
    - **The present mode.** `PresentPolicy` is a parameter of
      `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
      lists `vsync` as a setting, so the policy will have to reach it
-     through the app layer in M2.
+     through the app layer in M2. The sandbox has `--no-vsync` for the
+     measurements.
    - **The `#include` preprocessor.** §8.9 mentions one. Every shader until
      glyphize (M4) is a single file, so it was deferred to M4, where the
      shaders finally need it. Hot reload from disk is `gf_assets`' job in
      M2; today the sources are embedded with `include_str!`.
-   - **A pipeline that draws.** The pipeline cache and the shader library
-     are proven by the tests, but the engine has no pass that draws yet:
-     the sandbox only clears the window, so its GPU times are zero (a pass
-     with no draw commands writes no timestamps on Metal). The present pass
-     in M1.5 is the first real user of all three.
-   - **The colour convention is settled** (M1.3): packed sRGB RGBA8, red in
-     the low byte, blended in linear light. What is *not* settled is where
-     the shaders do the sRGB to linear conversion — the present pass in
-     M1.5 writes it, and the CPU rasteriser is the reference it is checked
-     against.
+   - **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
+     blocks of characters the bake draws. When the asset layer arrives, that
+     list becomes a file, and the baker reads it.
 6. **The atlas loader is temporary.** `gf_render::atlas` reads the three
    files of an atlas by hand, because the renderer owns the upload of the
    atlases (architecture.md 4.2). The asset layer of M2 (`gf_assets`)
    replaces it; the file format itself — `gf_cellgrid::AtlasFile`, with
    its version — is the part that stays.
-7. **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
-   blocks of characters the bake draws. When the asset layer arrives, that
-   list becomes a file, and the baker reads it.
