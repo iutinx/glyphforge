@@ -18,7 +18,7 @@ use gf_gpu::config::GpuConfig;
 
 use crate::atlas::Atlas;
 use crate::offscreen::Offscreen;
-use crate::present::PresentPass;
+use crate::present::{Layer, PresentPass};
 use crate::uniforms::LayerUniforms;
 
 /// The difference the two are allowed to have in a channel.
@@ -147,6 +147,36 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
     );
 }
 
+/// Draws frames until the timer has a reading, and returns it.
+///
+/// The reading of a frame is a few frames late: the timer resolves the
+/// oldest frame of its ring, so a few frames have to be drawn before there
+/// is a reading at all.
+fn measure(
+    context: &GpuContext,
+    offscreen: &Offscreen,
+    pass: &mut PresentPass,
+    layer: &Layer,
+    timer: &mut gf_gpu::FrameTimer,
+) -> Vec<std::time::Duration> {
+    let mut durations = Vec::new();
+    for _ in 0..12 {
+        let _ = offscreen.render(context, pass, layer, Some(timer));
+        timer.finish_frame(context);
+        for _ in 0..10 {
+            if !timer.durations().is_empty() {
+                break;
+            }
+            timer.wait(context);
+        }
+        durations = timer.durations();
+        if !durations.is_empty() {
+            break;
+        }
+    }
+    durations
+}
+
 /// The world of the acceptance: sixty-five thousand cells.
 ///
 /// The acceptance of milestone 1 asks for sixty-five thousand cells at
@@ -234,18 +264,11 @@ fn the_window_shows_the_corner_of_a_world_of_sixty_five_thousand_cells() {
         VISIBLE.y.saturating_mul(cell_px.y),
     );
     let offscreen = Offscreen::new(context.device(), size);
-    let timer = gf_gpu::FrameTimer::new(&context, 1);
+    let mut timer = gf_gpu::FrameTimer::new(&context, 1);
     let pixels = offscreen
         .render(&context, &mut pass, &layer, Some(&timer))
         .expect("the frame is drawn");
-    timer.finish_frame(&context);
-    timer.poll(&context);
-    for _ in 0..10 {
-        if !timer.durations().is_empty() {
-            break;
-        }
-        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
-    }
+    let durations = measure(&context, &offscreen, &mut pass, &layer, &mut timer);
 
     // The reference: the CPU rasteriser draws the whole world, and the
     // window shows the top left corner of it.
@@ -267,7 +290,6 @@ fn the_window_shows_the_corner_of_a_world_of_sixty_five_thousand_cells() {
         "the worst difference is {worst}"
     );
 
-    let durations = timer.durations();
     // The numbers are printed, so that they can be read off a test run
     // and written down: they are a measurement, not an assertion.
     println!("the world of the acceptance: 65536 cells, gpu {durations:?}");
@@ -315,18 +337,11 @@ fn the_whole_world_can_be_drawn_at_once() {
         WORLD.y.saturating_mul(cell_px.y),
     );
     let offscreen = Offscreen::new(context.device(), size);
-    let timer = gf_gpu::FrameTimer::new(&context, 1);
+    let mut timer = gf_gpu::FrameTimer::new(&context, 1);
     let pixels = offscreen
         .render(&context, &mut pass, &layer, Some(&timer))
         .expect("the frame is drawn");
-    timer.finish_frame(&context);
-    timer.poll(&context);
-    for _ in 0..10 {
-        if !timer.durations().is_empty() {
-            break;
-        }
-        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
-    }
+    let durations = measure(&context, &offscreen, &mut pass, &layer, &mut timer);
 
     // The corners and the middle are drawn, and not left clear.
     let bytes_per_row = u64::from(size.x) * 4;
@@ -339,7 +354,6 @@ fn the_whole_world_can_be_drawn_at_once() {
         assert!(colour.a > 0, "the world is drawn at {x},{y}");
     }
 
-    let durations = timer.durations();
     // The numbers are printed, so that they can be read off a test run
     // and written down: they are a measurement, not an assertion.
     println!(
@@ -442,23 +456,10 @@ fn the_pass_is_measured() {
     let offscreen =
         Offscreen::new_with_format(context.device(), size, wgpu::TextureFormat::Bgra8UnormSrgb);
 
-    let timer = gf_gpu::FrameTimer::new(&context, 1);
+    let mut timer = gf_gpu::FrameTimer::new(&context, 1);
     assert!(timer.is_gpu(), "the GPU timestamps are in use");
 
-    offscreen
-        .render(&context, &mut pass, &layer, Some(&timer))
-        .expect("the frame is drawn");
-    timer.finish_frame(&context);
-    timer.poll(&context);
-
-    for _ in 0..10 {
-        if !timer.durations().is_empty() {
-            break;
-        }
-        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
-    }
-
-    let durations = timer.durations();
+    let durations = measure(&context, &offscreen, &mut pass, &layer, &mut timer);
     assert_eq!(durations.len(), 1, "one part was measured");
     assert!(
         durations[0] > std::time::Duration::ZERO,
@@ -467,14 +468,14 @@ fn the_pass_is_measured() {
     );
 }
 
-/// Where the timestamps of a pass are resolved decides whether they come
-/// back.
+/// The samples of a pass are read by a later command buffer.
 ///
 /// The timer of the GPU layer resolves the frame in a command buffer of
-/// its own, because that is what Metal wants. This test resolves in the
-/// same command buffer as the pass, and compares.
+/// its own, because that is what Metal wants: the samples of a pass are
+/// written when the pass has run, and a resolve that follows the pass in
+/// the same command buffer can read them before they are there.
 #[test]
-fn the_timestamps_come_back_from_either_resolve() {
+fn the_timestamps_come_back_from_a_later_resolve() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
@@ -529,13 +530,13 @@ fn the_timestamps_come_back_from_either_resolve() {
         mapped_at_creation: false,
     });
 
-    // The pass and the resolve, in one command buffer.
+    // The pass, in a command buffer of its own.
     let pipeline = pass
         .pipeline(wgpu::TextureFormat::Rgba8UnormSrgb)
         .expect("the pipeline is built");
     let offscreen = Offscreen::new(device, size);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("same buffer"),
+        label: Some("the pass"),
     });
     layer.draw(
         pipeline,
@@ -547,6 +548,15 @@ fn the_timestamps_come_back_from_either_resolve() {
             end_of_pass_write_index: Some(1),
         }),
     );
+    context.queue().submit([encoder.finish()]);
+
+    // The resolve, in a later command buffer. It cannot be in the same
+    // one: the samples of a pass are written when the pass has run, and a
+    // resolve that follows it in the same buffer can read them before
+    // they are there. This is what the timer of the GPU layer does.
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("the resolve"),
+    });
     encoder.resolve_query_set(&query_set, 0..2, &resolve, 0);
     encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 256);
     context.queue().submit([encoder.finish()]);

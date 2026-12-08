@@ -225,52 +225,61 @@ fn the_timer_measures_a_frame() {
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let timer = crate::timing::FrameTimer::new(&context, 1);
+    let mut timer = crate::timing::FrameTimer::new(&context, 1);
     assert!(timer.is_gpu(), "the GPU timestamps are in use");
 
-    let mut encoder = context
-        .device()
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("triangle"),
-        });
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("triangle"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.0,
-                        g: 0.0,
-                        b: 0.0,
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: timer.writes(0),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&pipeline);
-        pass.draw(0..3, 0..1);
-    }
-    context.queue().submit([encoder.finish()]);
+    // The reading of a frame is a few frames late: the timer resolves the
+    // oldest frame of its ring, so a few frames have to be drawn before
+    // there is a reading at all.
+    let mut durations = Vec::new();
+    for _ in 0..12 {
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("triangle"),
+                });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("triangle"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: timer.writes(0),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.draw(0..3, 0..1);
+        }
+        context.queue().submit([encoder.finish()]);
 
-    // The timestamps of a frame are resolved by a later command buffer, so
-    // the timer submits one of its own.
-    timer.finish_frame(&context);
+        // The samples are read back after the frame has been submitted.
+        timer.finish_frame(&context);
 
-    for _ in 0..10 {
-        if !timer.durations().is_empty() {
+        for _ in 0..10 {
+            if !timer.durations().is_empty() {
+                break;
+            }
+            let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
+        }
+        durations = timer.durations();
+        if !durations.is_empty() {
             break;
         }
-        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
     }
-    let durations = timer.durations();
     assert_eq!(durations.len(), 1, "one part was measured");
     assert!(
         durations[0] > std::time::Duration::ZERO,

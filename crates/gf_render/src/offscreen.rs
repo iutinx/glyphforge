@@ -141,6 +141,25 @@ impl Offscreen {
         self.format
     }
 
+    /// Draws a layer into the texture, and does not read the pixels back.
+    ///
+    /// This is for the frames that are only there to be measured: the
+    /// reading of a frame is a few frames late, so a few frames have to be
+    /// drawn before there is a reading at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pipeline cannot be built.
+    pub fn draw(
+        &self,
+        context: &GpuContext,
+        pass: &mut PresentPass,
+        layer: &Layer,
+        timer: Option<&FrameTimer>,
+    ) -> Result<(), RenderError> {
+        pass.draw_layer(context, &self.view, layer, self.format, timer)
+    }
+
     /// Draws a layer into the texture and reads the pixels back.
     ///
     /// The pixels come back as they are stored: four bytes per pixel,

@@ -574,17 +574,23 @@ fn write_picture(path: &Path, world: Option<UVec2>) -> anyhow::Result<()> {
     let offscreen = gf_render::Offscreen::new(context.device(), size);
 
     // The frame is measured, so that the time the pass takes is written
-    // down with the picture.
-    let timer = FrameTimer::new(&context, 1);
-    let pixels = offscreen.render(&context, &mut pass, &layer, Some(&timer))?;
-    timer.finish_frame(&context);
-    timer.poll(&context);
+    // down with the picture. The reading of a frame is a few frames late,
+    // so a few frames are drawn before there is a reading at all.
+    let mut timer = FrameTimer::new(&context, 1);
+    for _ in 0..8 {
+        offscreen.draw(&context, &mut pass, &layer, Some(&timer))?;
+        timer.finish_frame(&context);
+        // The frames are paced, so that the measurement is of a frame
+        // that had the GPU to itself.
+        timer.wait(&context);
+    }
     for _ in 0..10 {
         if !timer.durations().is_empty() {
             break;
         }
         timer.wait(&context);
     }
+    let pixels = offscreen.render(&context, &mut pass, &layer, None)?;
     tracing::info!(
         cells = grid.x.saturating_mul(grid.y),
         pixels = size.x.saturating_mul(size.y),
