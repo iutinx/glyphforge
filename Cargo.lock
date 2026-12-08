@@ -754,6 +754,15 @@ version = "0.1.0"
 [[package]]
 name = "gf_render"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "gf_cellgrid",
+ "gf_core",
+ "png",
+ "ron",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "gf_script"
