@@ -1,0 +1,58 @@
+# Spike S1 — does glyphize look good?
+
+The risk spike of architecture.md §18: the glyphize is the signature of the
+engine and its main technical risk. This spike answers one question — does a
+2.5D world, turned into cells, look like the reference?
+
+**The code here is throwaway.** It is not in the crate graph of the engine, CI
+does not test it, and it will be deleted when the spike is over. What
+survives is `docs/adr/spike-s1.md`: what was tried, what it looked like, and
+what the engine should do.
+
+## What it does
+
+1. **A scene.** A small 2.5D world — a plain with grass, a pool, a stone, a
+   wall with lit windows, and the sky above it — drawn by a fragment shader
+   into the five G-buffer targets of architecture.md §8.3: albedo, normal,
+   depth, material and emissive.
+2. **The glyphize.** A compute pass, one thread per cell, that works out the
+   statistics of the block of G-buffer pixels the cell covers and picks a
+   glyph for it. Mode A (the ramp) so far; the edge-aware ramp and the shape
+   matching come next.
+3. **The present.** The present pass of the engine draws the cells, and the
+   picture is written out as a PNG.
+
+## Running it
+
+```sh
+cargo run --manifest-path spikes/glyphize_s1/Cargo.toml -- --png s1.png
+```
+
+The run has to be made from the root of the repository: the atlas it draws
+with is the baked one of the repository (`assets/fonts/bake`).
+
+| The flag | What it does |
+|---|---|
+| `--png <file>` | Where to write the picture |
+| `--size <WxH>` | The size of the picture, in pixels (2560×1440) |
+| `--cell <WxH>` | The size of one cell, in pixels (12×24) |
+| `--supersample <n>` | How many G-buffer pixels there are to a cell pixel (1) |
+| `--camera <x,y>` | Where the camera looks, in design units (1280,720) |
+| `--time <seconds>` | The time of the scene, for the water |
+
+## The slices
+
+- **S1a** — the scaffold, the scene, and mode A with one ramp. *Done.*
+- **S1b** — the material table, the colour rules, and the ramp of each
+  material.
+- **S1c** — mode B: the edge-aware ramp.
+- **S1d** — mode C: the shape matching, with the descriptors the baker baked.
+- **S1e** — the tuning, and the verdict.
+- **S8** — the camera against the shimmer, in the same spike.
+
+## What it borrows from the engine
+
+The spike is a workspace of its own, but it path-depends on the engine's
+crates: the GPU context and the timer (`gf_gpu`), the present pass, the atlas
+and the readback (`gf_render`), and the cell layout (`gf_cellgrid`). Only the
+scene and the glyphize pass are new.
