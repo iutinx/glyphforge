@@ -9,7 +9,7 @@
 use std::num::NonZeroU64;
 
 use gf_core::glam::UVec2;
-use gf_gpu::{GpuContext, Inputs, PipelineCache, ShaderLibrary};
+use gf_gpu::{FrameTimer, GpuContext, Inputs, PipelineCache, ShaderLibrary};
 use wgpu::{
     BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
     ColorTargetState, CommandEncoder, Device, FragmentState, MipmapFilterMode, MultisampleState,
@@ -223,6 +223,44 @@ impl PresentPass {
             .map_err(|failure| RenderError::Pipeline {
                 message: failure.error.clone(),
             })
+    }
+
+    /// Draws a layer into a target, and submits the work.
+    ///
+    /// The encoder is made here, so that the caller does not have to name
+    /// the GPU library to draw a frame.
+    ///
+    /// The timer, when there is one, measures the pass: the pass writes
+    /// the timestamps, and the timer resolves them once the frame has
+    /// been submitted (docs/architecture.md 8.9).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pipeline cannot be built.
+    pub fn draw_layer(
+        &mut self,
+        context: &GpuContext,
+        target: &TextureView,
+        layer: &Layer,
+        format: TextureFormat,
+        timer: Option<&FrameTimer>,
+    ) -> Result<(), RenderError> {
+        let pipeline = self.pipeline(format)?;
+
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some(SHADER_NAME),
+                });
+        layer.draw(
+            pipeline,
+            &mut encoder,
+            target,
+            timer.and_then(|timer| timer.writes(0)),
+        );
+        context.queue().submit([encoder.finish()]);
+        Ok(())
     }
 
     /// The resources of one layer.

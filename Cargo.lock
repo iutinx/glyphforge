@@ -1909,8 +1909,10 @@ dependencies = [
  "gf_core",
  "gf_gpu",
  "gf_platform",
+ "gf_render",
  "png",
  "ron",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

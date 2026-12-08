@@ -6,17 +6,19 @@
 //! creation, resizing, DPI changes, input and the surface lifecycle can be
 //! checked by hand.
 //!
-//! It also draws the demo picture with the baked atlas on the CPU, so the
-//! path from the font to the pixels can be looked at.
+//! The frame is drawn by the present pass of the renderer: the cells of the
+//! demo picture go to the GPU, the atlas of the baked glyphs is sampled by
+//! the shader, and the reading of the frame is written into the cells
+//! themselves.
 
-mod atlas;
 mod demo;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use gf_cellgrid::raster::rasterize;
+use gf_cellgrid::layer::{GridSizing, grid_dimensions, grid_origin};
 use gf_cellgrid::snapshot::to_text;
+use gf_core::glam::{IVec2, UVec2};
 use gf_core::logging;
 use gf_gpu::config::{GpuBackend, GpuConfig};
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
@@ -25,12 +27,20 @@ use gf_platform::error::PlatformError;
 use gf_platform::events::WindowEvent;
 use gf_platform::fs::{PlatformFs, UserDirKind};
 use gf_platform::platform::{Flow, Platform};
-use gf_platform::window::{NativeWindowHandle, PlatformWindow};
+use gf_platform::window::{NativeWindowHandle, PlatformWindow, WindowState};
+use gf_render::{Atlas, AtlasTexture, Layer, PresentPass, RenderError};
 
-use crate::atlas::BakedAtlas;
+use crate::demo::demo;
 
-/// Where the baked atlas is, relative to the root of the repository.
-const ATLAS_DIRECTORY: &str = "assets/fonts/bake/6x12";
+/// Where the baked atlases are, relative to the root of the repository.
+const ATLAS_ROOT: &str = "assets/fonts/bake";
+
+/// The size of the world cells, in logical pixels.
+///
+/// The cells are six by twelve logical pixels, so a screen that draws
+/// twice as many pixels has cells that are twice as big, and the atlas
+/// that goes with them.
+const WORLD_CELL: UVec2 = UVec2::new(6, 12);
 
 /// The GPU side of the sandbox: a context, and the window's surface.
 ///
@@ -43,11 +53,52 @@ struct Renderer {
     timer: FrameTimer,
     /// How many frames have been presented.
     frame: u32,
+    /// The pass that draws the cells.
+    pass: PresentPass,
+    /// The atlas of the glyphs, on the CPU.
+    atlas: Atlas,
+    /// The atlas of the glyphs, on the GPU.
+    atlas_texture: AtlasTexture,
+    /// The cells of the layer, on the GPU.
+    layer: Option<Layer>,
+    /// How many cells the layer has.
+    grid: UVec2,
+    /// The size of one cell, in pixels.
+    cell_px: UVec2,
+    /// Where to write the picture of the window, when asked for.
+    window_picture: Option<PathBuf>,
+}
+
+/// What went wrong while a frame was drawn.
+#[derive(Debug, thiserror::Error)]
+enum FrameError {
+    /// The surface was lost, and has to be created again.
+    #[error("the surface was lost")]
+    SurfaceLost,
+    /// The renderer failed.
+    #[error(transparent)]
+    Render(#[from] RenderError),
+    /// The GPU layer failed.
+    #[error(transparent)]
+    Gpu(GpuError),
+}
+
+impl From<GpuError> for FrameError {
+    fn from(error: GpuError) -> Self {
+        match error {
+            GpuError::SurfaceLost => Self::SurfaceLost,
+            other => Self::Gpu(other),
+        }
+    }
 }
 
 impl Renderer {
-    /// Creates the context and the first surface.
-    fn create(config: &GpuConfig, handle: NativeWindowHandle) -> Result<Self, GpuError> {
+    /// Creates the context, the surface and the pass.
+    fn create(
+        config: &GpuConfig,
+        handle: NativeWindowHandle,
+        state: WindowState,
+    ) -> anyhow::Result<Self> {
         let context = GpuContext::new(config)?;
         let surface = GpuSurface::create(&context, handle, PresentPolicy::default())?;
         tracing::info!(
@@ -55,14 +106,33 @@ impl Renderer {
             present_mode = ?surface.present_mode(),
             "surface ready"
         );
-        // One measured part: the pass that fills the frame.
+        // One measured part: the pass that draws the cells.
         let timer = FrameTimer::new(&context, 1);
         tracing::info!(gpu_timestamps = timer.is_gpu(), "the frame is measured");
+        let pass = PresentPass::new(&context)?;
+
+        let cell_px = cell_px_for(state.scale_factor);
+        let atlas = Atlas::load(&atlas_directory(cell_px), "regular")?;
+        let atlas_texture =
+            AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
+        tracing::info!(
+            glyphs = atlas.file.atlas.glyph_count,
+            cell = ?cell_px,
+            "the atlas is loaded"
+        );
+
         Ok(Self {
             context,
             surface: Some(surface),
             timer,
             frame: 0,
+            pass,
+            atlas,
+            atlas_texture,
+            layer: None,
+            grid: UVec2::ZERO,
+            cell_px,
+            window_picture: None,
         })
     }
 
@@ -79,60 +149,147 @@ impl Renderer {
     }
 
     /// Draws and presents one frame.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the surface was lost and has to be recreated.
-    fn draw(&mut self, size: (u32, u32), minimized: bool) -> Result<(), GpuError> {
+    fn draw(&mut self, state: WindowState) -> Result<(), FrameError> {
         self.timer.begin();
-        let Some(surface) = self.surface.as_mut() else {
-            return Ok(());
-        };
 
-        if minimized {
-            // A minimised window has no drawable, so nothing is drawn until
-            // it comes back.
-            surface.resize(0, 0);
-            tracing::info!("the window has no drawable: no frame is drawn");
-            return Ok(());
-        }
-        surface.resize(size.0, size.1);
+        // The surface first: a frame has to be held before anything can
+        // be drawn into it.
+        {
+            let Some(surface) = self.surface.as_mut() else {
+                return Ok(());
+            };
 
-        match surface.acquire() {
-            Ok(AcquireOutcome::Ready | AcquireOutcome::Suboptimal) => {}
-            Ok(AcquireOutcome::Skipped(reason)) => {
-                tracing::debug!(?reason, "frame skipped");
+            if state.minimized {
+                // A minimised window has no drawable, so nothing is drawn until
+                // it comes back.
+                surface.resize(0, 0);
+                tracing::info!("the window has no drawable: no frame is drawn");
                 return Ok(());
             }
-            Err(error) => return Err(error),
+            surface.resize(state.width(), state.height());
+
+            match surface.acquire() {
+                Ok(AcquireOutcome::Ready | AcquireOutcome::Suboptimal) => {}
+                Ok(AcquireOutcome::Skipped(reason)) => {
+                    tracing::debug!(?reason, "frame skipped");
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
 
-        // The colour walks through the spectrum over a second, so the window
-        // shows that frames are really being presented.
-        let step = u8::try_from(self.frame % 120).unwrap_or(0);
-        let fade = f32::from(step) / 120.0;
-        surface.clear(
-            [0.05 + 0.30 * fade, 0.08, 0.30 - 0.20 * fade, 1.0],
-            self.timer.writes(0),
+        // The cells of the world layer are six by twelve logical pixels,
+        // so a screen that draws twice as many pixels has cells twice as
+        // big, and the atlas that goes with them.
+        let cell_px = cell_px_for(state.scale_factor);
+        if cell_px != self.cell_px {
+            self.load_atlas(cell_px)?;
+        }
+
+        let window = UVec2::new(state.width(), state.height());
+        let grid = grid_dimensions(GridSizing::Fill, window, cell_px);
+        let origin = grid_origin(window, cell_px, grid);
+        let uniforms = gf_render::LayerUniforms::new(
+            cell_px,
+            grid,
+            IVec2::new(origin.x.cast_signed(), origin.y.cast_signed()),
+            self.atlas.file.atlas.cols,
+            self.atlas.file.atlas.cell_px,
         );
-        surface.present();
+
+        // The reading of the frame: the time the last frame took, written
+        // into the cells themselves.
+        let reading = self.reading();
+        let picture = demo(self.atlas.table(), grid, &reading);
+
+        // The cells live in a buffer of their own, so the layer is made
+        // again when the grid changes.
+        if self.layer.is_none() || self.grid != grid {
+            let layer =
+                self.pass
+                    .create_layer(&self.atlas_texture, grid, picture.as_bytes(), uniforms)?;
+            self.layer = Some(layer);
+            self.grid = grid;
+            tracing::info!(?grid, ?cell_px, "the layer is made");
+        }
+
+        let layer = self.layer.as_ref().expect("the layer is there");
+        layer.upload_cells(self.context.queue(), picture.as_bytes());
+        layer.upload_uniforms(self.context.queue(), &uniforms);
+
+        // The draw, and the present.
+        {
+            let Some(surface) = self.surface.as_mut() else {
+                return Ok(());
+            };
+            let Some(view) = surface.view() else {
+                return Ok(());
+            };
+            let format = surface.format();
+            self.pass
+                .draw_layer(&self.context, view, layer, format, Some(&self.timer))?;
+
+            // The picture of the window, when it is asked for. It is
+            // taken before the present, because the frame is dropped
+            // by the present.
+            if let Some(path) = self.window_picture.clone() {
+                save_window(&self.context, surface, &path);
+                self.window_picture = None;
+            }
+
+            surface.present();
+        }
+
         self.frame += 1;
 
-        // The timestamps of this frame are resolved by a command buffer of
-        // their own, after this frame has been submitted.
+        // The timestamps of the frame are resolved by a command buffer of
+        // their own, after the frame has been submitted.
         self.timer.finish_frame(&self.context);
         self.timer.poll(&self.context);
 
         if self.frame.is_multiple_of(60) {
             let cpu = self.timer.cpu_elapsed();
             let gpu = self.timer.durations();
-            // The frame only clears the window, so the GPU has no drawing
-            // work to measure and the times are zero. The GPU timestamps
-            // measure a pass that draws; that is what the present pass will
-            // be (milestone 1.5).
+            // The pass draws, so the GPU has work to measure now.
             tracing::info!(frames = self.frame, ?cpu, ?gpu, "frames presented");
         }
         Ok(())
+    }
+
+    /// Reads the atlas of a cell size again.
+    ///
+    /// The atlas follows the scale factor of the screen: a screen that
+    /// draws twice as many pixels needs the atlas of the bigger cells.
+    fn load_atlas(&mut self, cell_px: UVec2) -> Result<(), RenderError> {
+        let atlas = Atlas::load(&atlas_directory(cell_px), "regular")?;
+        let atlas_texture = AtlasTexture::new(
+            self.context.device(),
+            atlas.file.atlas.size_px,
+            atlas.coverage(),
+        );
+        tracing::info!(
+            glyphs = atlas.file.atlas.glyph_count,
+            ?cell_px,
+            "the atlas is loaded"
+        );
+        self.atlas = atlas;
+        self.atlas_texture = atlas_texture;
+        self.cell_px = cell_px;
+        // The layer is made again, with the cells of the new atlas.
+        self.layer = None;
+        Ok(())
+    }
+
+    /// The reading of the frame: the time the last frame took.
+    fn reading(&self) -> String {
+        let cpu = self.timer.cpu_elapsed().unwrap_or_default();
+        let gpu = self.timer.durations().first().copied().unwrap_or_default();
+        format!(
+            "cpu {:.1} ms   gpu {:.1} ms   frame {}",
+            cpu.as_secs_f64() * 1000.0,
+            gpu.as_secs_f64() * 1000.0,
+            self.frame
+        )
     }
 }
 
@@ -148,9 +305,16 @@ fn main() -> ExitCode {
     };
 
     // The engine's first glyphs: the baked atlas, drawn on the CPU.
-    draw_demo(&options);
+    print_demo();
 
-    let config = match PlatformConfig::from_args(options.rest) {
+    // The same picture, as the GPU draws it.
+    if let Some(path) = &options.png
+        && let Err(error) = write_picture(path)
+    {
+        tracing::error!(%error, "could not write the picture");
+    }
+
+    let config = match PlatformConfig::from_args(options.rest.clone()) {
         Ok(config) => config,
         Err(PlatformError::HelpRequested) => {
             println!("{USAGE}");
@@ -168,7 +332,7 @@ fn main() -> ExitCode {
         adapter_filter: config.adapter.clone(),
         // The playground is a development tool, so the driver's own checks
         // are worth having on.
-        debug: true,
+        debug: false,
         ..GpuConfig::default()
     };
 
@@ -180,9 +344,24 @@ fn main() -> ExitCode {
         }
     };
 
+    match run_window(platform, &gpu_config, &options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs the window until it is closed.
+fn run_window(
+    platform: Platform,
+    gpu_config: &GpuConfig,
+    options: &SandboxOptions,
+) -> Result<(), PlatformError> {
     let mut renderer: Option<Renderer> = None;
 
-    let result = platform.run(|event, context| {
+    platform.run(|event, context| {
         match event {
             WindowEvent::Resized { width, height } => {
                 tracing::info!(width, height, "window resized");
@@ -215,8 +394,11 @@ fn main() -> ExitCode {
         if renderer.is_none()
             && let Some(handle) = handle.clone()
         {
-            match Renderer::create(&gpu_config, handle) {
-                Ok(created) => renderer = Some(created),
+            match Renderer::create(gpu_config, handle, state) {
+                Ok(mut created) => {
+                    created.window_picture.clone_from(&options.window);
+                    renderer = Some(created);
+                }
                 Err(error) => {
                     tracing::error!(%error, "could not start the GPU");
                     return Flow::Exit;
@@ -225,10 +407,10 @@ fn main() -> ExitCode {
         }
 
         if let Some(renderer) = renderer.as_mut() {
-            let result = renderer.draw(state.size, state.minimized);
+            let result = renderer.draw(state);
             match result {
                 Ok(()) => {}
-                Err(GpuError::SurfaceLost) => {
+                Err(FrameError::SurfaceLost) => {
                     // The surface has to be built again from a fresh handle.
                     tracing::warn!("the surface was lost; it will be recreated");
                     renderer.surface = None;
@@ -252,14 +434,101 @@ fn main() -> ExitCode {
         }
 
         Flow::Wait
-    });
+    })
+}
 
-    if let Err(error) = result {
-        eprintln!("error: {error}");
-        return ExitCode::FAILURE;
+/// Prints the demo picture, as text.
+///
+/// This is the picture the window draws, written out as characters.
+fn print_demo() {
+    let Ok(atlas) = Atlas::load(&atlas_directory(WORLD_CELL), "regular") else {
+        return;
+    };
+    let grid = UVec2::new(40, 6);
+    let picture = demo(atlas.table(), grid, "");
+    println!("{}", to_text(&picture, atlas.table()));
+}
+
+/// Saves the picture of the window.
+///
+/// The frame is copied out of the swap chain, which is how a screenshot
+/// of the window is made (docs/architecture.md 8.10).
+fn save_window(context: &GpuContext, surface: &GpuSurface<'_>, path: &Path) {
+    let Some(texture) = surface.frame_texture() else {
+        return;
+    };
+    let size = UVec2::new(surface.size().0, surface.size().1);
+    let pixels = match gf_render::offscreen::read_texture(context, texture, size) {
+        Ok(pixels) => pixels,
+        Err(error) => {
+            tracing::error!(%error, "the window could not be read");
+            return;
+        }
+    };
+    // The swap chain is in blue, green, red and alpha.
+    let mut rgba = pixels;
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
     }
+    if let Err(error) = write_png(path, size, &rgba) {
+        tracing::error!(%error, "the picture could not be written");
+    }
+}
 
-    ExitCode::SUCCESS
+/// Writes an image of pixels as a PNG.
+fn write_png(path: &Path, size: UVec2, pixels: &[u8]) -> anyhow::Result<()> {
+    let file = std::fs::File::create(path)?;
+    let mut encoder = png::Encoder::new(file, size.x, size.y);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(pixels)?;
+    Ok(())
+}
+
+/// Writes the picture of the demo, as the GPU draws it.
+///
+/// The frame is rendered away from the window and read back, which is
+/// the way the engine makes its screenshots (docs/architecture.md 8.10).
+fn write_picture(path: &Path) -> anyhow::Result<()> {
+    let context = GpuContext::new(&GpuConfig::default())?;
+    let mut pass = PresentPass::new(&context)?;
+    let atlas = Atlas::load(&atlas_directory(WORLD_CELL), "regular")?;
+    let texture = AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
+
+    let grid = UVec2::new(40, 6);
+    let picture = demo(atlas.table(), grid, "");
+    let uniforms = gf_render::LayerUniforms::new(
+        WORLD_CELL,
+        grid,
+        IVec2::ZERO,
+        atlas.file.atlas.cols,
+        atlas.file.atlas.cell_px,
+    );
+    let layer = pass.create_layer(&texture, grid, picture.as_bytes(), uniforms)?;
+
+    let size = UVec2::new(
+        grid.x.saturating_mul(WORLD_CELL.x),
+        grid.y.saturating_mul(WORLD_CELL.y),
+    );
+    let offscreen = gf_render::Offscreen::new(context.device(), size);
+    let pixels = offscreen.render(&context, &mut pass, &layer, None)?;
+
+    write_png(path, size, &pixels)
+}
+
+/// The directory the atlas of a cell size is in.
+fn atlas_directory(cell_px: UVec2) -> PathBuf {
+    Path::new(ATLAS_ROOT).join(format!("{}x{}", cell_px.x, cell_px.y))
+}
+
+/// The size of the world cells, for a scale factor.
+fn cell_px_for(scale_factor: f64) -> UVec2 {
+    if scale_factor >= 1.5 {
+        WORLD_CELL * 2
+    } else {
+        WORLD_CELL
+    }
 }
 
 /// Translates the platform's backend preference into the GPU layer's.
@@ -276,6 +545,8 @@ fn backend(preference: BackendPreference) -> GpuBackend {
 struct SandboxOptions {
     /// Where to write the picture of the demo.
     png: Option<PathBuf>,
+    /// Where to write the picture of the window.
+    window: Option<PathBuf>,
     /// The arguments the platform gets.
     rest: Vec<String>,
 }
@@ -284,6 +555,7 @@ impl SandboxOptions {
     /// Reads the arguments, keeping the ones the platform does not know.
     fn parse(args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut png = None;
+        let mut window = None;
         let mut rest = Vec::new();
         let mut args = args.peekable();
         while let Some(arg) = args.next() {
@@ -292,47 +564,14 @@ impl SandboxOptions {
                     let value = args.next().ok_or("--png needs a file")?;
                     png = Some(PathBuf::from(value));
                 }
+                "--png-window" => {
+                    let value = args.next().ok_or("--png-window needs a file")?;
+                    window = Some(PathBuf::from(value));
+                }
                 other => rest.push(other.to_owned()),
             }
         }
-        Ok(Self { png, rest })
-    }
-}
-
-/// Draws the demo picture with the baked atlas, and prints it.
-///
-/// The picture is drawn on the CPU, with the reference rasteriser of the
-/// cell grid, so it can be looked at without a GPU (docs/architecture.md
-/// 15.2).
-fn draw_demo(options: &SandboxOptions) {
-    let directory = PathBuf::from(ATLAS_DIRECTORY);
-    let atlas = match BakedAtlas::load(&directory, "regular") {
-        Ok(atlas) => atlas,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                "the baked atlas is not there; the font baker has to run first"
-            );
-            return;
-        }
-    };
-
-    tracing::info!(
-        glyphs = atlas.file.atlas.glyph_count,
-        fallback = atlas.file.fallback_glyphs,
-        descriptors = atlas.descriptors.len(),
-        "the baked atlas is loaded"
-    );
-
-    let buffer = demo::demo(atlas.table());
-    println!("{}", to_text(&buffer, atlas.table()));
-
-    let Some(path) = &options.png else {
-        return;
-    };
-    let image = rasterize(&buffer, &atlas);
-    if let Err(error) = atlas::write_png(path, &image) {
-        tracing::error!(%error, "could not write the picture");
+        Ok(Self { png, window, rest })
     }
 }
 

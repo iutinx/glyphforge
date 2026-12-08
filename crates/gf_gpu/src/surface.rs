@@ -23,8 +23,8 @@
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use wgpu::{
     Color, CompositeAlphaMode, CurrentSurfaceTexture, Device, PresentMode, Queue,
-    RenderPassTimestampWrites, Surface, SurfaceConfiguration, SurfaceTexture, TextureFormat,
-    TextureUsages, TextureView,
+    RenderPassTimestampWrites, Surface, SurfaceConfiguration, SurfaceTexture, Texture,
+    TextureFormat, TextureUsages, TextureView,
 };
 
 use crate::context::GpuContext;
@@ -150,7 +150,9 @@ impl<'window> GpuSurface<'window> {
         config.format = format;
         config.present_mode = present_mode;
         config.alpha_mode = alpha_mode;
-        config.usage = TextureUsages::RENDER_ATTACHMENT;
+        // The frame can be read back, so that a screenshot of the window
+        // can be made (docs/architecture.md 8.10).
+        config.usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
 
         tracing::info!(
             format = ?format,
@@ -277,6 +279,16 @@ impl<'window> GpuSurface<'window> {
     #[must_use]
     pub fn view(&self) -> Option<&TextureView> {
         self.frame.as_ref().map(|frame| &frame.view)
+    }
+
+    /// The texture of the held frame, for reading it back.
+    ///
+    /// `None` when no frame is held. The pixels of the frame can be
+    /// copied out of it, which is how a screenshot of the window is
+    /// made (docs/architecture.md 8.10).
+    #[must_use]
+    pub fn frame_texture(&self) -> Option<&Texture> {
+        self.frame.as_ref().map(|frame| &frame.texture.texture)
     }
 
     /// Fills the held frame with a colour and submits the work.

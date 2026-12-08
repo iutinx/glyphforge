@@ -5,7 +5,7 @@
 //! texture of its own, and the pixels are read back.
 
 use gf_core::glam::UVec2;
-use gf_gpu::GpuContext;
+use gf_gpu::{FrameTimer, GpuContext};
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device, Extent3d, MapMode,
     Origin3d, PollType, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
@@ -15,6 +15,62 @@ use wgpu::{
 
 use crate::error::RenderError;
 use crate::present::{Layer, PresentPass};
+
+/// Reads the pixels of a texture back.
+///
+/// The pixels come back as they are stored: four bytes per pixel, row by
+/// row, with the padding between the rows taken out.
+///
+/// # Errors
+///
+/// Returns an error when the pixels cannot be read back.
+pub fn read_texture(
+    context: &GpuContext,
+    texture: &Texture,
+    size: UVec2,
+) -> Result<Vec<u8>, RenderError> {
+    let device = context.device();
+    let width = u64::from(size.x);
+    let height = u64::from(size.y);
+    let bytes_per_row = width * 4;
+    let padded = bytes_per_row.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT;
+
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("readback"),
+        size: padded * height,
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("readback"),
+    });
+    encoder.copy_texture_to_buffer(
+        TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(u32::try_from(padded).unwrap_or(u32::MAX)),
+                rows_per_image: Some(u32::try_from(height).unwrap_or(u32::MAX)),
+            },
+        },
+        Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    context.queue().submit([encoder.finish()]);
+
+    let padded = read_back(device, &buffer)?;
+    Ok(unpad(&padded, size, padded_bytes_per_row(size)))
+}
 
 /// The alignment a row of pixels needs in a buffer, in bytes.
 ///
@@ -31,8 +87,17 @@ pub struct Offscreen {
 
 impl Offscreen {
     /// Creates the texture.
+    ///
+    /// The format is the sRGB one the window uses, so that the pixels
+    /// that come back are the pixels the window shows.
     #[must_use]
-    pub fn new(device: &Device, size: UVec2, format: TextureFormat) -> Self {
+    pub fn new(device: &Device, size: UVec2) -> Self {
+        Self::new_with_format(device, size, TextureFormat::Rgba8UnormSrgb)
+    }
+
+    /// Creates the texture with a format of its own.
+    #[must_use]
+    pub fn new_with_format(device: &Device, size: UVec2, format: TextureFormat) -> Self {
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("offscreen"),
             size: Extent3d {
@@ -79,8 +144,9 @@ impl Offscreen {
     /// Draws a layer into the texture and reads the pixels back.
     ///
     /// The pixels come back as they are stored: four bytes per pixel,
-    /// red, green, blue and alpha, row by row, with every row padded to
-    /// the alignment the driver wants.
+    /// red, green, blue and alpha, row by row. The padding the driver
+    /// wants between the rows is taken out, so the picture is a plain
+    /// image.
     ///
     /// # Errors
     ///
@@ -91,9 +157,9 @@ impl Offscreen {
         context: &GpuContext,
         pass: &mut PresentPass,
         layer: &Layer,
+        timer: Option<&FrameTimer>,
     ) -> Result<Vec<u8>, RenderError> {
         let device = context.device();
-        let pipeline = pass.pipeline(self.format)?;
 
         let width = u64::from(self.size.x);
         let height = u64::from(self.size.y);
@@ -110,7 +176,7 @@ impl Offscreen {
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
             label: Some("offscreen"),
         });
-        layer.draw(pipeline, &mut encoder, &self.view, None);
+        pass.draw_layer(context, &self.view, layer, self.format, timer)?;
         encoder.copy_texture_to_buffer(
             TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -134,8 +200,31 @@ impl Offscreen {
         );
         context.queue().submit([encoder.finish()]);
 
-        read_back(device, &buffer)
+        let padded = read_back(device, &buffer)?;
+        Ok(unpad(&padded, self.size, padded_bytes_per_row(self.size)))
     }
+}
+
+/// The width of a row of the readback, in bytes, with the padding.
+fn padded_bytes_per_row(size: UVec2) -> u64 {
+    let bytes = u64::from(size.x) * 4;
+    bytes.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT
+}
+
+/// Takes the padding out of the rows of a picture.
+fn unpad(padded: &[u8], size: UVec2, padded_bytes_per_row: u64) -> Vec<u8> {
+    let width = usize::try_from(u64::from(size.x)).unwrap_or(0);
+    let height = u64::from(size.y);
+    let rows = usize::try_from(height).unwrap_or(0);
+    let mut pixels = Vec::with_capacity(width * rows * 4);
+    for y in 0..height {
+        let start = usize::try_from(y * padded_bytes_per_row).unwrap_or(0);
+        let row = padded.get(start..start + width * 4);
+        if let Some(row) = row {
+            pixels.extend_from_slice(row);
+        }
+    }
+    pixels
 }
 
 /// Reads the pixels of a buffer back.

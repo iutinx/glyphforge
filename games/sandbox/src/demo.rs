@@ -8,6 +8,16 @@ use gf_cellgrid::atlas::GlyphTable;
 use gf_cellgrid::buffer::CellBuffer;
 use gf_cellgrid::cell::{Cell, CellFlags};
 use gf_cellgrid::color::Rgba8;
+use gf_core::glam::UVec2;
+
+/// The colour of the text.
+const FOREGROUND: Rgba8 = Rgba8::new(220, 220, 220, 255);
+
+/// The colour behind the text.
+const BACKGROUND: Rgba8 = Rgba8::new(20, 20, 30, 255);
+
+/// The colour of the frame.
+const FRAME: Rgba8 = Rgba8::new(120, 130, 150, 255);
 
 /// The width of the picture, in cells.
 const WIDTH: usize = 40;
@@ -32,42 +42,80 @@ fn lines() -> Vec<String> {
     ]
 }
 
-/// Builds the picture, with the glyphs of the atlas.
+/// Builds the picture for a grid, with the frame in the middle and the
+/// reading of the frame at the top.
+///
+/// The picture is the whole grid, because the grid is what the window
+/// shows: every cell of the window has a glyph in it, and the cells
+/// that hold nothing are the background.
 #[must_use]
-pub fn demo(table: &GlyphTable) -> CellBuffer {
+pub fn demo(table: &GlyphTable, grid: UVec2, reading: &str) -> CellBuffer {
+    let mut buffer = CellBuffer::new(grid.x, grid.y);
+    fill(&mut buffer, table, BACKGROUND);
+
+    // The reading of the frame, at the top.
+    write(&mut buffer, table, 1, 0, reading, FOREGROUND, BACKGROUND);
+
+    // The picture, in the middle of the grid.
     let lines = lines();
-    let width = u32::try_from(
-        lines
-            .iter()
-            .map(|line| line.chars().count())
-            .max()
-            .unwrap_or(0),
-    )
-    .unwrap_or(0);
     let height = u32::try_from(lines.len()).unwrap_or(0);
+    let top = grid.y.saturating_sub(height) / 2;
+    let left = grid.x.saturating_sub(u32::try_from(WIDTH).unwrap_or(0)) / 2;
 
-    let mut buffer = CellBuffer::new(width, height);
     for (row, line) in lines.iter().enumerate() {
-        for (column, ch) in line.chars().enumerate() {
-            let x = u32::try_from(column).unwrap_or(0);
-            let y = u32::try_from(row).unwrap_or(0);
+        let y = top + u32::try_from(row).unwrap_or(0);
+        write(&mut buffer, table, left, y, line, FRAME, BACKGROUND);
+    }
 
-            // The table maps a character to its glyph; the cell holds the
-            // index of that glyph.
-            let glyph = table.lookup_or_fallback(ch).map_or(0, |entry| entry.index);
+    buffer
+}
 
+/// Fills the whole buffer with one colour.
+fn fill(buffer: &mut CellBuffer, table: &GlyphTable, colour: Rgba8) {
+    let glyph = table.lookup(' ').map_or(0, |entry| entry.index);
+    for y in 0..buffer.height() {
+        for x in 0..buffer.width() {
             buffer.set_cell(
                 x,
                 y,
                 Cell {
                     glyph,
-                    fg: Rgba8::new(220, 220, 220, 255),
-                    bg: Rgba8::new(20, 20, 30, 255),
+                    fg: colour,
+                    bg: colour,
                     flags: CellFlags::default(),
                 },
             );
         }
     }
+}
 
-    buffer
+/// Writes a line of text into the buffer.
+fn write(
+    buffer: &mut CellBuffer,
+    table: &GlyphTable,
+    x: u32,
+    y: u32,
+    text: &str,
+    foreground: Rgba8,
+    background: Rgba8,
+) {
+    for (column, ch) in text.chars().enumerate() {
+        let column = x + u32::try_from(column).unwrap_or(0);
+        if column >= buffer.width() {
+            break;
+        }
+        // The table maps a character to its glyph; the cell holds the
+        // index of that glyph.
+        let glyph = table.lookup_or_fallback(ch).map_or(0, |entry| entry.index);
+        buffer.set_cell(
+            column,
+            y,
+            Cell {
+                glyph,
+                fg: foreground,
+                bg: background,
+                flags: CellFlags::default(),
+            },
+        );
+    }
 }

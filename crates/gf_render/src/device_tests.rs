@@ -64,7 +64,7 @@ fn picture(table: &gf_cellgrid::atlas::GlyphTable) -> CellBuffer {
     for (index, ch) in characters.iter().enumerate() {
         let x = u32::try_from(index % 8).unwrap_or(0);
         let y = u32::try_from(index / 8).unwrap_or(0);
-        let glyph = table.lookup(*ch).map(|entry| entry.index).unwrap_or(0);
+        let glyph = table.lookup(*ch).map_or(0, |entry| entry.index);
         buffer.set_cell(
             x,
             y,
@@ -121,16 +121,15 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
         grid.x.saturating_mul(cell_px.x),
         grid.y.saturating_mul(cell_px.y),
     );
-    let offscreen = Offscreen::new(context.device(), size, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let offscreen = Offscreen::new(context.device(), size);
     let pixels = offscreen
-        .render(&context, &mut pass, &layer)
+        .render(&context, &mut pass, &layer, None)
         .expect("the frame is drawn");
 
-    // The rows of the readback are padded to the alignment the driver
-    // wants, so the picture is taken out of them row by row.
+    // The rows of the readback come back without the padding the driver
+    // wants between them, so the picture is a plain image.
     let width = u64::from(size.x);
     let bytes_per_row = width * 4;
-    let padded = bytes_per_row.div_ceil(256) * 256;
 
     let mut strict = 0_usize;
     let mut loose = 0_usize;
@@ -138,7 +137,7 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
 
     for y in 0..u64::from(size.y) {
         for x in 0..width {
-            let gpu = pixel(&pixels, padded, x, y);
+            let gpu = pixel(&pixels, bytes_per_row, x, y);
             let cpu = expected
                 .pixel(u32::try_from(x).unwrap_or(0), u32::try_from(y).unwrap_or(0))
                 .expect("the pixel is there");
@@ -163,7 +162,9 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
         }
     }
 
-    let pixels_count = (width * u64::from(size.y)).max(1) as usize;
+    let pixels_count = usize::try_from(width * u64::from(size.y))
+        .unwrap_or(1)
+        .max(1);
     assert_eq!(
         loose, 0,
         "{loose} of {pixels_count} pixels differ by more than {CHANNEL_TOLERANCE}"
@@ -184,8 +185,180 @@ fn buffer_dimensions(buffer: &CellBuffer) -> UVec2 {
 }
 
 /// The colour of a pixel in the readback.
-fn pixel(pixels: &[u8], padded: u64, x: u64, y: u64) -> Rgba8 {
-    let start = (y * padded + x * 4) as usize;
+fn pixel(pixels: &[u8], bytes_per_row: u64, x: u64, y: u64) -> Rgba8 {
+    let start = usize::try_from(y * bytes_per_row + x * 4).unwrap_or(0);
     let bytes = pixels.get(start..start + 4).expect("the pixel is there");
     Rgba8::new(bytes[0], bytes[1], bytes[2], bytes[3])
+}
+
+/// The pass writes the timestamps of the frame.
+#[test]
+fn the_pass_is_measured() {
+    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+        return;
+    };
+    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let buffer = picture(atlas.table());
+
+    let cell_px = atlas.file.cell_px;
+    let grid = buffer_dimensions(&buffer);
+
+    let mut pass = PresentPass::new(&context).expect("the shader validates");
+    let uniforms = LayerUniforms::new(
+        cell_px,
+        grid,
+        IVec2::ZERO,
+        atlas.file.atlas.cols,
+        atlas.file.atlas.cell_px,
+    );
+    let layer = pass
+        .create_layer(
+            &crate::upload::AtlasTexture::new(
+                context.device(),
+                atlas.file.atlas.size_px,
+                atlas.coverage(),
+            ),
+            grid,
+            buffer.as_bytes(),
+            uniforms,
+        )
+        .expect("the layer is made");
+
+    let size = UVec2::new(
+        grid.x.saturating_mul(cell_px.x),
+        grid.y.saturating_mul(cell_px.y),
+    );
+    let offscreen =
+        Offscreen::new_with_format(context.device(), size, wgpu::TextureFormat::Bgra8UnormSrgb);
+
+    let timer = gf_gpu::FrameTimer::new(&context, 1);
+    assert!(timer.is_gpu(), "the GPU timestamps are in use");
+
+    offscreen
+        .render(&context, &mut pass, &layer, Some(&timer))
+        .expect("the frame is drawn");
+    timer.finish_frame(&context);
+    timer.poll(&context);
+
+    for _ in 0..10 {
+        if !timer.durations().is_empty() {
+            break;
+        }
+        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    let durations = timer.durations();
+    assert_eq!(durations.len(), 1, "one part was measured");
+    assert!(
+        durations[0] > std::time::Duration::ZERO,
+        "the GPU wrote a timestamp: {:?}",
+        durations[0]
+    );
+}
+
+/// Where the timestamps of a pass are resolved decides whether they come
+/// back.
+///
+/// The timer of the GPU layer resolves the frame in a command buffer of
+/// its own, because that is what Metal wants. This test resolves in the
+/// same command buffer as the pass, and compares.
+#[test]
+fn the_timestamps_come_back_from_either_resolve() {
+    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+        return;
+    };
+    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let buffer = picture(atlas.table());
+
+    let cell_px = atlas.file.cell_px;
+    let grid = buffer_dimensions(&buffer);
+
+    let mut pass = PresentPass::new(&context).expect("the shader validates");
+    let uniforms = LayerUniforms::new(
+        cell_px,
+        grid,
+        IVec2::ZERO,
+        atlas.file.atlas.cols,
+        atlas.file.atlas.cell_px,
+    );
+    let layer = pass
+        .create_layer(
+            &crate::upload::AtlasTexture::new(
+                context.device(),
+                atlas.file.atlas.size_px,
+                atlas.coverage(),
+            ),
+            grid,
+            buffer.as_bytes(),
+            uniforms,
+        )
+        .expect("the layer is made");
+
+    let size = UVec2::new(
+        grid.x.saturating_mul(cell_px.x),
+        grid.y.saturating_mul(cell_px.y),
+    );
+
+    let device = context.device();
+    let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+        label: Some("timestamps"),
+        ty: wgpu::QueryType::Timestamp,
+        count: 2,
+    });
+    let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("resolve"),
+        size: 256,
+        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: 256,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    // The pass and the resolve, in one command buffer.
+    let pipeline = pass
+        .pipeline(wgpu::TextureFormat::Rgba8UnormSrgb)
+        .expect("the pipeline is built");
+    let offscreen = Offscreen::new(device, size);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("same buffer"),
+    });
+    layer.draw(
+        pipeline,
+        &mut encoder,
+        offscreen.view(),
+        Some(wgpu::RenderPassTimestampWrites {
+            query_set: &query_set,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        }),
+    );
+    encoder.resolve_query_set(&query_set, 0..2, &resolve, 0);
+    encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 256);
+    context.queue().submit([encoder.finish()]);
+
+    let slice = readback.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    for _ in 0..10 {
+        if receiver.try_recv().is_ok() {
+            break;
+        }
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    }
+    let _ = receiver.recv();
+
+    let data = slice.get_mapped_range().expect("the buffer is mapped");
+    let start = u64::from_le_bytes(data[0..8].try_into().expect("eight bytes"));
+    let end = u64::from_le_bytes(data[8..16].try_into().expect("eight bytes"));
+    drop(data);
+    readback.unmap();
+
+    tracing::info!(start, end, "the samples of the pass");
+    assert!(end > start, "the pass took time: {start}..{end}");
 }
