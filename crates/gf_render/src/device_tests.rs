@@ -128,6 +128,231 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
 
     // The rows of the readback come back without the padding the driver
     // wants between them, so the picture is a plain image.
+    let (strict, loose, worst) = compare(&pixels, &expected, size);
+
+    let pixels_count = usize::try_from(u64::from(size.x) * u64::from(size.y))
+        .unwrap_or(1)
+        .max(1);
+    assert_eq!(
+        loose, 0,
+        "{loose} of {pixels_count} pixels differ by more than {CHANNEL_TOLERANCE}"
+    );
+    assert!(
+        strict * 1000 <= pixels_count,
+        "{strict} of {pixels_count} pixels differ by more than {STRICT_TOLERANCE}"
+    );
+    assert!(
+        worst <= CHANNEL_TOLERANCE,
+        "the worst difference is {worst}"
+    );
+}
+
+/// The world of the acceptance: sixty-five thousand cells.
+///
+/// The acceptance of milestone 1 asks for sixty-five thousand cells at
+/// sixty frames a second (docs/architecture.md 17).
+const WORLD: UVec2 = UVec2::new(256, 256);
+
+/// The part of the world the window shows: two hundred and thirteen by
+/// sixty cells, which is the shape of the window of the sandbox.
+///
+/// It is narrower than the world, so the rows of the cells are longer
+/// than the window is wide.
+const VISIBLE: UVec2 = UVec2::new(213, 60);
+
+/// A world of cells, with a glyph in every one of them.
+fn world(table: &gf_cellgrid::atlas::GlyphTable, grid: UVec2) -> CellBuffer {
+    let mut buffer = CellBuffer::new(grid.x, grid.y);
+    let characters = ['@', 'A', 'g', '║', '▓', 'Ж', ' ', '#'];
+
+    for y in 0..grid.y {
+        for x in 0..grid.x {
+            let index = usize::try_from(x + y).unwrap_or(0) % characters.len();
+            let glyph = table
+                .lookup(characters[index])
+                .map_or(0, |entry| entry.index);
+            buffer.set_cell(
+                x,
+                y,
+                Cell {
+                    glyph,
+                    fg: Rgba8::new(220, 220, 220, 255),
+                    bg: Rgba8::new(20, 20, 30, 255),
+                    flags: CellFlags::default(),
+                },
+            );
+        }
+    }
+
+    buffer
+}
+
+/// The window shows the top left corner of a world of sixty-five
+/// thousand cells.
+///
+/// The world is bigger than the window, so this is also the test that
+/// the cells are laid out in rows of the width of the world and not of
+/// the width of the window.
+#[test]
+fn the_window_shows_the_corner_of_a_world_of_sixty_five_thousand_cells() {
+    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+        return;
+    };
+    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let buffer = world(atlas.table(), WORLD);
+    assert_eq!(
+        buffer.width() * buffer.height(),
+        65_536,
+        "the world of the acceptance"
+    );
+
+    let cell_px = atlas.file.cell_px;
+    let mut pass = PresentPass::new(&context).expect("the shader validates");
+    let uniforms = LayerUniforms::new(
+        cell_px,
+        WORLD,
+        IVec2::ZERO,
+        atlas.file.atlas.cols,
+        atlas.file.atlas.cell_px,
+    );
+    let layer = pass
+        .create_layer(
+            &crate::upload::AtlasTexture::new(
+                context.device(),
+                atlas.file.atlas.size_px,
+                atlas.coverage(),
+            ),
+            WORLD,
+            buffer.as_bytes(),
+            uniforms,
+        )
+        .expect("the layer is made");
+
+    // The window: the part of the world that fits on the screen.
+    let size = UVec2::new(
+        VISIBLE.x.saturating_mul(cell_px.x),
+        VISIBLE.y.saturating_mul(cell_px.y),
+    );
+    let offscreen = Offscreen::new(context.device(), size);
+    let timer = gf_gpu::FrameTimer::new(&context, 1);
+    let pixels = offscreen
+        .render(&context, &mut pass, &layer, Some(&timer))
+        .expect("the frame is drawn");
+    timer.finish_frame(&context);
+    timer.poll(&context);
+    for _ in 0..10 {
+        if !timer.durations().is_empty() {
+            break;
+        }
+        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    // The reference: the CPU rasteriser draws the whole world, and the
+    // window shows the top left corner of it.
+    let expected = rasterize(&buffer, &atlas);
+    let (strict, loose, worst) = compare(&pixels, &expected, size);
+    let pixels_count = usize::try_from(u64::from(size.x) * u64::from(size.y))
+        .unwrap_or(1)
+        .max(1);
+    assert_eq!(
+        loose, 0,
+        "{loose} of {pixels_count} pixels differ by more than {CHANNEL_TOLERANCE}"
+    );
+    assert!(
+        strict * 1000 <= pixels_count,
+        "{strict} of {pixels_count} pixels differ by more than {STRICT_TOLERANCE}"
+    );
+    assert!(
+        worst <= CHANNEL_TOLERANCE,
+        "the worst difference is {worst}"
+    );
+
+    let durations = timer.durations();
+    // The numbers are printed, so that they can be read off a test run
+    // and written down: they are a measurement, not an assertion.
+    println!("the world of the acceptance: 65536 cells, gpu {durations:?}");
+}
+
+/// Every cell of the world can be drawn at once.
+///
+/// This is the worst case of the present pass: the whole world is on the
+/// screen at the same time, and not the part of it that fits in the
+/// window. The time it takes is measured and written down, and not
+/// asserted: the machine the test runs on decides how fast it is.
+#[test]
+fn the_whole_world_can_be_drawn_at_once() {
+    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+        return;
+    };
+    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let buffer = world(atlas.table(), WORLD);
+
+    let cell_px = atlas.file.cell_px;
+    let mut pass = PresentPass::new(&context).expect("the shader validates");
+    let uniforms = LayerUniforms::new(
+        cell_px,
+        WORLD,
+        IVec2::ZERO,
+        atlas.file.atlas.cols,
+        atlas.file.atlas.cell_px,
+    );
+    let layer = pass
+        .create_layer(
+            &crate::upload::AtlasTexture::new(
+                context.device(),
+                atlas.file.atlas.size_px,
+                atlas.coverage(),
+            ),
+            WORLD,
+            buffer.as_bytes(),
+            uniforms,
+        )
+        .expect("the layer is made");
+
+    // The whole world, at the size of the cells it is made of.
+    let size = UVec2::new(
+        WORLD.x.saturating_mul(cell_px.x),
+        WORLD.y.saturating_mul(cell_px.y),
+    );
+    let offscreen = Offscreen::new(context.device(), size);
+    let timer = gf_gpu::FrameTimer::new(&context, 1);
+    let pixels = offscreen
+        .render(&context, &mut pass, &layer, Some(&timer))
+        .expect("the frame is drawn");
+    timer.finish_frame(&context);
+    timer.poll(&context);
+    for _ in 0..10 {
+        if !timer.durations().is_empty() {
+            break;
+        }
+        let _ = context.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    // The corners and the middle are drawn, and not left clear.
+    let bytes_per_row = u64::from(size.x) * 4;
+    for (x, y) in [
+        (0_u64, 0_u64),
+        (u64::from(size.x) - 1, u64::from(size.y) - 1),
+        (u64::from(size.x) / 2, u64::from(size.y) / 2),
+    ] {
+        let colour = pixel(&pixels, bytes_per_row, x, y);
+        assert!(colour.a > 0, "the world is drawn at {x},{y}");
+    }
+
+    let durations = timer.durations();
+    // The numbers are printed, so that they can be read off a test run
+    // and written down: they are a measurement, not an assertion.
+    println!(
+        "the whole world at once: 65536 cells, {} pixels, gpu {durations:?}",
+        size.x.saturating_mul(size.y)
+    );
+}
+
+/// How far apart two pictures are.
+///
+/// Returns how many pixels differ by more than one, how many differ by
+/// more than two, and the worst difference of all.
+fn compare(gpu: &[u8], cpu: &gf_cellgrid::raster::RgbaImage, size: UVec2) -> (usize, usize, u8) {
     let width = u64::from(size.x);
     let bytes_per_row = width * 4;
 
@@ -137,16 +362,16 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
 
     for y in 0..u64::from(size.y) {
         for x in 0..width {
-            let gpu = pixel(&pixels, bytes_per_row, x, y);
-            let cpu = expected
+            let drawn = pixel(gpu, bytes_per_row, x, y);
+            let expected = cpu
                 .pixel(u32::try_from(x).unwrap_or(0), u32::try_from(y).unwrap_or(0))
                 .expect("the pixel is there");
 
             let difference = [
-                gpu.r.abs_diff(cpu.r),
-                gpu.g.abs_diff(cpu.g),
-                gpu.b.abs_diff(cpu.b),
-                gpu.a.abs_diff(cpu.a),
+                drawn.r.abs_diff(expected.r),
+                drawn.g.abs_diff(expected.g),
+                drawn.b.abs_diff(expected.b),
+                drawn.a.abs_diff(expected.a),
             ]
             .into_iter()
             .max()
@@ -162,21 +387,7 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
         }
     }
 
-    let pixels_count = usize::try_from(width * u64::from(size.y))
-        .unwrap_or(1)
-        .max(1);
-    assert_eq!(
-        loose, 0,
-        "{loose} of {pixels_count} pixels differ by more than {CHANNEL_TOLERANCE}"
-    );
-    assert!(
-        strict * 1000 <= pixels_count,
-        "{strict} of {pixels_count} pixels differ by more than {STRICT_TOLERANCE}"
-    );
-    assert!(
-        worst <= CHANNEL_TOLERANCE,
-        "the worst difference is {worst}"
-    );
+    (strict, loose, worst)
 }
 
 /// How many cells a buffer has.

@@ -15,6 +15,7 @@ mod demo;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use gf_cellgrid::layer::{GridSizing, grid_dimensions, grid_origin};
 use gf_cellgrid::snapshot::to_text;
@@ -63,10 +64,20 @@ struct Renderer {
     layer: Option<Layer>,
     /// How many cells the layer has.
     grid: UVec2,
+    /// The size of the world, when it is bigger than the window.
+    world: Option<UVec2>,
+    /// How the frames are presented.
+    present: PresentPolicy,
     /// The size of one cell, in pixels.
     cell_px: UVec2,
     /// Where to write the picture of the window, when asked for.
     window_picture: Option<PathBuf>,
+    /// When the last report was made.
+    last_report: Instant,
+    /// How many frames were presented since the last report.
+    frames_since_report: u32,
+    /// How many frames a second the last report measured.
+    fps: Option<f64>,
 }
 
 /// What went wrong while a frame was drawn.
@@ -98,9 +109,11 @@ impl Renderer {
         config: &GpuConfig,
         handle: NativeWindowHandle,
         state: WindowState,
+        world: Option<UVec2>,
+        present: PresentPolicy,
     ) -> anyhow::Result<Self> {
         let context = GpuContext::new(config)?;
-        let surface = GpuSurface::create(&context, handle, PresentPolicy::default())?;
+        let surface = GpuSurface::create(&context, handle, present)?;
         tracing::info!(
             format = ?surface.format(),
             present_mode = ?surface.present_mode(),
@@ -131,14 +144,19 @@ impl Renderer {
             atlas_texture,
             layer: None,
             grid: UVec2::ZERO,
+            world,
+            present,
             cell_px,
             window_picture: None,
+            last_report: Instant::now(),
+            frames_since_report: 0,
+            fps: None,
         })
     }
 
     /// Recreates the surface after it was lost.
     fn recreate(&mut self, handle: NativeWindowHandle) -> Result<(), GpuError> {
-        let surface = GpuSurface::create(&self.context, handle, PresentPolicy::default())?;
+        let surface = GpuSurface::create(&self.context, handle, self.present)?;
         tracing::info!(
             format = ?surface.format(),
             present_mode = ?surface.present_mode(),
@@ -187,11 +205,22 @@ impl Renderer {
         }
 
         let window = UVec2::new(state.width(), state.height());
-        let grid = grid_dimensions(GridSizing::Fill, window, cell_px);
-        let origin = grid_origin(window, cell_px, grid);
+        // The cells that fit in the window.
+        let visible = grid_dimensions(GridSizing::Fill, window, cell_px);
+        let origin = grid_origin(window, cell_px, visible);
+
+        // The world can be bigger than the window: the whole of it is
+        // uploaded every frame, and the window shows the top left corner
+        // of it. That is how a world of sixty-five thousand cells is
+        // measured (docs/architecture.md 17).
+        let world = match self.world {
+            Some(requested) => UVec2::new(requested.x.max(visible.x), requested.y.max(visible.y)),
+            None => visible,
+        };
+
         let uniforms = gf_render::LayerUniforms::new(
             cell_px,
-            grid,
+            world,
             IVec2::new(origin.x.cast_signed(), origin.y.cast_signed()),
             self.atlas.file.atlas.cols,
             self.atlas.file.atlas.cell_px,
@@ -200,17 +229,17 @@ impl Renderer {
         // The reading of the frame: the time the last frame took, written
         // into the cells themselves.
         let reading = self.reading();
-        let picture = demo(self.atlas.table(), grid, &reading);
+        let picture = demo(self.atlas.table(), world, visible, self.frame, &reading);
 
         // The cells live in a buffer of their own, so the layer is made
         // again when the grid changes.
-        if self.layer.is_none() || self.grid != grid {
+        if self.layer.is_none() || self.grid != world {
             let layer =
                 self.pass
-                    .create_layer(&self.atlas_texture, grid, picture.as_bytes(), uniforms)?;
+                    .create_layer(&self.atlas_texture, world, picture.as_bytes(), uniforms)?;
             self.layer = Some(layer);
-            self.grid = grid;
-            tracing::info!(?grid, ?cell_px, "the layer is made");
+            self.grid = world;
+            tracing::info!(?world, ?visible, ?cell_px, "the layer is made");
         }
 
         let layer = self.layer.as_ref().expect("the layer is there");
@@ -241,6 +270,7 @@ impl Renderer {
         }
 
         self.frame += 1;
+        self.frames_since_report += 1;
 
         // The timestamps of the frame are resolved by a command buffer of
         // their own, after the frame has been submitted.
@@ -250,8 +280,23 @@ impl Renderer {
         if self.frame.is_multiple_of(60) {
             let cpu = self.timer.cpu_elapsed();
             let gpu = self.timer.durations();
+            // How many frames a second the window managed. With vsync on,
+            // this is the rate of the screen; without it, the speed of the
+            // machine.
+            let elapsed = self.last_report.elapsed();
+            self.last_report = Instant::now();
+            let fps = f64::from(self.frames_since_report) / elapsed.as_secs_f64();
+            self.frames_since_report = 0;
+            self.fps = Some(fps);
             // The pass draws, so the GPU has work to measure now.
-            tracing::info!(frames = self.frame, ?cpu, ?gpu, "frames presented");
+            tracing::info!(
+                frames = self.frame,
+                cells = world.x.saturating_mul(world.y),
+                ?cpu,
+                ?gpu,
+                fps = (fps * 10.0).round() / 10.0,
+                "frames presented"
+            );
         }
         Ok(())
     }
@@ -284,8 +329,11 @@ impl Renderer {
     fn reading(&self) -> String {
         let cpu = self.timer.cpu_elapsed().unwrap_or_default();
         let gpu = self.timer.durations().first().copied().unwrap_or_default();
+        let fps = self
+            .fps
+            .map_or_else(String::new, |fps| format!(" {fps:.0} fps"));
         format!(
-            "cpu {:.1} ms   gpu {:.1} ms   frame {}",
+            "cpu {:.1} ms   gpu {:.1} ms  {fps}  frame {}",
             cpu.as_secs_f64() * 1000.0,
             gpu.as_secs_f64() * 1000.0,
             self.frame
@@ -309,7 +357,7 @@ fn main() -> ExitCode {
 
     // The same picture, as the GPU draws it.
     if let Some(path) = &options.png
-        && let Err(error) = write_picture(path)
+        && let Err(error) = write_picture(path, options.world)
     {
         tracing::error!(%error, "could not write the picture");
     }
@@ -361,6 +409,15 @@ fn run_window(
 ) -> Result<(), PlatformError> {
     let mut renderer: Option<Renderer> = None;
 
+    // Without vsync the window presents as fast as it can, which is how
+    // the speed of the machine is measured: with vsync on, the rate of
+    // the screen is what the frame rate reads.
+    let present = if options.no_vsync {
+        PresentPolicy::Immediate
+    } else {
+        PresentPolicy::default()
+    };
+
     platform.run(|event, context| {
         match event {
             WindowEvent::Resized { width, height } => {
@@ -394,7 +451,7 @@ fn run_window(
         if renderer.is_none()
             && let Some(handle) = handle.clone()
         {
-            match Renderer::create(gpu_config, handle, state) {
+            match Renderer::create(gpu_config, handle, state, options.world, present) {
                 Ok(mut created) => {
                     created.window_picture.clone_from(&options.window);
                     renderer = Some(created);
@@ -444,8 +501,8 @@ fn print_demo() {
     let Ok(atlas) = Atlas::load(&atlas_directory(WORLD_CELL), "regular") else {
         return;
     };
-    let grid = UVec2::new(40, 6);
-    let picture = demo(atlas.table(), grid, "");
+    let grid = UVec2::new(40, 9);
+    let picture = demo(atlas.table(), grid, grid, 0, "");
     println!("{}", to_text(&picture, atlas.table()));
 }
 
@@ -490,14 +547,17 @@ fn write_png(path: &Path, size: UVec2, pixels: &[u8]) -> anyhow::Result<()> {
 ///
 /// The frame is rendered away from the window and read back, which is
 /// the way the engine makes its screenshots (docs/architecture.md 8.10).
-fn write_picture(path: &Path) -> anyhow::Result<()> {
+///
+/// With a world, the whole of it is drawn at once, which is the worst
+/// case of the present pass.
+fn write_picture(path: &Path, world: Option<UVec2>) -> anyhow::Result<()> {
     let context = GpuContext::new(&GpuConfig::default())?;
     let mut pass = PresentPass::new(&context)?;
     let atlas = Atlas::load(&atlas_directory(WORLD_CELL), "regular")?;
     let texture = AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
 
-    let grid = UVec2::new(40, 6);
-    let picture = demo(atlas.table(), grid, "");
+    let grid = world.unwrap_or(UVec2::new(40, 9));
+    let picture = demo(atlas.table(), grid, grid, 0, "");
     let uniforms = gf_render::LayerUniforms::new(
         WORLD_CELL,
         grid,
@@ -512,7 +572,25 @@ fn write_picture(path: &Path) -> anyhow::Result<()> {
         grid.y.saturating_mul(WORLD_CELL.y),
     );
     let offscreen = gf_render::Offscreen::new(context.device(), size);
-    let pixels = offscreen.render(&context, &mut pass, &layer, None)?;
+
+    // The frame is measured, so that the time the pass takes is written
+    // down with the picture.
+    let timer = FrameTimer::new(&context, 1);
+    let pixels = offscreen.render(&context, &mut pass, &layer, Some(&timer))?;
+    timer.finish_frame(&context);
+    timer.poll(&context);
+    for _ in 0..10 {
+        if !timer.durations().is_empty() {
+            break;
+        }
+        timer.wait(&context);
+    }
+    tracing::info!(
+        cells = grid.x.saturating_mul(grid.y),
+        pixels = size.x.saturating_mul(size.y),
+        gpu = ?timer.durations(),
+        "the picture is drawn"
+    );
 
     write_png(path, size, &pixels)
 }
@@ -547,6 +625,10 @@ struct SandboxOptions {
     png: Option<PathBuf>,
     /// Where to write the picture of the window.
     window: Option<PathBuf>,
+    /// The size of the world, when it is bigger than the window.
+    world: Option<UVec2>,
+    /// Whether the frames are presented without waiting for the screen.
+    no_vsync: bool,
     /// The arguments the platform gets.
     rest: Vec<String>,
 }
@@ -556,6 +638,8 @@ impl SandboxOptions {
     fn parse(args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut png = None;
         let mut window = None;
+        let mut world = None;
+        let mut no_vsync = false;
         let mut rest = Vec::new();
         let mut args = args.peekable();
         while let Some(arg) = args.next() {
@@ -568,11 +652,39 @@ impl SandboxOptions {
                     let value = args.next().ok_or("--png-window needs a file")?;
                     window = Some(PathBuf::from(value));
                 }
+                "--world" => {
+                    let value = args.next().ok_or("--world needs a size, such as 256x256")?;
+                    world = Some(parse_size(&value)?);
+                }
+                "--no-vsync" => no_vsync = true,
                 other => rest.push(other.to_owned()),
             }
         }
-        Ok(Self { png, window, rest })
+        Ok(Self {
+            png,
+            window,
+            world,
+            no_vsync,
+            rest,
+        })
     }
+}
+
+/// Reads a size, such as "256x256".
+fn parse_size(text: &str) -> Result<UVec2, String> {
+    let (width, height) = text
+        .split_once(['x', ','])
+        .ok_or_else(|| format!("{text} is not a size, such as 256x256"))?;
+    let width = width
+        .parse::<u32>()
+        .map_err(|_| format!("{text} is not a size, such as 256x256"))?;
+    let height = height
+        .parse::<u32>()
+        .map_err(|_| format!("{text} is not a size, such as 256x256"))?;
+    if width == 0 || height == 0 {
+        return Err(format!("{text} is not a size, such as 256x256"));
+    }
+    Ok(UVec2::new(width, height))
 }
 
 /// Where the engine would keep its user data. Printed on request so the

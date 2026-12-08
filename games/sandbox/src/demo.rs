@@ -3,6 +3,11 @@
 //! The picture is the proof that the whole path works: the font was
 //! rasterised into an atlas, the atlas was written to disk, and now the
 //! cells are drawn with the glyphs that came out of it.
+//!
+//! The world can be bigger than the window. The world is the whole
+//! buffer of cells, and the window shows the top left corner of it, so a
+//! world of sixty-five thousand cells can be held and uploaded while the
+//! screen shows the part of it that fits (docs/architecture.md 8.7).
 
 use gf_cellgrid::atlas::GlyphTable;
 use gf_cellgrid::buffer::CellBuffer;
@@ -18,6 +23,9 @@ const BACKGROUND: Rgba8 = Rgba8::new(20, 20, 30, 255);
 
 /// The colour of the frame.
 const FRAME: Rgba8 = Rgba8::new(120, 130, 150, 255);
+
+/// The colour of the spark that walks along the frame.
+const SPARK: Rgba8 = Rgba8::new(240, 200, 90, 255);
 
 /// The width of the picture, in cells.
 const WIDTH: usize = 40;
@@ -38,34 +46,51 @@ fn lines() -> Vec<String> {
             width = WIDTH - 4
         ),
         format!("║ {:<width$} ║", "▀▄█▓▒░ ⠿⠟", width = WIDTH - 4),
+        // The Cyrillic of the atlas, which the acceptance of milestone 1
+        // asks to be drawn correctly (docs/architecture.md 17).
+        format!("║ {:<width$} ║", "Привет, мир", width = WIDTH - 4),
         format!("╚{}╝", "═".repeat(WIDTH - 2)),
     ]
 }
 
-/// Builds the picture for a grid, with the frame in the middle and the
-/// reading of the frame at the top.
+/// Builds the picture for a world, with the frame in the middle of the
+/// part the window shows, and the reading of the frame at the top.
 ///
-/// The picture is the whole grid, because the grid is what the window
-/// shows: every cell of the window has a glyph in it, and the cells
-/// that hold nothing are the background.
+/// The world is the whole buffer of cells; the visible part is the top
+/// left corner of it, which is what the window shows.
+///
+/// The picture moves: the spark walks along the bottom of the frame, so
+/// the buffer is different in every frame, which is what the acceptance
+/// of milestone 1 asks for (docs/architecture.md 17).
 #[must_use]
-pub fn demo(table: &GlyphTable, grid: UVec2, reading: &str) -> CellBuffer {
-    let mut buffer = CellBuffer::new(grid.x, grid.y);
+pub fn demo(
+    table: &GlyphTable,
+    world: UVec2,
+    visible: UVec2,
+    frame: u32,
+    reading: &str,
+) -> CellBuffer {
+    let mut buffer = CellBuffer::new(world.x, world.y);
     fill(&mut buffer, table, BACKGROUND);
 
-    // The reading of the frame, at the top.
+    // The reading of the frame, at the top of the visible part.
     write(&mut buffer, table, 1, 0, reading, FOREGROUND, BACKGROUND);
 
-    // The picture, in the middle of the grid.
+    // The picture, in the middle of the visible part.
     let lines = lines();
     let height = u32::try_from(lines.len()).unwrap_or(0);
-    let top = grid.y.saturating_sub(height) / 2;
-    let left = grid.x.saturating_sub(u32::try_from(WIDTH).unwrap_or(0)) / 2;
+    let top = visible.y.saturating_sub(height) / 2;
+    let left = visible.x.saturating_sub(u32::try_from(WIDTH).unwrap_or(0)) / 2;
 
     for (row, line) in lines.iter().enumerate() {
         let y = top + u32::try_from(row).unwrap_or(0);
         write(&mut buffer, table, left, y, line, FRAME, BACKGROUND);
     }
+
+    // The spark, walking along the bottom of the frame.
+    let spark_x = left + 1 + frame % u32::try_from(WIDTH - 2).unwrap_or(1);
+    let spark_y = top + height.saturating_sub(1);
+    write(&mut buffer, table, spark_x, spark_y, "█", SPARK, BACKGROUND);
 
     buffer
 }

@@ -131,6 +131,17 @@ impl FrameTimer {
             tracing::warn!(%error, "the device could not be polled");
         }
     }
+
+    /// Waits for the GPU to finish.
+    ///
+    /// This blocks until the device is idle, so it belongs to the places
+    /// that wait for a result anyway: the screenshot path, and the tests.
+    /// A frame of the window never waits for the GPU.
+    pub fn wait(&self, context: &GpuContext) {
+        if let Err(error) = context.device().poll(PollType::wait_indefinitely()) {
+            tracing::warn!(%error, "the device could not be waited for");
+        }
+    }
 }
 
 /// The GPU side of the timer.
