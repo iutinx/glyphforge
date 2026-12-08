@@ -355,6 +355,16 @@ impl Layer {
         self.grid
     }
 
+    /// The buffer the cells live in.
+    ///
+    /// A pass that fills the cells of the layer — the glyphize pass of
+    /// milestone 4 — writes into this buffer, and the present pass draws
+    /// what it holds.
+    #[must_use]
+    pub const fn cell_buffer(&self) -> &wgpu::Buffer {
+        &self.cells
+    }
+
     /// Uploads new cells.
     ///
     /// The cells go to the GPU as they are: they are the bytes of the
