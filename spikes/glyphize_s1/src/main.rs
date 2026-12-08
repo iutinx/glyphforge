@@ -107,9 +107,8 @@ fn write_lit_picture(world: &World, options: &Options) -> anyhow::Result<()> {
     );
     let (target, view) = picture_target(device, size);
 
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some("lit"),
-    });
+    let mut encoder =
+        device.create_command_encoder(&CommandEncoderDescriptor { label: Some("lit") });
     world.draw_lit(&mut encoder, &view);
     world.context.queue().submit([encoder.finish()]);
 
@@ -391,5 +390,6 @@ fn parse_position(text: &str) -> anyhow::Result<[f32; 2]> {
 
 /// Reads a mode, such as "a".
 fn parse_mode(text: &str) -> anyhow::Result<Mode> {
-    Mode::parse(text).ok_or_else(|| anyhow::anyhow!("the mode is one of a, b, c, ramp, edge, shape"))
+    Mode::parse(text)
+        .ok_or_else(|| anyhow::anyhow!("the mode is one of a, b, c, ramp, edge, shape"))
 }

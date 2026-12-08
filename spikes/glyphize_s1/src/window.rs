@@ -25,9 +25,9 @@ use gf_platform::events::{Key, NamedKey, RawInputEvent, WindowEvent};
 use gf_platform::platform::{Flow, Platform};
 use gf_platform::window::{PlatformWindow, WindowState};
 
+use crate::Options;
 use crate::material::Mode;
 use crate::world::World;
-use crate::Options;
 
 /// Runs the window until it is closed.
 ///
@@ -59,74 +59,74 @@ pub fn run(options: &Options) -> anyhow::Result<()> {
 
     platform
         .run(|event, context| {
-        match event {
-            WindowEvent::CloseRequested => return Flow::Exit,
-            WindowEvent::Resized { width, height } => {
-                tracing::info!(width, height, "the window is resized");
+            match event {
+                WindowEvent::CloseRequested => return Flow::Exit,
+                WindowEvent::Resized { width, height } => {
+                    tracing::info!(width, height, "the window is resized");
+                }
+                _ => {}
             }
-            _ => {}
-        }
 
-        for input in context.take_input_events() {
-            if let RawInputEvent::Key {
-                key,
-                pressed,
-                repeat: _,
-                text: _,
-            } = input
+            for input in context.take_input_events() {
+                if let RawInputEvent::Key {
+                    key,
+                    pressed,
+                    repeat: _,
+                    text: _,
+                } = input
+                {
+                    if pressed && key == Key::Named(NamedKey::Escape) {
+                        return Flow::Exit;
+                    }
+                    keys.press(key, pressed);
+                    if pressed && key == Key::Character('p') {
+                        save = true;
+                    }
+                    turn(&mut world, key, pressed);
+                }
+            }
+
+            // The camera pans while the arrows are held, and the water moves.
+            world.camera[0] += f32::from(keys.x) * 12.0;
+            world.camera[1] += f32::from(keys.y) * 12.0;
+            world.time += 1.0 / 60.0;
+
+            // The surface is made once the window exists.
+            let handle = context.window().and_then(PlatformWindow::handle);
+            if surface.is_none()
+                && let Some(handle) = handle.clone()
             {
-                if pressed && key == Key::Named(NamedKey::Escape) {
-                    return Flow::Exit;
-                }
-                keys.press(key, pressed);
-                if pressed && key == Key::Character('p') {
-                    save = true;
-                }
-                turn(&mut world, key, pressed);
-            }
-        }
-
-        // The camera pans while the arrows are held, and the water moves.
-        world.camera[0] += f32::from(keys.x) * 12.0;
-        world.camera[1] += f32::from(keys.y) * 12.0;
-        world.time += 1.0 / 60.0;
-
-        // The surface is made once the window exists.
-        let handle = context.window().and_then(PlatformWindow::handle);
-        if surface.is_none()
-            && let Some(handle) = handle.clone()
-        {
-            match GpuSurface::create(&world.context, handle, PresentPolicy::default()) {
-                Ok(created) => surface = Some(created),
-                Err(error) => {
-                    tracing::error!(%error, "the surface could not be made");
-                    return Flow::Exit;
+                match GpuSurface::create(&world.context, handle, PresentPolicy::default()) {
+                    Ok(created) => surface = Some(created),
+                    Err(error) => {
+                        tracing::error!(%error, "the surface could not be made");
+                        return Flow::Exit;
+                    }
                 }
             }
-        }
 
-        let state = *context.state();
-        if let Some(surface) = surface.as_mut() {
-            match draw(&mut world, surface, state) {
-                Ok(()) => {}
-                Err(error) => tracing::error!(%error, "the frame could not be drawn"),
-            }
-        }
-
-        frame = frame.saturating_add(1);
-        if frame.is_multiple_of(60) {
-            tracing::info!(frame, "the window is drawing");
-        }
-        if save {
-            save = false;
+            let state = *context.state();
             if let Some(surface) = surface.as_mut() {
-                save_window(&world.context, surface, &options.png);
+                match draw(&mut world, surface, state) {
+                    Ok(()) => {}
+                    Err(error) => tracing::error!(%error, "the frame could not be drawn"),
+                }
             }
-        }
 
-        if !state.minimized {
-            context.request_redraw();
-        }
+            frame = frame.saturating_add(1);
+            if frame.is_multiple_of(60) {
+                tracing::info!(frame, "the window is drawing");
+            }
+            if save {
+                save = false;
+                if let Some(surface) = surface.as_mut() {
+                    save_window(&world.context, surface, &options.png);
+                }
+            }
+
+            if !state.minimized {
+                context.request_redraw();
+            }
 
             Flow::Wait
         })
@@ -159,11 +159,7 @@ fn save_window(context: &gf_gpu::GpuContext, surface: &GpuSurface<'_>, path: &st
 }
 
 /// Draws one frame of the world into the window.
-fn draw(
-    world: &mut World,
-    surface: &mut GpuSurface<'_>,
-    state: WindowState,
-) -> anyhow::Result<()> {
+fn draw(world: &mut World, surface: &mut GpuSurface<'_>, state: WindowState) -> anyhow::Result<()> {
     if state.minimized {
         // A minimised window has no drawable.
         surface.resize(0, 0);
@@ -184,11 +180,13 @@ fn draw(
     };
     let format = surface.format();
 
-    let mut encoder = world.context.device().create_command_encoder(
-        &wgpu::CommandEncoderDescriptor {
-            label: Some("frame"),
-        },
-    );
+    let mut encoder =
+        world
+            .context
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
     world.render(&mut encoder, view, format)?;
     world.context.queue().submit([encoder.finish()]);
 

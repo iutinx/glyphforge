@@ -181,12 +181,7 @@ impl GlyphizePass {
     ///
     /// The tuning session turns them while the world is on the screen,
     /// so they cannot be written down once.
-    pub fn set_knobs(
-        &self,
-        queue: &wgpu::Queue,
-        knobs: &crate::knobs::Knobs,
-        edge_over: bool,
-    ) {
+    pub fn set_knobs(&self, queue: &wgpu::Queue, knobs: &crate::knobs::Knobs, edge_over: bool) {
         let mut settings = self.settings;
         settings.luma_gamma = knobs.gamma;
         settings.edge_threshold = knobs.edge_threshold;
@@ -202,11 +197,7 @@ impl GlyphizePass {
         if materials.is_empty() {
             return;
         }
-        queue.write_buffer(
-            &self.materials_buffer,
-            0,
-            bytemuck::cast_slice(materials),
-        );
+        queue.write_buffer(&self.materials_buffer, 0, bytemuck::cast_slice(materials));
     }
 
     /// Turns the G-buffer into cells.

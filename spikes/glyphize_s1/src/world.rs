@@ -9,12 +9,12 @@ use gf_gpu::config::GpuConfig;
 use gf_render::{Atlas, AtlasTexture, Layer, LayerUniforms, PresentPass};
 use wgpu::{CommandEncoder, TextureFormat, TextureView};
 
+use crate::Options;
 use crate::glyphize::{GlyphizeInput, GlyphizePass};
 use crate::knobs::Knobs;
 use crate::material::{self, Material};
 use crate::scene::ScenePass;
 use crate::shade::ShadePass;
-use crate::Options;
 
 /// The world of the spike.
 pub struct World {
@@ -193,8 +193,12 @@ impl World {
         target: &TextureView,
         format: TextureFormat,
     ) -> anyhow::Result<()> {
-        self.scene
-            .set_camera(self.context.queue(), self.camera, self.time, self.normal_bits);
+        self.scene.set_camera(
+            self.context.queue(),
+            self.camera,
+            self.time,
+            self.normal_bits,
+        );
         self.scene.draw(encoder);
         self.shade.draw(encoder);
         self.glyphize.dispatch(encoder);
