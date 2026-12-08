@@ -36,15 +36,13 @@ struct Settings {
     cell_px: [u32; 2],
     /// How many G-buffer pixels there are to a cell pixel.
     supersample: u32,
-    /// How many glyphs the ramp holds.
-    ramp_length: u32,
-    /// Where the ramp starts in the ramp buffer.
-    ramp_offset: u32,
+    /// How many materials the world has.
+    material_count: u32,
     /// The curve of the brightness that picks the glyph.
     luma_gamma: f32,
-    /// How much darker the background is than the scene.
-    bg_darken: f32,
-    _padding: [u32; 3],
+    _padding0: u32,
+    _padding1: [u32; 2],
+    _padding2: [u32; 2],
 }
 
 /// What the pass glyphizes.
@@ -55,14 +53,17 @@ pub struct GlyphizeInput<'a> {
     pub cell_px: UVec2,
     /// How many G-buffer pixels there are to a cell pixel.
     pub supersample: u32,
-    /// The ramp: the glyphs of it, from the empty one to the densest.
-    pub ramp: &'a [u32],
+    /// The ramps of the materials: the glyphs of them, one after the
+    /// other.
+    pub ramps: &'a [u32],
+    /// The material table of the world.
+    pub table: &'a [crate::material::MaterialGpu],
     /// The buffer the cells are written into.
     pub cells: &'a Buffer,
     /// The colour of the world.
     pub lit: &'a TextureView,
-    /// The material of the world.
-    pub materials: &'a TextureView,
+    /// The material of the world, as the G-buffer holds it.
+    pub material_view: &'a TextureView,
 }
 
 /// The pass that turns the G-buffer into cells.
@@ -83,7 +84,8 @@ impl GlyphizePass {
         let layout = bind_group_layout(device);
         let pipeline = pipeline(device, &layout);
         let settings = settings_buffer(device, context, input);
-        let ramp = ramp_buffer(device, context, input.ramp);
+        let ramps = ramp_buffer(device, context, input.ramps);
+        let table = material_buffer(device, context, input.table);
 
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("glyphize"),
@@ -103,11 +105,15 @@ impl GlyphizePass {
                 },
                 BindGroupEntry {
                     binding: 3,
-                    resource: BindingResource::TextureView(input.materials),
+                    resource: BindingResource::TextureView(input.material_view),
                 },
                 BindGroupEntry {
                     binding: 4,
-                    resource: ramp.as_entire_binding(),
+                    resource: ramps.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: table.as_entire_binding(),
                 },
             ],
         });
@@ -191,6 +197,16 @@ fn bind_group_layout(device: &Device) -> BindGroupLayout {
                 },
                 count: None,
             },
+            BindGroupLayoutEntry {
+                binding: 5,
+                visibility: ShaderStages::COMPUTE,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     })
 }
@@ -227,11 +243,11 @@ fn settings_buffer(device: &Device, context: &GpuContext, input: &GlyphizeInput<
         grid: [input.grid.x, input.grid.y],
         cell_px: [input.cell_px.x, input.cell_px.y],
         supersample: input.supersample,
-        ramp_length: u32::try_from(input.ramp.len()).unwrap_or(1),
-        ramp_offset: 0,
+        material_count: u32::try_from(input.table.len()).unwrap_or(1),
         luma_gamma: 1.0,
-        bg_darken: 0.18,
-        _padding: [0; 3],
+        _padding0: 0,
+        _padding1: [0; 2],
+        _padding2: [0; 2],
     };
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("glyphize settings"),
@@ -245,18 +261,38 @@ fn settings_buffer(device: &Device, context: &GpuContext, input: &GlyphizeInput<
     buffer
 }
 
-/// The ramp of the pass, on the GPU.
-fn ramp_buffer(device: &Device, context: &GpuContext, ramp: &[u32]) -> Buffer {
+/// The ramps of the pass, on the GPU.
+fn ramp_buffer(device: &Device, context: &GpuContext, ramps: &[u32]) -> Buffer {
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("ramps"),
-        size: std::mem::size_of_val(ramp) as u64,
+        size: std::mem::size_of_val(ramps) as u64,
         usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    if !ramp.is_empty() {
+    if !ramps.is_empty() {
         context
             .queue()
-            .write_buffer(&buffer, 0, bytemuck::cast_slice(ramp));
+            .write_buffer(&buffer, 0, bytemuck::cast_slice(ramps));
+    }
+    buffer
+}
+
+/// The material table of the pass, on the GPU.
+fn material_buffer(
+    device: &Device,
+    context: &GpuContext,
+    materials: &[crate::material::MaterialGpu],
+) -> Buffer {
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("materials"),
+        size: std::mem::size_of_val(materials) as u64,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    if !materials.is_empty() {
+        context
+            .queue()
+            .write_buffer(&buffer, 0, bytemuck::cast_slice(materials));
     }
     buffer
 }

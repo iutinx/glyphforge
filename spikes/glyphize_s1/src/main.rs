@@ -13,6 +13,7 @@
 //! ```
 
 mod glyphize;
+mod material;
 mod scene;
 
 use std::path::{Path, PathBuf};
@@ -34,10 +35,6 @@ use crate::scene::ScenePass;
 
 /// Where the baked atlases are, relative to the root of the repository.
 const ATLAS_ROOT: &str = "assets/fonts/bake";
-
-/// The ramp of the glyphize: the characters of it, from the empty one to
-/// the densest (architecture.md 9.3, mode A).
-const RAMP: &str = " .:-=+*#%@";
 
 fn main() -> ExitCode {
     logging::init("info");
@@ -82,16 +79,16 @@ fn run() -> anyhow::Result<()> {
     let empty = vec![0_u8; grid.x as usize * grid.y as usize * 16];
     let layer = present.create_layer(&atlas_texture, grid, &empty, uniforms)?;
 
-    // The ramp, as the indices of the glyphs in the atlas.
-    let ramp: Vec<u32> = RAMP
-        .chars()
-        .map(|ch| {
-            atlas
-                .table()
-                .lookup_or_fallback(ch)
-                .map_or(0, |entry| entry.index)
-        })
-        .collect();
+    // The materials of the world, and the ramps of them.
+    let table = material::table();
+    let packed = material::pack(&table, atlas.table());
+    for entry in &table {
+        tracing::info!(
+            material = entry.name,
+            ramp = entry.ramp,
+            "a material of the world"
+        );
+    }
 
     // The scene, and the pass that turns it into cells.
     let scene = ScenePass::new(&context, size);
@@ -101,10 +98,11 @@ fn run() -> anyhow::Result<()> {
             grid,
             cell_px,
             supersample: options.supersample,
-            ramp: &ramp,
+            ramps: &packed.ramps,
+            table: &packed.materials,
             cells: layer.cell_buffer(),
             lit: scene.albedo_view(),
-            materials: scene.material_view(),
+            material_view: scene.material_view(),
         },
     );
 

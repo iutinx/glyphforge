@@ -14,15 +14,32 @@ struct Settings {
     cell_px: vec2<u32>,
     // How many G-buffer pixels there are to a cell pixel.
     supersample: u32,
-    // How many glyphs the ramp holds.
-    ramp_length: u32,
-    // Where the ramp starts in the ramp buffer.
-    ramp_offset: u32,
+    // How many materials the world has.
+    material_count: u32,
     // The curve of the brightness that picks the glyph.
     luma_gamma: f32,
+    _padding0: u32,
+    _padding1: vec2<u32>,
+    _padding2: vec2<u32>,
+};
+
+// A material of the world, and how it is drawn (architecture.md 9.5).
+struct Material {
+    // Where the ramp of the material starts in the ramp buffer.
+    ramp_offset: u32,
+    // How many glyphs the ramp holds.
+    ramp_length: u32,
     // How much darker the background is than the scene.
     bg_darken: f32,
-    _padding: vec2<u32>,
+    // How much brighter the glyph is than the scene.
+    fg_boost: f32,
+    // How much of the colour of the scene the glyph keeps.
+    saturate: f32,
+    // How much the material glows. Not used yet.
+    glow: f32,
+    // How steady the material is. Not used yet.
+    stability: f32,
+    _padding: u32,
 };
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -30,6 +47,7 @@ struct Settings {
 @group(0) @binding(2) var lit: texture_2d<f32>;
 @group(0) @binding(3) var materials: texture_2d<u32>;
 @group(0) @binding(4) var<storage, read> ramps: array<u32>;
+@group(0) @binding(5) var<storage, read> table: array<Material>;
 
 // The brightness of a colour.
 fn luma(colour: vec3<f32>) -> f32 {
@@ -55,9 +73,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let block = settings.cell_px * settings.supersample;
     let origin = cell * block;
 
-    // The statistics of the block (architecture.md 9.2). Only the ones
-    // mode A needs are worked out: the average colour, the average
-    // brightness, and the material most of the block is made of.
+    // The statistics of the block (architecture.md 9.2): the average
+    // colour, the average brightness, and the material most of the block
+    // is made of.
     var sum = vec3<f32>(0.0);
     var luma_sum = 0.0;
     var count = 0.0;
@@ -77,8 +95,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    // The material most of the block is made of. The ramp of it comes in
-    // with the material table, in the next slice of the spike.
+    // The material most of the block is made of.
     var dominant = 0u;
     var best = 0u;
     for (var i = 0u; i < 8u; i = i + 1u) {
@@ -87,19 +104,24 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             dominant = i;
         }
     }
+    let material = table[min(dominant, settings.material_count - 1u)];
 
-    // The ramp (architecture.md 9.3, mode A).
+    // The ramp of the material (architecture.md 9.3, mode A).
     let average = sum / count;
     let brightness = luma_sum / count;
     let adjusted = pow(clamp(brightness, 0.0, 1.0), settings.luma_gamma);
-    let last = f32(settings.ramp_length - 1u);
+    let last = f32(material.ramp_length - 1u);
     let index = u32(clamp(floor(adjusted * last), 0.0, last));
-    let glyph = ramps[settings.ramp_offset + index];
+    let glyph = ramps[material.ramp_offset + index];
 
-    // The colours (architecture.md 9.4): the glyph carries the colour of
-    // the scene, and the background is the same colour, darker.
-    let fg = pack4x8unorm(vec4<f32>(linear_to_srgb(average), 1.0));
-    let bg = pack4x8unorm(vec4<f32>(linear_to_srgb(average * settings.bg_darken), 1.0));
+    // The colours of the material (architecture.md 9.4): the glyph
+    // carries the colour of the scene, brightened and saturated the way
+    // the material asks for, and the background is the same colour,
+    // darker.
+    let colour = average * material.fg_boost;
+    let saturated = mix(vec3<f32>(luma(colour)), colour, material.saturate);
+    let fg = pack4x8unorm(vec4<f32>(linear_to_srgb(saturated), 1.0));
+    let bg = pack4x8unorm(vec4<f32>(linear_to_srgb(average * material.bg_darken), 1.0));
 
     cells[cell.y * settings.grid.x + cell.x] = Cell(glyph, fg, bg, 0u);
 }
