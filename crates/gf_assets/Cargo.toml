@@ -1,6 +1,6 @@
 [package]
 name = "gf_assets"
-description = "Asset server, handles, loaders, hot reload, packed archives."
+description = "Asset server, handles, loaders, hot reload, versioned formats."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_core.workspace = true
+notify.workspace = true
+ron.workspace = true
+serde.workspace = true
+serde_ignored.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
