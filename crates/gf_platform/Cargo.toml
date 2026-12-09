@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 directories.workspace = true
 raw-window-handle.workspace = true
+# The keys of the bindings are written in the asset files.
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 winit.workspace = true

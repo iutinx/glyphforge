@@ -5,8 +5,10 @@
 //! Mapping from winit to these types happens in
 //! [`platform`](crate::platform).
 
+use serde::{Deserialize, Serialize};
+
 /// A key, identified by what it means rather than where it sits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Key {
     /// A printable character.
     Character(char),
@@ -19,7 +21,7 @@ pub enum Key {
 }
 
 /// The named keys a game can bind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NamedKey {
     /// Left arrow.
     ArrowLeft,
@@ -76,7 +78,7 @@ pub enum NamedKey {
 }
 
 /// A mouse button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MouseButton {
     /// The primary button.
     Left,
@@ -189,6 +191,7 @@ pub enum WindowEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::input::DeviceKind;
 
     #[test]
