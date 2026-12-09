@@ -16,7 +16,7 @@ rather than trusting this table.
 | `anyhow` | 1.0.105 | MIT OR Apache-2.0 | `tools/gf_cli` (binary only) | Ergonomic error handling in binaries and tools, per the convention in architecture.md 4.5 | `thiserror` for a CLI (unnecessary ceremony) |
 | `glam` | 0.34.3 | MIT OR Apache-2.0 | `gf_core` | Vector and matrix types, re-exported through `gf_core` (architecture.md 4.2). The `libm` feature is enabled so its transcendental functions prefer the pure-Rust library over std, which keeps them deterministic; the `serde` feature lets the vector types travel in the asset files | `nalgebra` (much heavier); hand-rolled vector types (wasted effort) |
 | `libm` | 0.2.16 | MIT | `gf_core` | Pure-Rust transcendental functions, reached only through `gf_core::dmath`, so sim results agree across platforms (architecture.md 6.2) | Platform libm via `f64::sin` and friends (not portable); fixed-point everywhere (too restrictive for 2.5D math) |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | `gf_core` | Derives on ID, tick and RNG types so they can appear in RON assets, saves and replays | Hand-written impls for each type |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | `gf_core` | Derives on ID, tick and RNG types so they can appear in RON assets, saves and replays | Hand-written impls for each type |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | `gf_core` | The engine's base error type (architecture.md 4.5: `thiserror` in libraries) | Manual `Display` and `Error` impls |
 | `tracing` | 0.1.44 | MIT | `gf_core` | Logging facade used across the engine (architecture.md 4.5) | `log` (no spans, which the frame and pass profiling needs) |
 | `tracing-subscriber` | 0.3.23 | MIT | `gf_core` | Installs the global subscriber in `gf_core::logging` | Rolling our own formatter |
@@ -30,9 +30,10 @@ rather than trusting this table.
 | `wgpu-naga-bridge` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The mapping from the GPU library's features to naga's capabilities, so that a shader this engine accepts is a shader the device accepts | Copying the mapping into the engine, where it would drift from the one the GPU library uses |
 | `bytemuck` | 1.25.2 | MIT OR Apache-2.0 | `gf_cellgrid` | Pod casting, so a cell is uploaded to the GPU as it is, with no conversion step and no chance of the two drifting apart | Writing the bytes out by hand for every field (easy to get wrong and slow to review) |
 | `pollster` | 1.0.3 | MIT OR Apache-2.0 | `gf_gpu` | Blocks on the asynchronous adapter and device requests from the main thread, where the event loop lives | An async runtime, which the windowing and GPU layers do not want |
+| `notify` | 9.0.0 | MIT OR Apache-2.0 | `gf_assets` | Watches the files of the assets, so that a change to one is noticed while the game runs (architecture.md 11.6). It runs on a thread of its own, as the file watching always does | `inotify`/`FSEvents` by hand (a backend per platform, and the macOS one is not small); polling the modification times of the files (a busy wait, and it misses the files that are written and renamed) |
 | `ab_glyph` | 0.2.32 | MIT OR Apache-2.0 | `gf_fontbake` | Rasterises the outlines of a font into the coverage of a cell, offline (architecture.md 9.9). The same library the editor uses for its own text | `fontdue` (architecture.md 9.9 names it as the alternative; it rasterises with its own parser and is less used); `rusttype` (does not rasterise); writing a scanline rasteriser (a month of work for no gain) |
-| `ron` | 0.12.3 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_render`, `sandbox` | The format of the data files (architecture.md 19.3). The atlas file is RON, and the asset layer of milestone 2 reads RON too | `toml` (no binary literals, and the format of the data files is already decided); `serde_json` (not the house format) |
-| `png` | 0.18.1 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_render`, `sandbox` | Reads and writes the atlas images, which are PNG (architecture.md 14.1). The crate does the compression, so the engine does not carry an image library | `image` (much heavier, and pulls in decoders the engine does not need); writing a PNG encoder by hand (deflate by hand) |
+| `ron` | 0.12.3 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_assets`, `gf_cellgrid` (dev), `sandbox` | The format of the data files (architecture.md 19.3). The atlas file is RON, and the asset layer of milestone 2 reads RON too | `toml` (no binary literals, and the format of the data files is already decided); `serde_json` (not the house format) |
+| `png` | 0.18.1 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_cellgrid`, `sandbox` | Reads and writes the atlas images, which are PNG (architecture.md 14.1). The crate does the compression, so the engine does not carry an image library | `image` (much heavier, and pulls in decoders the engine does not need); writing a PNG encoder by hand (deflate by hand) |
 
 `wgpu` is used with **default features off** (`std`, `metal`, `dx12`,
 `vulkan`, `wgsl`, `naga-ir`): the defaults pull in the webgpu backend and
@@ -47,7 +48,14 @@ glyphs of different sizes shared one image.
 Transitive licences worth knowing: `directories` pulls `dirs-sys` and
 `option-ext`, the latter under MPL-2.0. That is OSI-approved and file-level
 copyleft, and it covers only the files of the crate that carries it, which the
-engine does not modify, so `deny.toml` allows it explicitly.
+engine does not modify, so `deny.toml` allows it explicitly. `notify` pulls
+`xxhash-rust`, under BSL-1.0 (the Boost Software License 1.0): it hashes the
+paths of the watched files. It is OSI-approved and permissive, and
+`deny.toml` allows it explicitly.
+
+A version that was yanked upstream is a version to move away from: `serde`
+1.0.229 was yanked, and the pin is now 1.0.230. `cargo deny check` is what
+says so, and it runs in CI.
 
 Conventions that constrain future additions (architecture.md 4.5):
 
@@ -75,9 +83,8 @@ the architecture document.
 | GPU | `wgpu`, `naga` | pinned together with the editor crates |
 | Pod casting | `bytemuck` | GPU struct casting |
 | Editor UI | `egui`, `eframe`, `egui_wgpu`, `egui_dock` | version-locked with `wgpu` |
-| Serialization | `ron`, one binary format | choose `postcard` / `bincode` / `rkyv` at M2 |
+| Serialization | `ron`, one binary format | `ron` is in; choose `postcard` / `bincode` / `rkyv` for the replays and the saves in M2b |
 | Compression | `zstd` | optional, for packed assets |
-| File watching | `notify` | hot reload, debounced |
 | Font baking | `fontdue` or `ab_glyph`, `etagere` | offline tooling only |
 | Text | `unicode-width`, `unicode-segmentation` | cell text layout |
 | UI layout | `taffy` | decision D14, resolved by spike S4 |

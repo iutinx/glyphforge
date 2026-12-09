@@ -24,9 +24,11 @@ installs itself.
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
+| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. **Milestone 2, first slice.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
-The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
+The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
+`m2-app-sim`.
 The spike branch hangs off `m1-platform` and is never merged: what survives it
 is the two ADRs and their pictures, which were carried over by hand.
 
@@ -49,19 +51,33 @@ is the two ADRs and their pictures, which were carried over by hand.
   minimise and restore paths can be checked from the command line instead of
   by hand.
 
+### The asset layer (milestone 2, first slice)
+
+- `crates/gf_assets/` — `server.rs` (`AssetServer`, `AssetEvent`, `Assets`),
+  `handle.rs` (`Handle`, `WeakHandle`), `loader.rs` (`AssetLoader`,
+  `FileSource`, `LoaderRegistry`), `version.rs` (`Versioned`, `Migration`,
+  `read_versioned`), `watcher.rs` (`Watcher`), `error.rs` (`AssetError`).
+  Layer L1: it depends on `gf_core` and nothing else.
+- The **atlas is an asset of the cell grid** now: `gf_cellgrid::atlas` has
+  `AtlasAsset` (the description, the coverage and the descriptors) and
+  `AtlasLoader`. The renderer keeps only the GPU upload, and no longer
+  reads files — `gf_render` has no `png` and no `ron` any more.
+- The **sandbox watches its atlas** and loads it again when the bake of it
+  changes, which is the hot reload of the milestone.
+
 ### Verification that passes right now
 
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 232 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 55 edges)"
+cargo test --workspace                                 # 265 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 65 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
-Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
-`gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 60;
-`gf_fontbake` 31 unit + 7 command line; `gf_render` 13; `sandbox` 4.
+Test counts: `gf_cli` 18; `gf_core` 42; `gf_platform` 26; `gf_gpu` 32;
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 29;
+`sandbox` 4.
 
 ## 2. Blocked on the author (still open)
 
@@ -527,6 +543,37 @@ three slices to get right. Everything here was measured on Metal.
 - `ProjectDirs::data_dir()`, `config_dir()` and `cache_dir()` return
   `&Path`, **not** `Option<&Path>`.
 
+### gf_assets, the facts
+
+- **`ron` 0.12.3** — there is no `ron::from_bytes`: it is `ron::de::from_bytes`
+  and `ron::de::from_str`; the top level only re-exports `from_str`,
+  `Deserializer`, `to_string` and `Serializer`. `ron::de::from_value` takes a
+  `ron::Value` and gives a type back, and `ron::Value` is a map with `Value`
+  keys, so a map of characters survives the trip.
+- **`ron` and the struct fields** — a struct of the file is deserialized
+  field by field, and the fields the type does not know are ignored, so a
+  file of a newer version still reads. The version is read first with a
+  small struct of its own, which is how a file of an unknown version is
+  refused before its data is read.
+- **The fields a file has that the engine does not know** are found by
+  comparing the keys of the file with the fields of the format, which are
+  the keys of a **default value** of the type. The check follows the type,
+  so it works for a format whose field is a map of characters — which is how
+  the atlas keeps its glyph table. (`serde_ignored` cannot do this: its
+  map wrapper wants string keys, and it says "non-string key" for the
+  glyph table of the atlas.)
+- **`notify` 9.0.0** — `notify::recommended_watcher` takes a closure of
+  `notify::Result<Event>` and gives a `RecommendedWatcher` that has to be
+  kept alive; the paths come out of `Event::paths`, and the kind is
+  `EventKind::Create`, `Modify` or `Remove`. The watcher runs on a thread
+  of its own, and the server reads the paths through a channel, so nothing
+  blocks the game.
+- **The ids of the assets are random**, so the order of the assets is not
+  the order they were loaded in. Anything that has to be in a fixed order
+  sorts by the id, or by the path.
+- **`serde` 1.0.229 was yanked upstream**; the pin is 1.0.230 now, and
+  `cargo deny check` is what says so.
+
 ### cargo-deny 0.22.3
 
 - `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
@@ -567,6 +614,19 @@ three slices to get right. Everything here was measured on Metal.
     supersample of O17 is one) and the block is read with a stride. The
     candidate list of a material stays small: the shape matching is a quarter
     of the pass.
+  - **The asset layer is type-agnostic.** The server knows the loaders and
+    the handles, and nothing about the kinds of asset there are: the atlas of
+    the cell grid registers its own loader, and the renderer only takes what
+    the server has. A file that cannot be read is an event and a logged error,
+    and the handle of it points at nothing, so the caller draws its
+    placeholder (§11.7).
+  - **A file of a version the engine does not know is refused**, not guessed
+    at: the version is read first, and the migration chain runs from there up
+    to the version the engine knows (§11.3).
+  - **The atlas is an asset of the cell grid, not of the renderer.** The
+    architecture's table (§11.2) names `gf_cellgrid` as the loader crate of
+    the font atlas, and the renderer keeps the GPU upload, which is what it
+    is for.
 - **Deviation (flagged for the author):** the layer rules now apply to
   **dev-dependencies** too, which is stricter than the document's wording. It
   means a lower-layer crate tested through `gf_testing` will need an ADR and
@@ -612,7 +672,22 @@ three slices to get right. Everything here was measured on Metal.
      drawn over anything before it.
    Then **M2**: `gf_app`, `gf_sim`, `gf_world`, `gf_assets` (the atlas
    loader moves there), `gf_input`, the headless runner and the first
-   replay.
+   replay. **The first slice of M2 is done**: `gf_assets` is the asset
+   server, the handles, the loaders, the versioned file reader and the
+   watcher, and the atlas of the cell grid is loaded through it (the
+   branch `m2-app-sim`).
+   The rest of M2, in slices:
+   - **M2b** — `gf_sim`: the clock, `SimInput` and `ActionFrame`, the stage
+     runner, the state hash and the replay.
+   - **M2c** — `gf_world`: the ECS facade (`bevy_ecs`, pinned — O4 is
+     answered), `Transform25` in fixed-point (O3 is answered), the v1
+     components and the minimal camera.
+   - **M2d** — `gf_input`: the context stack, the action map and the
+     bindings. The gamepad half waits for `gf_platform` to poll one.
+   - **M2e** — `gf_app`: the plugin traits, the two schedules, the main
+     loop and the headless runner; the sandbox becomes plugins.
+   - **M2f** — `gf_testing`: the headless harness, the determinism test of
+     §15.4 and the first replay.
    **The spikes are over** — S1, S2, S3 and S8 are done, and their results
    are the four ADRs in `docs/adr`. The code of the spike lives on the
    branch `spike-s1` and is throwaway: it is deleted when the branch is.
