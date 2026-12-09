@@ -15,7 +15,6 @@ gf_core.workspace = true
 notify.workspace = true
 ron.workspace = true
 serde.workspace = true
-serde_ignored.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

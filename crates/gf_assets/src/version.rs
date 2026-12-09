@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use serde::Deserialize;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::AssetError;
@@ -58,7 +59,7 @@ struct VersionHeader {
 /// version is newer than the one the engine knows, when the migration
 /// chain has no step for its version, or when it has fields the engine
 /// does not know and `strict` is set.
-pub fn read_versioned<T: Versioned>(
+pub fn read_versioned<T: Versioned + Default + Serialize>(
     bytes: &[u8],
     path: &Path,
     migrations: &[Migration],
@@ -91,18 +92,17 @@ pub fn read_versioned<T: Versioned>(
         version += 1;
     }
 
-    let mut deserializer =
-        ron::Deserializer::from_bytes(&data).map_err(|error| AssetError::Parse {
-            path: path.to_path_buf(),
-            message: error.to_string(),
-        })?;
-    let mut unknown = Vec::new();
-    let value: T =
-        serde_ignored::deserialize(&mut deserializer, |field| unknown.push(field.to_string()))
-            .map_err(|error| AssetError::Parse {
-                path: path.to_path_buf(),
-                message: error.to_string(),
-            })?;
+    // The file is read as a value first, so that the fields the engine
+    // does not know can be found among the keys of the file.
+    let value: ron::Value = ron::de::from_bytes(&data).map_err(|error| AssetError::Parse {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })?;
+    let known = field_names(&schema::<T>(path)?);
+    let unknown: Vec<String> = field_names(&value)
+        .into_iter()
+        .filter(|name| !known.contains(name))
+        .collect();
 
     if !unknown.is_empty() {
         let fields = unknown.join(", ");
@@ -119,7 +119,35 @@ pub fn read_versioned<T: Versioned>(
         );
     }
 
-    Ok(value)
+    ron::de::from_value(value).map_err(|error| AssetError::Parse {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
+}
+
+/// The fields of a format: those of a default value of it.
+fn schema<T: Default + Serialize>(path: &Path) -> Result<ron::Value, AssetError> {
+    let text = ron::to_string(&T::default()).map_err(|error| AssetError::Parse {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })?;
+    ron::de::from_str(&text).map_err(|error| AssetError::Parse {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
+}
+
+/// The names of the fields of a value, when it is a map.
+fn field_names(value: &ron::Value) -> Vec<String> {
+    let ron::Value::Map(map) = value else {
+        return Vec::new();
+    };
+    map.keys()
+        .filter_map(|key| match key {
+            ron::Value::String(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -130,7 +158,7 @@ mod tests {
     use serde::Serialize;
 
     /// A format of two versions.
-    #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+    #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
     struct Thing {
         version: u32,
         /// The name of the thing.

@@ -380,6 +380,10 @@ impl FileSource for AssetServer {
             message: error.to_string(),
         })
     }
+
+    fn is_strict(&self) -> bool {
+        self.strict
+    }
 }
 
 #[cfg(test)]
@@ -548,6 +552,10 @@ mod tests {
             .filter_map(|id| assets.get(id))
             .copied()
             .collect();
+        // The ids of the assets are random, so the order of the assets is
+        // not the order they were loaded in.
+        let mut values = values;
+        values.sort_unstable();
         assert_eq!(values, vec![1, 2]);
 
         let _ = std::fs::remove_dir_all(&directory);

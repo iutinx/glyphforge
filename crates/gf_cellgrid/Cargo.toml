@@ -13,8 +13,14 @@ workspace = true
 [dependencies]
 # Pod casting, so a cell can be uploaded to the GPU as it is.
 bytemuck.workspace = true
+# The asset layer, which finds the files of the atlas and watches them.
+gf_assets.workspace = true
 gf_core.workspace = true
+# The atlas image: PNG in.
+png.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# The atlas description is written as RON by the tests.
+ron.workspace = true

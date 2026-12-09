@@ -6,8 +6,10 @@
 
 #![cfg(test)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use gf_assets::AssetServer;
+use gf_cellgrid::atlas::{AtlasAsset, AtlasLoader};
 use gf_cellgrid::buffer::CellBuffer;
 use gf_cellgrid::cell::{Cell, CellFlags};
 use gf_cellgrid::color::Rgba8;
@@ -16,7 +18,6 @@ use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::GpuContext;
 use gf_gpu::config::GpuConfig;
 
-use crate::atlas::Atlas;
 use crate::offscreen::Offscreen;
 use crate::present::{Layer, PresentPass};
 use crate::uniforms::LayerUniforms;
@@ -67,6 +68,14 @@ fn atlas_directory() -> Option<PathBuf> {
     }
 }
 
+/// The baked atlas, loaded through the asset layer.
+fn load_atlas(directory: &Path) -> AtlasAsset {
+    let mut server = AssetServer::new();
+    server.add_loader(Box::new(AtlasLoader));
+    let handle = server.load::<AtlasAsset>(&directory.join("glyphs_regular.ron"));
+    server.get(&handle).cloned().expect("the atlas is there")
+}
+
 /// A cell buffer with a few glyphs in it.
 fn picture(table: &gf_cellgrid::atlas::GlyphTable) -> CellBuffer {
     let mut buffer = CellBuffer::new(8, 3);
@@ -98,7 +107,7 @@ fn the_gpu_draws_what_the_rasteriser_draws() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
-    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let atlas = load_atlas(&directory);
     let buffer = picture(atlas.table());
 
     let cell_px = atlas.file.cell_px;
@@ -241,7 +250,7 @@ fn the_window_shows_the_corner_of_a_world_of_sixty_five_thousand_cells() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
-    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let atlas = load_atlas(&directory);
     let buffer = world(atlas.table(), WORLD);
     assert_eq!(
         buffer.width() * buffer.height(),
@@ -324,7 +333,7 @@ fn a_layer_can_be_drawn_over_another_one() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
-    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let atlas = load_atlas(&directory);
     let cell_px = atlas.file.cell_px;
     let mut present = PresentPass::new(&context).expect("the shader validates");
 
@@ -423,7 +432,7 @@ fn the_whole_world_can_be_drawn_at_once() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
-    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let atlas = load_atlas(&directory);
     let buffer = world(atlas.table(), WORLD);
 
     let cell_px = atlas.file.cell_px;
@@ -540,7 +549,7 @@ fn the_pass_is_measured() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
-    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let atlas = load_atlas(&directory);
     let buffer = picture(atlas.table());
 
     let cell_px = atlas.file.cell_px;
@@ -598,7 +607,7 @@ fn the_timestamps_come_back_from_a_later_resolve() {
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
-    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let atlas = load_atlas(&directory);
     let buffer = picture(atlas.table());
 
     let cell_px = atlas.file.cell_px;

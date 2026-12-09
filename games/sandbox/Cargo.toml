@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
+gf_assets.workspace = true
 gf_cellgrid.workspace = true
 gf_core.workspace = true
 gf_gpu.workspace = true

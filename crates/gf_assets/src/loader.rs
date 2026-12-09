@@ -27,6 +27,14 @@ pub trait FileSource {
     ///
     /// Returns an error when the file cannot be read.
     fn read(&self, path: &Path) -> Result<Vec<u8>, AssetError>;
+
+    /// Whether a field the engine does not know is an error.
+    ///
+    /// The loader of a file with a version asks the source, so that the
+    /// strictness is the one setting of the server.
+    fn is_strict(&self) -> bool {
+        false
+    }
 }
 
 /// What turns the bytes of a file into an asset.

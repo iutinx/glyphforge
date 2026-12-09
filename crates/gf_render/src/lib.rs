@@ -5,14 +5,15 @@
 //!
 //! - the **present pass**: one layer of cells, drawn over the whole
 //!   window in a single draw (architecture.md 8.6),
-//! - the **upload** of the cell buffers and of the glyph atlases,
+//! - the **upload** of the cell buffers and of the glyph atlases (the
+//!   atlas itself is loaded by the asset layer, and the renderer is
+//!   given it),
 //! - the **offscreen** rendering and the readback, which is how the
 //!   golden images and the screenshots are made (8.10).
 //!
 //! Must not: mutate sim state. Data flows one way — sim, then extract,
 //! then render.
 
-pub mod atlas;
 pub mod error;
 pub mod offscreen;
 pub mod present;
@@ -22,7 +23,6 @@ pub mod upload;
 #[cfg(test)]
 mod device_tests;
 
-pub use atlas::Atlas;
 pub use error::RenderError;
 pub use offscreen::Offscreen;
 pub use present::{Layer, PresentPass};

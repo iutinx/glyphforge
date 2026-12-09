@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use gf_assets::{AssetEvent, AssetServer, Handle};
+use gf_cellgrid::atlas::{AtlasAsset, AtlasLoader};
 use gf_cellgrid::layer::{GridSizing, grid_dimensions, grid_origin};
 use gf_cellgrid::snapshot::to_text;
 use gf_core::glam::{IVec2, UVec2};
@@ -29,7 +31,7 @@ use gf_platform::events::WindowEvent;
 use gf_platform::fs::{PlatformFs, UserDirKind};
 use gf_platform::platform::{Flow, Platform};
 use gf_platform::window::{NativeWindowHandle, PlatformWindow, WindowState};
-use gf_render::{Atlas, AtlasTexture, Layer, PresentPass, RenderError};
+use gf_render::{AtlasTexture, Layer, PresentPass, RenderError};
 
 use crate::demo::demo;
 
@@ -56,8 +58,12 @@ struct Renderer {
     frame: u32,
     /// The pass that draws the cells.
     pass: PresentPass,
+    /// The server of the assets, which finds the files and watches them.
+    server: AssetServer,
+    /// The handle of the atlas of the glyphs.
+    atlas_handle: Handle<AtlasAsset>,
     /// The atlas of the glyphs, on the CPU.
-    atlas: Atlas,
+    atlas: AtlasAsset,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: AtlasTexture,
     /// The cells of the layer, on the GPU.
@@ -125,7 +131,20 @@ impl Renderer {
         let pass = PresentPass::new(&context)?;
 
         let cell_px = cell_px_for(state.scale_factor);
-        let atlas = Atlas::load(&atlas_directory(cell_px), "regular")?;
+
+        // The atlas is found by the asset layer, which watches the files
+        // of it, so that a change to the bake is noticed while the game
+        // runs.
+        let mut server = AssetServer::new();
+        server.add_loader(Box::new(AtlasLoader));
+        server.watch(&atlas_directory(cell_px))?;
+        let atlas_handle = server.load::<AtlasAsset>(&atlas_path(cell_px));
+        let atlas = server.get(&atlas_handle).cloned().ok_or_else(|| {
+            anyhow::anyhow!(
+                "the atlas of {} was not loaded",
+                atlas_path(cell_px).display()
+            )
+        })?;
         let atlas_texture =
             AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
         tracing::info!(
@@ -140,6 +159,8 @@ impl Renderer {
             timer,
             frame: 0,
             pass,
+            server,
+            atlas_handle,
             atlas,
             atlas_texture,
             layer: None,
@@ -195,6 +216,10 @@ impl Renderer {
                 Err(error) => return Err(error.into()),
             }
         }
+
+        // The assets that changed on disk are loaded again.
+        self.server.poll();
+        self.refresh_atlas()?;
 
         // The cells of the world layer are six by twelve logical pixels,
         // so a screen that draws twice as many pixels has cells twice as
@@ -311,7 +336,18 @@ impl Renderer {
     /// The atlas follows the scale factor of the screen: a screen that
     /// draws twice as many pixels needs the atlas of the bigger cells.
     fn load_atlas(&mut self, cell_px: UVec2) -> Result<(), RenderError> {
-        let atlas = Atlas::load(&atlas_directory(cell_px), "regular")?;
+        let path = atlas_path(cell_px);
+        self.server
+            .watch(&atlas_directory(cell_px))
+            .map_err(|error| RenderError::Atlas {
+                message: format!("the atlas cannot be watched: {error}"),
+            })?;
+        let handle = self.server.load::<AtlasAsset>(&path);
+        let Some(atlas) = self.server.get(&handle).cloned() else {
+            return Err(RenderError::Atlas {
+                message: format!("the atlas of {} was not loaded", path.display()),
+            });
+        };
         let atlas_texture = AtlasTexture::new(
             self.context.device(),
             atlas.file.atlas.size_px,
@@ -322,9 +358,49 @@ impl Renderer {
             ?cell_px,
             "the atlas is loaded"
         );
+        self.atlas_handle = handle;
         self.atlas = atlas;
         self.atlas_texture = atlas_texture;
         self.cell_px = cell_px;
+        // The layer is made again, with the cells of the new atlas.
+        self.layer = None;
+        Ok(())
+    }
+
+    /// Loads the atlas again, when the file of it changed.
+    ///
+    /// The asset layer watches the files of the atlas, so a bake that
+    /// changes while the game runs is picked up here.
+    fn refresh_atlas(&mut self) -> Result<(), RenderError> {
+        let mut modified = false;
+        for event in self.server.drain_events() {
+            match event {
+                AssetEvent::Modified { .. } => modified = true,
+                AssetEvent::Failed { path, message } => {
+                    // The server has already logged it; the atlas that is
+                    // there stays.
+                    tracing::warn!(path = %path.display(), %message, "the asset was not loaded again");
+                }
+                _ => {}
+            }
+        }
+        if !modified {
+            return Ok(());
+        }
+
+        let Some(atlas) = self.server.get(&self.atlas_handle).cloned() else {
+            return Err(RenderError::Atlas {
+                message: "the atlas is gone".to_owned(),
+            });
+        };
+        let texture = AtlasTexture::new(
+            self.context.device(),
+            atlas.file.atlas.size_px,
+            atlas.coverage(),
+        );
+        tracing::info!("the atlas was loaded again");
+        self.atlas = atlas;
+        self.atlas_texture = texture;
         // The layer is made again, with the cells of the new atlas.
         self.layer = None;
         Ok(())
@@ -503,7 +579,7 @@ fn run_window(
 ///
 /// This is the picture the window draws, written out as characters.
 fn print_demo() {
-    let Ok(atlas) = Atlas::load(&atlas_directory(WORLD_CELL), "regular") else {
+    let Some(atlas) = load_atlas(WORLD_CELL) else {
         return;
     };
     let grid = UVec2::new(40, 9);
@@ -558,7 +634,12 @@ fn write_png(path: &Path, size: UVec2, pixels: &[u8]) -> anyhow::Result<()> {
 fn write_picture(path: &Path, world: Option<UVec2>) -> anyhow::Result<()> {
     let context = GpuContext::new(&GpuConfig::default())?;
     let mut pass = PresentPass::new(&context)?;
-    let atlas = Atlas::load(&atlas_directory(WORLD_CELL), "regular")?;
+    let atlas = load_atlas(WORLD_CELL).ok_or_else(|| {
+        anyhow::anyhow!(
+            "the atlas of {} was not loaded",
+            atlas_path(WORLD_CELL).display()
+        )
+    })?;
     let texture = AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
 
     let grid = world.unwrap_or(UVec2::new(40, 9));
@@ -609,6 +690,22 @@ fn write_picture(path: &Path, world: Option<UVec2>) -> anyhow::Result<()> {
 /// The directory the atlas of a cell size is in.
 fn atlas_directory(cell_px: UVec2) -> PathBuf {
     Path::new(ATLAS_ROOT).join(format!("{}x{}", cell_px.x, cell_px.y))
+}
+
+/// The file the atlas of a cell size is in.
+fn atlas_path(cell_px: UVec2) -> PathBuf {
+    atlas_directory(cell_px).join("glyphs_regular.ron")
+}
+
+/// Loads the atlas of a cell size, through the asset layer.
+///
+/// The server is thrown away afterwards: the atlas of the window is held
+/// by the renderer, which watches the files of it.
+fn load_atlas(cell_px: UVec2) -> Option<AtlasAsset> {
+    let mut server = AssetServer::new();
+    server.add_loader(Box::new(AtlasLoader));
+    let handle = server.load::<AtlasAsset>(&atlas_path(cell_px));
+    server.get(&handle).cloned()
 }
 
 /// The size of the world cells, for a scale factor.

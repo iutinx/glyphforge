@@ -42,10 +42,7 @@ proptest = "1.12.0"
 raw-window-handle = "0.6.2"
 # The asset file format: RON, the format the data files use.
 ron = "0.12.3"
-serde = { version = "1.0.229", features = ["derive"] }
-# The fields of a file that the engine does not know, so that a file of a
-# newer version is a warning in a development build and an error in CI.
-serde_ignored = "0.1.14"
+serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "registry"] }
