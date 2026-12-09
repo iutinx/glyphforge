@@ -63,13 +63,15 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     // The pixel, in the layer's own coordinates.
     let p = vec2<i32>(frag.xy) - U.origin_px;
     if (p.x < 0 || p.y < 0) {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        // The layer is not there: whatever is below it shows through.
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
     // The cell, and the pixel inside it.
     let cell_xy = vec2<u32>(p) / U.cell_px;
     if (cell_xy.x >= U.grid.x || cell_xy.y >= U.grid.y) {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        // The layer is not there: whatever is below it shows through.
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     let local = vec2<u32>(p) % U.cell_px;
 
