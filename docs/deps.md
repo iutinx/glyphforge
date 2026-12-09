@@ -4,7 +4,7 @@ Rule (architecture.md 19.4): **no new dependency without a note** — name,
 version, license, why, alternatives considered. Add the row in the same PR
 that adds the dependency.
 
-Versions below were verified against crates.io on 2026-12-06. Re-verify when
+Versions below were verified against crates.io on 2026-12-09. Re-verify when
 bumping: check the current stable version, maintenance status and license
 rather than trusting this table.
 
@@ -30,6 +30,7 @@ rather than trusting this table.
 | `wgpu-naga-bridge` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The mapping from the GPU library's features to naga's capabilities, so that a shader this engine accepts is a shader the device accepts | Copying the mapping into the engine, where it would drift from the one the GPU library uses |
 | `bytemuck` | 1.25.2 | MIT OR Apache-2.0 | `gf_cellgrid` | Pod casting, so a cell is uploaded to the GPU as it is, with no conversion step and no chance of the two drifting apart | Writing the bytes out by hand for every field (easy to get wrong and slow to review) |
 | `pollster` | 1.0.3 | MIT OR Apache-2.0 | `gf_gpu` | Blocks on the asynchronous adapter and device requests from the main thread, where the event loop lives | An async runtime, which the windowing and GPU layers do not want |
+| `postcard` | 1.1.1 | MIT OR Apache-2.0 | `gf_sim` | The binary format of the replays and of the saves (architecture.md 11.4). It is small, exact and built on serde, so the types of the engine travel in it without a second set of derives | `bincode` (a second set of derives, and its format is not as stable); `rkyv` (faster, but it needs zero-copy reading and unsafe); RON for the replays (readable, but a long replay becomes a large file) |
 | `notify` | 9.0.0 | MIT OR Apache-2.0 | `gf_assets` | Watches the files of the assets, so that a change to one is noticed while the game runs (architecture.md 11.6). It runs on a thread of its own, as the file watching always does | `inotify`/`FSEvents` by hand (a backend per platform, and the macOS one is not small); polling the modification times of the files (a busy wait, and it misses the files that are written and renamed) |
 | `ab_glyph` | 0.2.32 | MIT OR Apache-2.0 | `gf_fontbake` | Rasterises the outlines of a font into the coverage of a cell, offline (architecture.md 9.9). The same library the editor uses for its own text | `fontdue` (architecture.md 9.9 names it as the alternative; it rasterises with its own parser and is less used); `rusttype` (does not rasterise); writing a scanline rasteriser (a month of work for no gain) |
 | `ron` | 0.12.3 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_assets`, `gf_cellgrid` (dev), `sandbox` | The format of the data files (architecture.md 19.3). The atlas file is RON, and the asset layer of milestone 2 reads RON too | `toml` (no binary literals, and the format of the data files is already decided); `serde_json` (not the house format) |
@@ -83,7 +84,6 @@ the architecture document.
 | GPU | `wgpu`, `naga` | pinned together with the editor crates |
 | Pod casting | `bytemuck` | GPU struct casting |
 | Editor UI | `egui`, `eframe`, `egui_wgpu`, `egui_dock` | version-locked with `wgpu` |
-| Serialization | `ron`, one binary format | `ron` is in; choose `postcard` / `bincode` / `rkyv` for the replays and the saves in M2b |
 | Compression | `zstd` | optional, for packed assets |
 | Font baking | `fontdue` or `ab_glyph`, `etagere` | offline tooling only |
 | Text | `unicode-width`, `unicode-segmentation` | cell text layout |

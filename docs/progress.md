@@ -24,7 +24,7 @@ installs itself.
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
-| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. **Milestone 2, first slice.** |
+| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state and the replay. **Milestone 2, first two slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -70,14 +70,14 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 265 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 65 edges)"
+cargo test --workspace                                 # 299 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 72 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 42; `gf_platform` 26; `gf_gpu` 32;
 `gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 29;
-`sandbox` 4.
+`gf_sim` 34; `sandbox` 4.
 
 ## 2. Blocked on the author (still open)
 
@@ -574,6 +574,29 @@ three slices to get right. Everything here was measured on Metal.
 - **`serde` 1.0.229 was yanked upstream**; the pin is 1.0.230 now, and
   `cargo deny check` is what says so.
 
+### gf_sim, the facts
+
+- **The hash of the state** is the FNV-1a of 64 bits: the offset basis
+  `0xcbf29ce484222325` and the prime `0x100000001b3`. The test vectors of
+  the reference are the tests of it: "a" is `0xaf63dc4c8601ec8c` and
+  "foobar" is `0x85944171f73967e8`.
+- **`postcard` 1.1.1** — `postcard::to_allocvec` gives the bytes of a
+  value and `postcard::from_bytes` reads them back. A newtype struct is
+  its inner value, so `StateHash` and `Tick` travel as the numbers they
+  are.
+- **The container of a replay** is a header and a payload: the magic
+  `GFREPLAY`, the version of the format (u32), the version of the engine
+  and of the game (u16 length and the bytes), the length of the payload
+  (u32), the payload, and the checksum of the payload (u64, the FNV-1a
+  of it). The header is what says a file is a replay at all, and the
+  checksum is what says it is not damaged.
+- **A float that becomes a whole number** needs an `#[allow]` and a
+  comment: `u32::try_from(f64)` does not exist, so the number is checked
+  against the range and cast. The same is true of `f64` to `f32`.
+- **The actions of a frame are numbers** (`u16`) and not names, and the
+  axes are `i16`: the layer above holds the names and the bindings, and
+  a replay has to mean the same thing on every machine.
+
 ### cargo-deny 0.22.3
 
 - `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
@@ -678,10 +701,11 @@ three slices to get right. Everything here was measured on Metal.
    branch `m2-app-sim`).
    The rest of M2, in slices:
    - **M2b** — `gf_sim`: the clock, `SimInput` and `ActionFrame`, the stage
-     runner, the state hash and the replay.
+     runner, the state hash and the replay. **Done:** the crate is in, with
+     thirty-four tests.
    - **M2c** — `gf_world`: the ECS facade (`bevy_ecs`, pinned — O4 is
      answered), `Transform25` in fixed-point (O3 is answered), the v1
-     components and the minimal camera.
+     components and the minimal camera. **This is the next slice.**
    - **M2d** — `gf_input`: the context stack, the action map and the
      bindings. The gamepad half waits for `gf_platform` to poll one.
    - **M2e** — `gf_app`: the plugin traits, the two schedules, the main
