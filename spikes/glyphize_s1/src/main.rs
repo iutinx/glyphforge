@@ -509,32 +509,30 @@ impl Options {
                 let value = args.next().context("--pan needs a number")?;
                 self.pan = value.parse()?;
             }
+            "--gamma" | "--edge-threshold" | "--weight-shape" | "--weight-edge"
+            | "--hysteresis" => {
+                let value = args.next().context("the knob needs a number")?;
+                self.set_knob(arg, &value)?;
+            }
             "--stride" => {
                 let value = args.next().context("--stride needs a number")?;
-                self.knobs.block_stride = value.parse()?;
-            }
-            "--hysteresis" => {
-                let value = args.next().context("--hysteresis needs a number")?;
-                self.knobs.hysteresis = value.parse()?;
-            }
-            "--gamma" => {
-                let value = args.next().context("--gamma needs a number")?;
-                self.knobs.gamma = value.parse()?;
-            }
-
-            "--edge-threshold" => {
-                let value = args.next().context("--edge-threshold needs a number")?;
-                self.knobs.edge_threshold = value.parse()?;
-            }
-            "--weight-shape" => {
-                let value = args.next().context("--weight-shape needs a number")?;
-                self.set_weight(1, value.parse()?);
-            }
-            "--weight-edge" => {
-                let value = args.next().context("--weight-edge needs a number")?;
-                self.set_weight(2, value.parse()?);
+                self.knobs.block_stride = value.parse().unwrap_or(1).max(1);
             }
             other => anyhow::bail!("unknown option `{other}`"),
+        }
+        Ok(())
+    }
+
+    /// Turns one of the knobs.
+    fn set_knob(&mut self, name: &str, value: &str) -> anyhow::Result<()> {
+        let number: f32 = value.parse()?;
+        match name {
+            "--gamma" => self.knobs.gamma = number,
+            "--edge-threshold" => self.knobs.edge_threshold = number,
+            "--hysteresis" => self.knobs.hysteresis = number,
+            "--weight-shape" => self.set_weight(1, number),
+            "--weight-edge" => self.set_weight(2, number),
+            _ => anyhow::bail!("unknown knob `{name}`"),
         }
         Ok(())
     }
