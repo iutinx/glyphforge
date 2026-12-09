@@ -30,6 +30,7 @@
 pub mod camera;
 pub mod components;
 pub mod ecs;
+pub mod hash;
 pub mod schedule;
 
 pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
@@ -37,6 +38,7 @@ pub use components::{
     Collider, Identity, Light25, LightKind, Material, Sprite, TileLayer, Transform25,
 };
 pub use ecs::{sorted_by_identity, spawn};
+pub use hash::state_hash;
 pub use schedule::WorldSchedule;
 
 pub use gf_core::fixed::Vec2Fx;
