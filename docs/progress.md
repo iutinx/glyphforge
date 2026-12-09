@@ -24,7 +24,7 @@ installs itself.
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
-| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components and the camera. **Milestone 2, three slices.** |
+| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components and the camera. **Milestone 2, three slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -70,14 +70,14 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 325 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 79 edges)"
+cargo test --workspace                                 # 348 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 89 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 42; `gf_platform` 26; `gf_gpu` 32;
 `gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 29;
-`gf_core` 50; `gf_sim` 38; `gf_world` 14; `sandbox` 4.
+`gf_core` 50; `gf_sim` 38; `gf_world` 14; `gf_input` 23; `sandbox` 4.
 
 ## 2. Blocked on the author (still open)
 
@@ -597,6 +597,27 @@ three slices to get right. Everything here was measured on Metal.
   axes are `i16`: the layer above holds the names and the bindings, and
   a replay has to mean the same thing on every machine.
 
+### gf_input, the facts
+
+- **The actions are numbers and the names are the game's.** The map
+  gives each action a number — its place in the list — and the
+  simulation only sees the number, so a replay means the same thing on
+  every machine.
+- **The edges of the frame belong to the frame.** A key that goes down
+  is an edge of the frame it happened in; the key that is still down is
+  in the held list for as long as it is. The frame is the same for
+  every tick of the frame, because the input is sampled once a frame.
+- **An axis that is let go of reads zero**, and every action that has
+  an axis is in the frame even when it is at the middle: the
+  simulation should not have to know whether it is there.
+- **The bindings file is RON and it is loaded through the asset
+  layer**, so a change to the bindings is noticed while the game runs.
+  The atlas and the bindings are both RON, and the two loaders do not
+  confuse each other: the loader of a file that is not its own refuses
+  it, and the next one is tried.
+- **The keys of the platform are serialisable**, because the bindings
+  name them; that is the only change `gf_platform` has had.
+
 ### bevy_ecs 0.20.1
 
 - **`World::query` gives a `QueryState`, not a `Query`.** The state is
@@ -735,6 +756,9 @@ three slices to get right. Everything here was measured on Metal.
      fourteen tests.
    - **M2d** — `gf_input`: the context stack, the action map and the
      bindings. The gamepad half waits for `gf_platform` to poll one.
+     **Done:** the crate is in, with twenty-three tests.
+   - **M2e** — `gf_app`: the plugin traits, the two schedules, the main
+     loop and the headless runner, and the sandbox as plugins.
      **This is the next slice.**
    - **M2e** — `gf_app`: the plugin traits, the two schedules, the main
      loop and the headless runner; the sandbox becomes plugins.
