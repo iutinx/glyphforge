@@ -31,7 +31,6 @@ gf_input = { path = "crates/gf_input", version = "0.1.0" }
 gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
 gf_render = { path = "crates/gf_render", version = "0.1.0" }
 gf_sim = { path = "crates/gf_sim", version = "0.1.0" }
-gf_testing = { path = "crates/gf_testing", version = "0.1.0" }
 gf_world = { path = "crates/gf_world", version = "0.1.0" }
 # `libm` makes glam prefer the pure-Rust math library over std, which keeps
 # its transcendental functions deterministic across platforms. `serde` lets

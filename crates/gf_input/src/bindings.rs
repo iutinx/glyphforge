@@ -138,7 +138,13 @@ impl AssetLoader for BindingsLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let bindings: Bindings = read_versioned(bytes, path, &[], files.is_strict())?;
+        let bindings: Bindings = read_versioned(
+            bytes,
+            path,
+            &[],
+            files.is_strict(),
+            &["actions", "contexts"],
+        )?;
         if bindings.actions.is_empty() {
             return Err(AssetError::Parse {
                 path: path.to_path_buf(),

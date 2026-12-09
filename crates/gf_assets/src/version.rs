@@ -64,6 +64,7 @@ pub fn read_versioned<T: Versioned + Default + Serialize>(
     path: &Path,
     migrations: &[Migration],
     strict: bool,
+    required: &[&str],
 ) -> Result<T, AssetError> {
     let header: VersionHeader = ron::de::from_bytes(bytes).map_err(|error| AssetError::Parse {
         path: path.to_path_buf(),
@@ -98,8 +99,23 @@ pub fn read_versioned<T: Versioned + Default + Serialize>(
         path: path.to_path_buf(),
         message: error.to_string(),
     })?;
+    let names = field_names(&value);
+    let missing: Vec<&str> = required
+        .iter()
+        .copied()
+        .filter(|field| !names.iter().any(|name| name == field))
+        .collect();
+    if !missing.is_empty() {
+        // The file is not of this kind, and the loader that is trying it
+        // should say so rather than complain about its fields.
+        return Err(AssetError::Parse {
+            path: path.to_path_buf(),
+            message: format!("the file is not of this kind: no {}", missing.join(", ")),
+        });
+    }
+
     let known = field_names(&schema::<T>(path)?);
-    let unknown: Vec<String> = field_names(&value)
+    let unknown: Vec<String> = names
         .into_iter()
         .filter(|name| !known.contains(name))
         .collect();
@@ -201,16 +217,28 @@ mod tests {
     #[test]
     fn a_file_of_the_current_version_is_read() {
         let text = r#"(version: 2, name: "thing")"#;
-        let thing: Thing = read_versioned(text.as_bytes(), Path::new("thing.ron"), &[STEP], false)
-            .expect("the file is read");
+        let thing: Thing = read_versioned(
+            text.as_bytes(),
+            Path::new("thing.ron"),
+            &[STEP],
+            false,
+            &["name"],
+        )
+        .expect("the file is read");
         assert_eq!(thing.name, "thing");
     }
 
     #[test]
     fn a_file_of_an_old_version_is_migrated() {
         let text = r#"(version: 1, label: "thing")"#;
-        let thing: Thing = read_versioned(text.as_bytes(), Path::new("thing.ron"), &[STEP], false)
-            .expect("the file is migrated");
+        let thing: Thing = read_versioned(
+            text.as_bytes(),
+            Path::new("thing.ron"),
+            &[STEP],
+            false,
+            &["name"],
+        )
+        .expect("the file is migrated");
         assert_eq!(thing.name, "thing");
         assert_eq!(thing.version, 2);
     }
@@ -218,42 +246,70 @@ mod tests {
     #[test]
     fn a_file_of_a_newer_version_is_refused() {
         let text = r#"(version: 3, name: "thing")"#;
-        let error =
-            read_versioned::<Thing>(text.as_bytes(), Path::new("thing.ron"), &[STEP], false)
-                .expect_err("the version is too new");
+        let error = read_versioned::<Thing>(
+            text.as_bytes(),
+            Path::new("thing.ron"),
+            &[STEP],
+            false,
+            &["name"],
+        )
+        .expect_err("the version is too new");
         assert!(matches!(error, AssetError::Version { found: 3, .. }));
     }
 
     #[test]
     fn a_file_without_a_step_in_the_chain_is_refused() {
         let text = r#"(version: 1, label: "thing")"#;
-        let error = read_versioned::<Thing>(text.as_bytes(), Path::new("thing.ron"), &[], false)
-            .expect_err("there is no step");
+        let error = read_versioned::<Thing>(
+            text.as_bytes(),
+            Path::new("thing.ron"),
+            &[],
+            false,
+            &["name"],
+        )
+        .expect_err("there is no step");
         assert!(matches!(error, AssetError::Version { found: 1, .. }));
     }
 
     #[test]
     fn a_field_the_engine_does_not_know_is_a_warning() {
         let text = r#"(version: 2, name: "thing", colour: "red")"#;
-        let thing: Thing = read_versioned(text.as_bytes(), Path::new("thing.ron"), &[STEP], false)
-            .expect("the file is read");
+        let thing: Thing = read_versioned(
+            text.as_bytes(),
+            Path::new("thing.ron"),
+            &[STEP],
+            false,
+            &["name"],
+        )
+        .expect("the file is read");
         assert_eq!(thing.name, "thing");
     }
 
     #[test]
     fn a_field_the_engine_does_not_know_is_an_error_when_it_is_strict() {
         let text = r#"(version: 2, name: "thing", colour: "red")"#;
-        let error = read_versioned::<Thing>(text.as_bytes(), Path::new("thing.ron"), &[STEP], true)
-            .expect_err("the field is unknown");
+        let error = read_versioned::<Thing>(
+            text.as_bytes(),
+            Path::new("thing.ron"),
+            &[STEP],
+            true,
+            &["name"],
+        )
+        .expect_err("the field is unknown");
         assert!(matches!(error, AssetError::UnknownFields { .. }));
         assert!(error.to_string().contains("colour"));
     }
 
     #[test]
     fn a_file_that_is_not_a_file_at_all_is_an_error() {
-        let error =
-            read_versioned::<Thing>(b"not ron at all", Path::new("thing.ron"), &[STEP], false)
-                .expect_err("the file is broken");
+        let error = read_versioned::<Thing>(
+            b"not ron at all",
+            Path::new("thing.ron"),
+            &[STEP],
+            false,
+            &["name"],
+        )
+        .expect_err("the file is broken");
         assert!(matches!(error, AssetError::Parse { .. }));
     }
 }

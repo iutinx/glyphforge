@@ -12,6 +12,7 @@
 //! themselves.
 
 mod demo;
+mod look;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,9 +35,17 @@ use gf_platform::window::{NativeWindowHandle, PlatformWindow, WindowState};
 use gf_render::{AtlasTexture, Layer, PresentPass, RenderError};
 
 use crate::demo::demo;
+use crate::look::{Look, LookLoader};
 
 /// Where the baked atlases are, relative to the root of the repository.
 const ATLAS_ROOT: &str = "assets/fonts/bake";
+
+/// The file of the colours of the picture, relative to the root of the
+/// repository.
+///
+/// Edit this file while the sandbox runs and the picture changes: that
+/// is the hot reload of the milestone 2 (docs/architecture.md 11.6).
+const LOOK_FILE: &str = "games/sandbox/assets/look.ron";
 
 /// The size of the world cells, in logical pixels.
 ///
@@ -64,6 +73,10 @@ struct Renderer {
     atlas_handle: Handle<AtlasAsset>,
     /// The atlas of the glyphs, on the CPU.
     atlas: AtlasAsset,
+    /// The colours of the picture.
+    look: Look,
+    /// The handle of the colours of the picture.
+    look_handle: Handle<Look>,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: AtlasTexture,
     /// The cells of the layer, on the GPU.
@@ -137,7 +150,9 @@ impl Renderer {
         // runs.
         let mut server = AssetServer::new();
         server.add_loader(Box::new(AtlasLoader));
+        server.add_loader(Box::new(LookLoader));
         server.watch(&atlas_directory(cell_px))?;
+        server.watch(Path::new(LOOK_FILE).parent().unwrap_or(Path::new(".")))?;
         let atlas_handle = server.load::<AtlasAsset>(&atlas_path(cell_px));
         let atlas = server.get(&atlas_handle).cloned().ok_or_else(|| {
             anyhow::anyhow!(
@@ -145,6 +160,8 @@ impl Renderer {
                 atlas_path(cell_px).display()
             )
         })?;
+        let look_handle = server.load::<Look>(Path::new(LOOK_FILE));
+        let look = server.get(&look_handle).copied().unwrap_or_default();
         let atlas_texture =
             AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
         tracing::info!(
@@ -162,6 +179,8 @@ impl Renderer {
             server,
             atlas_handle,
             atlas,
+            look,
+            look_handle,
             atlas_texture,
             layer: None,
             grid: UVec2::ZERO,
@@ -219,6 +238,7 @@ impl Renderer {
 
         // The assets that changed on disk are loaded again.
         self.server.poll();
+        self.refresh_look();
         self.refresh_atlas()?;
 
         // The cells of the world layer are six by twelve logical pixels,
@@ -254,7 +274,14 @@ impl Renderer {
         // The reading of the frame: the time the last frame took, written
         // into the cells themselves.
         let reading = self.reading();
-        let picture = demo(self.atlas.table(), world, visible, self.frame, &reading);
+        let picture = demo(
+            self.atlas.table(),
+            &self.look,
+            world,
+            visible,
+            self.frame,
+            &reading,
+        );
 
         // The cells live in a buffer of their own, so the layer is made
         // again when the grid changes.
@@ -365,6 +392,32 @@ impl Renderer {
         // The layer is made again, with the cells of the new atlas.
         self.layer = None;
         Ok(())
+    }
+
+    /// Loads the colours of the picture again, when the file of them
+    /// changed.
+    ///
+    /// This is the hot reload of the milestone: the file is watched, and
+    /// the picture changes while the game runs.
+    fn refresh_look(&mut self) {
+        let events = self.server.drain_events();
+        let mut changed = false;
+        for event in events {
+            match event {
+                AssetEvent::Modified { .. } => changed = true,
+                AssetEvent::Failed { path, message } => {
+                    tracing::warn!(path = %path.display(), %message, "the asset was not loaded again");
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            return;
+        }
+        if let Some(look) = self.server.get::<Look>(&self.look_handle).copied() {
+            tracing::info!("the colours of the picture were loaded again");
+            self.look = look;
+        }
     }
 
     /// Loads the atlas again, when the file of it changed.
@@ -583,7 +636,7 @@ fn print_demo() {
         return;
     };
     let grid = UVec2::new(40, 9);
-    let picture = demo(atlas.table(), grid, grid, 0, "");
+    let picture = demo(atlas.table(), &Look::default(), grid, grid, 0, "");
     println!("{}", to_text(&picture, atlas.table()));
 }
 
@@ -643,7 +696,7 @@ fn write_picture(path: &Path, world: Option<UVec2>) -> anyhow::Result<()> {
     let texture = AtlasTexture::new(context.device(), atlas.file.atlas.size_px, atlas.coverage());
 
     let grid = world.unwrap_or(UVec2::new(40, 9));
-    let picture = demo(atlas.table(), grid, grid, 0, "");
+    let picture = demo(atlas.table(), &Look::default(), grid, grid, 0, "");
     let uniforms = gf_render::LayerUniforms::new(
         WORLD_CELL,
         grid,

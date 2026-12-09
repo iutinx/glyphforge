@@ -15,17 +15,7 @@ use gf_cellgrid::cell::{Cell, CellFlags};
 use gf_cellgrid::color::Rgba8;
 use gf_core::glam::UVec2;
 
-/// The colour of the text.
-const FOREGROUND: Rgba8 = Rgba8::new(220, 220, 220, 255);
-
-/// The colour behind the text.
-const BACKGROUND: Rgba8 = Rgba8::new(20, 20, 30, 255);
-
-/// The colour of the frame.
-const FRAME: Rgba8 = Rgba8::new(120, 130, 150, 255);
-
-/// The colour of the spark that walks along the frame.
-const SPARK: Rgba8 = Rgba8::new(240, 200, 90, 255);
+use crate::look::Look;
 
 /// The width of the picture, in cells.
 const WIDTH: usize = 40;
@@ -62,16 +52,25 @@ fn lines() -> Vec<String> {
 #[must_use]
 pub fn demo(
     table: &GlyphTable,
+    look: &Look,
     world: UVec2,
     visible: UVec2,
     frame: u32,
     reading: &str,
 ) -> CellBuffer {
     let mut buffer = CellBuffer::new(world.x, world.y);
-    fill(&mut buffer, table, BACKGROUND);
+    fill(&mut buffer, table, look.background);
 
     // The reading of the frame, at the top of the visible part.
-    write(&mut buffer, table, 1, 0, reading, FOREGROUND, BACKGROUND);
+    write(
+        &mut buffer,
+        table,
+        1,
+        0,
+        reading,
+        look.foreground,
+        look.background,
+    );
 
     // The picture, in the middle of the visible part.
     let lines = lines();
@@ -81,13 +80,29 @@ pub fn demo(
 
     for (row, line) in lines.iter().enumerate() {
         let y = top + u32::try_from(row).unwrap_or(0);
-        write(&mut buffer, table, left, y, line, FRAME, BACKGROUND);
+        write(
+            &mut buffer,
+            table,
+            left,
+            y,
+            line,
+            look.frame,
+            look.background,
+        );
     }
 
     // The spark, walking along the bottom of the frame.
     let spark_x = left + 1 + frame % u32::try_from(WIDTH - 2).unwrap_or(1);
     let spark_y = top + height.saturating_sub(1);
-    write(&mut buffer, table, spark_x, spark_y, "█", SPARK, BACKGROUND);
+    write(
+        &mut buffer,
+        table,
+        spark_x,
+        spark_y,
+        "█",
+        look.spark,
+        look.background,
+    );
 
     buffer
 }

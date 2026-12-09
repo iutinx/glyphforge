@@ -11,7 +11,9 @@
 use gf_core::dmath;
 
 /// The colour of a cell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Rgba8 {
     /// The red channel.
     pub r: u8,

@@ -2514,6 +2514,7 @@ dependencies = [
  "gf_render",
  "png",
  "ron",
+ "serde",
  "thiserror 2.0.21",
  "tracing",
 ]

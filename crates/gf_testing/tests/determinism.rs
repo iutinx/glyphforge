@@ -106,7 +106,7 @@ fn game() -> App {
 /// now and then to the left.
 fn actions_of(tick: Tick) -> ActionFrame {
     let mut frame = ActionFrame::new();
-    if tick.as_u64() % 7 == 0 {
+    if tick.as_u64().is_multiple_of(7) {
         frame.pressed.push(LEFT);
     } else {
         frame.pressed.push(RIGHT);

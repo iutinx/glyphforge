@@ -253,7 +253,13 @@ impl AssetLoader for AtlasLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let file: AtlasFile = read_versioned(bytes, path, &[], files.is_strict())?;
+        let file: AtlasFile = read_versioned(
+            bytes,
+            path,
+            &[],
+            files.is_strict(),
+            &["atlas", "cell_px", "table", "image", "descriptors"],
+        )?;
         let directory = path.parent().unwrap_or(path);
 
         let image_path = directory.join(&file.image);
