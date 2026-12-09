@@ -1,6 +1,6 @@
 [package]
 name = "gf_testing"
-description = "Headless harness, golden cell buffers, replay assertions."
+description = "Headless harness, golden cell-buffer comparison, replay assertions."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,16 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_app.workspace = true
+gf_cellgrid.workspace = true
+gf_core.workspace = true
+gf_sim.workspace = true
+gf_world.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The derive of a component needs the ECS crate in the crate that uses
+# it: the macro writes the path of the crate into the code it makes.
+bevy_ecs.workspace = true
+proptest.workspace = true

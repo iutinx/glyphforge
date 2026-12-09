@@ -88,6 +88,8 @@ pub struct App {
     schedule: WorldSchedule,
     /// The clock of the simulation.
     clock: SimClock,
+    /// The allocator of the identities of the entities.
+    identities: gf_sim::ids::SimIdAllocator,
     /// The systems of the stages of the frame.
     frame: Vec<(FrameStage, FrameSystem)>,
     /// The names of the plugins that are in the app.
@@ -120,6 +122,7 @@ impl App {
             world: World::new(),
             schedule: WorldSchedule::new(),
             clock: SimClock::new(),
+            identities: gf_sim::ids::SimIdAllocator::new(),
             frame: Vec::new(),
             plugins: Vec::new(),
             assets: AssetServer::new(),
@@ -202,6 +205,15 @@ impl App {
     /// The world of the simulation, to change it.
     pub fn world_mut(&mut self) -> &mut World {
         &mut self.world
+    }
+
+    /// Spawns a thing with a fresh identity.
+    ///
+    /// The identity is handed out by the allocator of the simulation, so
+    /// that it is never reused within a run (docs/architecture.md 6.7).
+    pub fn spawn(&mut self, thing: impl gf_world::ecs::Bundle) -> gf_world::ecs::Entity {
+        let identity = gf_world::components::Identity(self.identities.allocate());
+        self.world.spawn((identity, thing)).id()
     }
 
     /// The files of the assets.
@@ -290,6 +302,14 @@ impl App {
             commands: Vec::new(),
         });
         self.world.insert_resource(input);
+        self.schedule.run(&mut self.world);
+        self.clock.consume_step();
+    }
+
+    /// Runs one tick with an input, which is what a replay does.
+    pub fn sim_tick_with(&mut self, input: gf_sim::input::SimInput) {
+        self.world
+            .insert_resource(gf_world::components::TickInput(input));
         self.schedule.run(&mut self.world);
         self.clock.consume_step();
     }

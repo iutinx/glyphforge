@@ -1160,6 +1160,17 @@ dependencies = [
 [[package]]
 name = "gf_testing"
 version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "gf_app",
+ "gf_cellgrid",
+ "gf_core",
+ "gf_sim",
+ "gf_world",
+ "proptest",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "gf_ui"
