@@ -4,8 +4,9 @@ The risk spike of architecture.md §18. The question:
 
 > Does glyphize look good (reference-quality) from 2.5D layers?
 
-**Status: in progress.** The slices S1a, S1b, S1c and S1d are done; the tuning
-and the verdict (S1e), and the camera against the shimmer (S8) are not.
+**Status: done.** The slices S1a to S1e are done, and so is the verdict: the
+modes of the materials, the edge overlay, and the settings. The camera against
+the shimmer is the spike of [S8](spike-s8.md).
 
 The code of the spike is in `spikes/glyphize_s1` and is throwaway: it is not in
 the crate graph of the engine, CI does not test it, and it will be deleted when
