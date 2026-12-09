@@ -20,6 +20,8 @@ pub struct Knobs {
     /// How much worse the glyph of the last frame may be before it
     /// changes.
     pub hysteresis: f32,
+    /// How many texels the block is read with: one, or every other.
+    pub block_stride: u32,
     /// The weights of the match, when they are forced for every
     /// material.
     ///
@@ -40,6 +42,7 @@ impl Default for Knobs {
             material_edge_weight: 0.35,
             depth_edge_weight: 0.6,
             hysteresis: 0.15,
+            block_stride: 1,
             match_weights: None,
         }
     }

@@ -54,6 +54,8 @@ with is the baked one of the repository (`assets/fonts/bake`).
 | `--pan <f>` | How far the camera goes a frame, in design units |
 | `--dump <prefix>` | Where the frames of the measurement are written |
 | `--hysteresis <f>` | How much worse the glyph of the last frame may be before it changes |
+| `--stride <n>` | How many texels the block is read with: one, or every other |
+| `--timing <n>` | Measure the parts of the frame over this many frames |
 | `--gamma <f>` | The curve of the brightness that picks the glyph |
 | `--edge-threshold <f>` | How strong an edge has to be before it is drawn |
 | `--weight-shape <f>` | How much the shape of the glyph counts towards the match |
@@ -84,8 +86,10 @@ with is the baked one of the repository (`assets/fonts/bake`).
 - **S1c** — mode B: the edge-aware ramp. *Done.*
 - **S1d** — mode C: the shape matching, with the descriptors the baker baked.
   *Done.*
-- **S1e** — the tuning, and the verdict.
-- **S8** — the camera against the shimmer, in the same spike.
+- **S1e** — the tuning, and the verdict. *Done.*
+- **S8** — the camera against the shimmer, in the same spike. *Done.*
+- **S2** — the performance at the target densities, in the same spike.
+  *Done.*
 
 ## What it borrows from the engine
 

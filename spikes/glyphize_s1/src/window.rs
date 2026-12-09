@@ -188,7 +188,7 @@ fn draw(world: &mut World, surface: &mut GpuSurface<'_>, state: WindowState) -> 
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-    world.render(&mut encoder, view, format)?;
+    world.render(&mut encoder, view, format, None)?;
     world.context.queue().submit([encoder.finish()]);
 
     surface.present();

@@ -13,6 +13,7 @@
 mod glyphize;
 mod knobs;
 mod material;
+mod measure;
 mod scene;
 mod shade;
 mod shimmer;
@@ -64,7 +65,92 @@ fn run() -> anyhow::Result<()> {
         return shimmer(&options);
     }
 
+    if options.timing > 0 {
+        return timing(&options);
+    }
+
     picture(&options)
+}
+
+/// Draws the frames and measures the parts of them.
+///
+/// This is the measure of spike S2: the glyphize against its budget,
+/// and the frame against its own.
+fn timing(options: &Options) -> anyhow::Result<()> {
+    let mut world = World::new(options)?;
+    let (_target, view) = picture_target(world.context.device(), options.size);
+    // The device and the queue are taken out of the world, so that the
+    // world can be borrowed while the frame is drawn.
+    let device = world.context.device().clone();
+    let queue = world.context.queue().clone();
+
+    let mut timer = gf_gpu::FrameTimer::new(
+        &world.context,
+        u32::try_from(measure::Part::ALL.len()).unwrap_or(4),
+    );
+    let mut measure = measure::Measure::new();
+
+    // The first frames build the pipelines, and they are slow because of
+    // it. The timer resolves the oldest frame of its ring, so the first
+    // frames it hands back are those ones: they are drawn before the
+    // measure starts.
+    for _ in 0..options.timing {
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("warm up"),
+        });
+        world.render(
+            &mut encoder,
+            &view,
+            TextureFormat::Rgba8UnormSrgb,
+            Some(&timer),
+        )?;
+        queue.submit([encoder.finish()]);
+        timer.finish_frame(&world.context);
+        timer.poll(&world.context);
+    }
+
+    for _ in 0..options.timing {
+        timer.begin();
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("frame"),
+        });
+        world.render(
+            &mut encoder,
+            &view,
+            TextureFormat::Rgba8UnormSrgb,
+            Some(&timer),
+        )?;
+        queue.submit([encoder.finish()]);
+        timer.finish_frame(&world.context);
+        timer.poll(&world.context);
+        let durations = timer.durations();
+        if !durations.is_empty() {
+            measure.add(&durations);
+        }
+    }
+    timer.wait(&world.context);
+    let durations = timer.durations();
+    if !durations.is_empty() {
+        measure.add(&durations);
+    }
+
+    for part in measure::Part::ALL {
+        let (fastest, slowest) = measure.spread(part);
+        tracing::info!(
+            part = part.name(),
+            ms = measure.median(part).as_secs_f64() * 1000.0,
+            fastest_ms = fastest.as_secs_f64() * 1000.0,
+            slowest_ms = slowest.as_secs_f64() * 1000.0,
+            "the part of the frame"
+        );
+    }
+    tracing::info!(
+        total_ms = measure.median_total().as_secs_f64() * 1000.0,
+        frames = measure.frames(),
+        cells = world.cells().size() / 16,
+        "the frame in all"
+    );
+    Ok(())
 }
 
 /// Pans the world and measures the shimmer.
@@ -89,7 +175,7 @@ fn shimmer(options: &Options) -> anyhow::Result<()> {
                 .create_command_encoder(&CommandEncoderDescriptor {
                     label: Some("frame"),
                 });
-        world.render(&mut encoder, &view, TextureFormat::Rgba8UnormSrgb)?;
+        world.render(&mut encoder, &view, TextureFormat::Rgba8UnormSrgb, None)?;
         world.context.queue().submit([encoder.finish()]);
 
         if let Some(prefix) = &options.dump {
@@ -133,7 +219,12 @@ fn picture(options: &Options) -> anyhow::Result<()> {
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("frame"),
     });
-    world.render(&mut encoder, &target_view, TextureFormat::Rgba8UnormSrgb)?;
+    world.render(
+        &mut encoder,
+        &target_view,
+        TextureFormat::Rgba8UnormSrgb,
+        None,
+    )?;
     world.context.queue().submit([encoder.finish()]);
 
     // The picture, read back out of the GPU.
@@ -296,6 +387,8 @@ pub struct Options {
     pub pan: f32,
     /// Where the frames of the measurement are written.
     pub dump: Option<PathBuf>,
+    /// How many frames the performance is measured over.
+    pub timing: u32,
 }
 
 impl Options {
@@ -332,6 +425,7 @@ impl Options {
             frames: 1,
             pan: 12.0,
             dump: None,
+            timing: 0,
         }
     }
 
@@ -399,6 +493,10 @@ impl Options {
                 self.snap = Snap::parse(&value)
                     .ok_or_else(|| anyhow::anyhow!("the snap is one of none, cell, quarter"))?;
             }
+            "--timing" => {
+                let value = args.next().context("--timing needs a number")?;
+                self.timing = value.parse()?;
+            }
             "--dump" => {
                 let value = args.next().context("--dump needs a prefix")?;
                 self.dump = Some(PathBuf::from(value));
@@ -411,6 +509,10 @@ impl Options {
                 let value = args.next().context("--pan needs a number")?;
                 self.pan = value.parse()?;
             }
+            "--stride" => {
+                let value = args.next().context("--stride needs a number")?;
+                self.knobs.block_stride = value.parse()?;
+            }
             "--hysteresis" => {
                 let value = args.next().context("--hysteresis needs a number")?;
                 self.knobs.hysteresis = value.parse()?;
@@ -419,6 +521,7 @@ impl Options {
                 let value = args.next().context("--gamma needs a number")?;
                 self.knobs.gamma = value.parse()?;
             }
+
             "--edge-threshold" => {
                 let value = args.next().context("--edge-threshold needs a number")?;
                 self.knobs.edge_threshold = value.parse()?;

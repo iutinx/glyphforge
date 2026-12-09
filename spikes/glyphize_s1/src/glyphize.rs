@@ -61,8 +61,9 @@ struct Settings {
     /// How much worse the glyph of the last frame may be before it
     /// changes.
     hysteresis: f32,
+    /// How many texels the block is read with: one, or every other.
+    block_stride: u32,
     _padding0: u32,
-    _padding1: u32,
 }
 
 /// What the pass glyphizes.
@@ -209,10 +210,12 @@ impl GlyphizePass {
     }
 
     /// Turns the G-buffer into cells.
-    pub fn dispatch(&self, encoder: &mut CommandEncoder) {
+    ///
+    /// The timer measures the pass, when there is one.
+    pub fn dispatch(&self, encoder: &mut CommandEncoder, timer: Option<&gf_gpu::FrameTimer>) {
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("glyphize"),
-            timestamp_writes: None,
+            timestamp_writes: timer.and_then(|timer| timer.compute_writes(2)),
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
@@ -362,8 +365,8 @@ fn settings(input: &GlyphizeInput<'_>) -> Settings {
         default_mode: input.default_mode.as_u32(),
         edge_over: u32::from(input.edge_over),
         hysteresis: input.knobs.hysteresis,
+        block_stride: input.knobs.block_stride,
         _padding0: 0,
-        _padding1: 0,
     }
 }
 

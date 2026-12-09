@@ -236,20 +236,26 @@ impl World {
         encoder: &mut CommandEncoder,
         target: &TextureView,
         format: TextureFormat,
+        timer: Option<&gf_gpu::FrameTimer>,
     ) -> anyhow::Result<()> {
         let camera = self.snap.apply(self.camera, self.cell_in_design_units());
         self.scene
             .set_camera(self.context.queue(), camera, self.time, self.normal_bits);
-        self.scene.draw(encoder);
-        self.shade.draw(encoder);
-        self.glyphize.dispatch(encoder);
+        self.scene.draw(encoder, timer);
+        self.shade.draw(encoder, timer);
+        self.glyphize.dispatch(encoder, timer);
         // The cells of the world are copied into the layer the present
         // pass draws, and they become the cells of the last frame.
         let size = self.layer.cell_buffer().size();
         encoder.copy_buffer_to_buffer(&self.cells, 0, self.layer.cell_buffer(), 0, size);
         encoder.copy_buffer_to_buffer(&self.cells, 0, &self.cells_prev, 0, size);
         let pipeline = self.present.pipeline(format)?;
-        self.layer.draw(pipeline, encoder, target, None);
+        self.layer.draw(
+            pipeline,
+            encoder,
+            target,
+            timer.and_then(|timer| timer.writes(3)),
+        );
         Ok(())
     }
 }

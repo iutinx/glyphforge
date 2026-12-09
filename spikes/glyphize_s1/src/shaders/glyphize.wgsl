@@ -34,8 +34,9 @@ struct Settings {
     // How much worse the glyph of the last frame may be before it
     // changes.
     hysteresis: f32,
+    // How many texels the block is read with: one, or every other.
+    block_stride: u32,
     _padding0: u32,
-    _padding1: u32,
 };
 
 // A material of the world, and how it is drawn (architecture.md 9.5).
@@ -105,6 +106,9 @@ var<private> grid: array<f32, 32>;
 
 // The direction the brightness of the block grows in.
 var<private> density: vec2<f32>;
+
+// How many texels the block is read with: one, or every other.
+var<private> block_stride: u32;
 
 // The brightness of a colour.
 fn luma(colour: vec3<f32>) -> f32 {
@@ -179,8 +183,8 @@ fn gather_grid(origin: vec2<u32>, block: vec2<u32>) {
             let y1 = max(y0 + 1u, (block.y * (sample_y + 1u)) / 8u);
             var total = 0.0;
             var samples = 0.0;
-            for (var y = y0; y < y1; y = y + 1u) {
-                for (var x = x0; x < x1; x = x + 1u) {
+            for (var y = y0; y < y1; y = y + block_stride) {
+                for (var x = x0; x < x1; x = x + block_stride) {
                     total = total + brightness(vec2<i32>(origin + vec2<u32>(x, y)));
                     samples = samples + 1.0;
                 }
@@ -277,6 +281,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let cell = id.xy;
+    block_stride = max(settings.block_stride, 1u);
     let block = settings.cell_px * settings.supersample;
     let origin = cell * block;
 
@@ -290,8 +295,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var depth_min = 1.0e9;
     var depth_max = 0.0;
 
-    for (var y = 0u; y < block.y; y = y + 1u) {
-        for (var x = 0u; x < block.x; x = x + 1u) {
+    let stride = block_stride;
+    for (var y = 0u; y < block.y; y = y + stride) {
+        for (var x = 0u; x < block.x; x = x + stride) {
             let texel = vec2<i32>(origin + vec2<u32>(x, y));
             let colour = textureLoad(lit, texel, 0).rgb;
             sum = sum + colour;

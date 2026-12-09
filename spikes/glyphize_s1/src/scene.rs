@@ -232,7 +232,9 @@ impl ScenePass {
     }
 
     /// Draws the scene into the G-buffer.
-    pub fn draw(&self, encoder: &mut CommandEncoder) {
+    ///
+    /// The timer measures the pass, when there is one.
+    pub fn draw(&self, encoder: &mut CommandEncoder, timer: Option<&gf_gpu::FrameTimer>) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("scene"),
             color_attachments: &[
@@ -283,7 +285,7 @@ impl ScenePass {
                 }),
             ],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: timer.and_then(|timer| timer.writes(0)),
             occlusion_query_set: None,
             multiview_mask: None,
         });
