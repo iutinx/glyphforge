@@ -1,0 +1,681 @@
+//! The extract: the state of the simulation becomes the state of the
+//! renderer.
+//!
+//! The extract copies only what rendering needs, and only as plain owned
+//! data: while the renderer draws, nothing reaches back into the
+//! simulation (docs/architecture.md 8.10). What it copies:
+//!
+//! - the camera, with the projection of the game;
+//! - the layers of tiles, in the order of their identities. A layer is
+//!   handed over whole for now; the chunks of it come with the work on
+//!   the scene pass;
+//! - the sprites, in the order of the drawing: the far ones first, and
+//!   when two stand at the same depth, in the order of their identities,
+//!   which is the same on every machine;
+//! - the lights, in the order of their identities.
+//!
+//! The things that are not on the screen do not come out at all. The
+//! picture is in the space of the projection: the camera's own ground
+//! point is its bottom left corner, and the world ahead of it is up the
+//! screen (docs/architecture.md 7.1).
+//!
+//! The transforms are the ones of the frame: between the last two ticks,
+//! with the fraction of the tick the frame is in. What is not here yet
+//! comes with the milestones that need it: the free glyphs with the
+//! effects (milestone 5), the layer of the UI (milestone 6).
+
+use gf_assets::AssetId;
+use gf_core::fixed::{SUB, Vec2Fx};
+use gf_core::ids::SimId;
+use gf_world::camera::Camera25;
+use gf_world::components::{
+    Identity, Light25, LightKind, PreviousTransform, Sprite, TileLayer, Transform25,
+};
+use gf_world::ecs::World;
+use gf_world::projection::{Projection25, ScreenBox};
+
+/// What the extract needs to know, besides the world itself.
+#[derive(Clone, Copy, Debug)]
+pub struct ExtractCtx {
+    /// The projection the game draws with.
+    pub projection: Projection25,
+    /// How many pixels the picture is, wide and tall. `None` when there
+    /// is no picture to cull against, and then nothing is left out.
+    pub viewport_px: Option<(u32, u32)>,
+    /// How far the frame is into the tick, from 0 to 1, which is the
+    /// fraction of the clock (docs/architecture.md 5.3).
+    pub alpha: f32,
+}
+
+/// The camera, as the renderer sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExtractedCamera {
+    /// Where it is, on the ground.
+    pub position: Vec2Fx,
+    /// How high it is above the ground, in sub-units.
+    pub height: i32,
+    /// How much it is zoomed in.
+    pub zoom: f32,
+    /// The projection the picture is drawn with.
+    pub projection: Projection25,
+}
+
+/// A sprite, as the renderer draws it.
+///
+/// The sprite is a picture standing up in the world: how wide it is is
+/// along the x axis, and how tall it is is up, so the depth of it is the
+/// depth of where it stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedSprite {
+    /// Who it is, for the order of the drawing and the picking.
+    pub identity: SimId,
+    /// Where it stands, between the last two ticks.
+    pub position: Vec2Fx,
+    /// How high it is above the ground, between the last two ticks, in
+    /// sub-units.
+    pub height: i32,
+    /// How far away it is. The larger it is, the further away it is, and
+    /// the further ones are drawn first.
+    pub depth: f32,
+    /// The asset of the sheet of pictures.
+    pub sheet: AssetId,
+    /// Which picture of the sheet.
+    pub frame: u32,
+    /// How wide and how tall it is in the world, in sub-units.
+    pub size: Vec2Fx,
+}
+
+/// A layer of tiles, as the renderer draws it.
+///
+/// The layer is handed over whole: the culling of it, in pieces, comes
+/// with the chunks of the scene pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedTileLayer {
+    /// Who the layer is, for the order of the drawing.
+    pub identity: SimId,
+    /// Where the layer is, between the last two ticks.
+    pub position: Vec2Fx,
+    /// The asset of the tileset.
+    pub tileset: AssetId,
+    /// The tiles, in rows.
+    pub tiles: Vec<u32>,
+    /// How many tiles in a row.
+    pub columns: u32,
+    /// How high the tiles sit above the ground, in sub-units.
+    pub height: i32,
+}
+
+/// A light, as the renderer lights with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExtractedLight {
+    /// Who the light is, for the order of the list.
+    pub identity: SimId,
+    /// The kind of light.
+    pub kind: LightKind,
+    /// Where it is. The ambient light has none that means anything.
+    pub position: Vec2Fx,
+    /// How high it is above the ground, in sub-units.
+    pub height: i32,
+    /// How far it reaches, in sub-units.
+    pub radius: i32,
+    /// How bright it is, out of 255.
+    pub intensity: u8,
+}
+
+/// The state of the renderer, as the extract left it.
+///
+/// Plain owned data in a fixed order: the renderer reads it while it
+/// draws, and nothing reaches into the simulation any more
+/// (docs/architecture.md 8.10). What is not here yet comes with the
+/// milestones that need it: the free glyphs with the effects
+/// (milestone 5), the layer of the UI (milestone 6).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RenderWorld {
+    /// The camera that draws, when the world has one.
+    pub camera: Option<ExtractedCamera>,
+    /// The layers of tiles, in the order of their identities.
+    pub tile_layers: Vec<ExtractedTileLayer>,
+    /// The sprites, far ones first.
+    pub sprites: Vec<ExtractedSprite>,
+    /// The lights, in the order of their identities.
+    pub lights: Vec<ExtractedLight>,
+}
+
+/// Copies the state of rendering out of the world.
+///
+/// The world is read, not changed. The context says which projection the
+/// game draws with, how big the picture is, and how far the frame is
+/// into the tick.
+#[must_use]
+pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
+    let alpha = quantize_alpha(ctx.alpha);
+    let recorded = the_camera(world);
+    let camera = recorded.unwrap_or_default();
+    let viewport = ctx
+        .viewport_px
+        .map(|(width, height)| (as_f32(i64::from(width)), as_f32(i64::from(height))));
+
+    let mut sprites = the_sprites(world, ctx, &camera, alpha, viewport);
+    sprites.sort_unstable_by(|one, other| {
+        other
+            .depth
+            .total_cmp(&one.depth)
+            .then_with(|| one.identity.cmp(&other.identity))
+    });
+
+    let mut tile_layers = the_tile_layers(world, alpha);
+    tile_layers.sort_unstable_by_key(|layer| layer.identity);
+
+    let mut lights = the_lights(world, ctx, &camera, viewport);
+    lights.sort_unstable_by_key(|light| light.identity);
+
+    RenderWorld {
+        camera: recorded.map(|camera| ExtractedCamera {
+            position: camera.position,
+            height: camera.height,
+            zoom: camera.zoom,
+            projection: ctx.projection,
+        }),
+        tile_layers,
+        sprites,
+        lights,
+    }
+}
+
+/// The sprites, culled against the picture and not yet sorted.
+fn the_sprites(
+    world: &mut World,
+    ctx: &ExtractCtx,
+    camera: &Camera25,
+    alpha: u8,
+    viewport: Option<(f32, f32)>,
+) -> Vec<ExtractedSprite> {
+    let mut sprites = Vec::new();
+    let mut state = world.query::<(&Identity, &Transform25, Option<&PreviousTransform>, &Sprite)>();
+    for (identity, transform, previous, sprite) in state.iter(world) {
+        let (position, height) =
+            interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
+        let base = ctx.projection.project(position, height, camera);
+        if let Some((width, height_px)) = viewport {
+            // The sprite stands up in the world: the top of it is over
+            // the base, by its height, and to the right of it, by its
+            // width.
+            let screen = ctx.projection.screen_box(
+                position,
+                height,
+                Vec2Fx::new(position.x.saturating_add(sprite.size.x), position.y),
+                height.saturating_add(sprite.size.y),
+                camera,
+            );
+            if !screen.overlaps(&the_picture(width, height_px)) {
+                continue;
+            }
+        }
+        sprites.push(ExtractedSprite {
+            identity: identity.0,
+            position,
+            height,
+            depth: base.depth,
+            sheet: sprite.sheet,
+            frame: sprite.frame,
+            size: sprite.size,
+        });
+    }
+    sprites
+}
+
+/// The layers of tiles, not yet sorted. A layer is handed over whole:
+/// the culling of it, in pieces, comes with the chunks of the scene
+/// pass.
+fn the_tile_layers(world: &mut World, alpha: u8) -> Vec<ExtractedTileLayer> {
+    let mut tile_layers = Vec::new();
+    let mut state = world.query::<(
+        &Identity,
+        &Transform25,
+        Option<&PreviousTransform>,
+        &TileLayer,
+    )>();
+    for (identity, transform, previous, layer) in state.iter(world) {
+        let (position, _) = interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
+        tile_layers.push(ExtractedTileLayer {
+            identity: identity.0,
+            position,
+            tileset: layer.tileset,
+            tiles: layer.tiles.clone(),
+            columns: layer.columns,
+            height: layer.height,
+        });
+    }
+    tile_layers
+}
+
+/// The lights, culled against the picture and not yet sorted.
+///
+/// The ambient light has no place, so it is never left out. A point
+/// light is left out when the circle of it does not reach the picture.
+fn the_lights(
+    world: &mut World,
+    ctx: &ExtractCtx,
+    camera: &Camera25,
+    viewport: Option<(f32, f32)>,
+) -> Vec<ExtractedLight> {
+    let mut lights = Vec::new();
+    let mut state = world.query::<(&Identity, &Light25)>();
+    for (identity, light) in state.iter(world) {
+        if let (Some((width, height_px)), LightKind::Point) = (viewport, light.kind) {
+            let point = ctx.projection.project(light.position, light.height, camera);
+            let radius = as_f32(i64::from(light.radius)) * ctx.projection.scale(camera.zoom)
+                / as_f32(i64::from(SUB));
+            if clear_of_picture(point.x, point.y, radius, &the_picture(width, height_px)) {
+                continue;
+            }
+        }
+        lights.push(ExtractedLight {
+            identity: identity.0,
+            kind: light.kind,
+            position: light.position,
+            height: light.height,
+            radius: light.radius,
+            intensity: light.intensity,
+        });
+    }
+    lights
+}
+
+/// The camera that draws: the one with the lowest identity, when there
+/// is more than one.
+fn the_camera(world: &mut World) -> Option<Camera25> {
+    let mut state = world.query::<(&Identity, &Camera25)>();
+    let mut found: Vec<(SimId, Camera25)> = state
+        .iter(world)
+        .map(|(identity, camera)| (identity.0, *camera))
+        .collect();
+    found.sort_unstable_by_key(|(identity, _)| *identity);
+    found.into_iter().next().map(|(_, camera)| camera)
+}
+
+/// The picture, in the space of the projection.
+///
+/// The camera's own ground point is the bottom left corner of it: what
+/// stands ahead of the camera is up the screen, which is the negative y
+/// of the projection (docs/architecture.md 7.1). A picture of as many
+/// pixels wide and tall as the numbers say, then, reaches from the
+/// camera to the right, and up from it.
+fn the_picture(width: f32, height: f32) -> ScreenBox {
+    ScreenBox {
+        min_x: 0.0,
+        min_y: -height,
+        max_x: width,
+        max_y: 0.0,
+    }
+}
+
+/// Whether a point with a circle of a radius around it stays clear of
+/// the picture.
+///
+/// The circle may be a little generous at the corners, which is what a
+/// cull is allowed to be.
+fn clear_of_picture(x: f32, y: f32, radius: f32, picture: &ScreenBox) -> bool {
+    x < picture.min_x - radius
+        || x > picture.max_x + radius
+        || y < picture.min_y - radius
+        || y > picture.max_y + radius
+}
+
+/// A whole number, as the float of the picture.
+///
+/// The number is a whole one, so the only thing the cast loses is the
+/// precision of the type, which the picture does not care about.
+fn as_f32(value: i64) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    {
+        value as f32
+    }
+}
+
+/// The fraction of a tick, in 255 steps, which is what the whole-number
+/// interpolation works in.
+fn quantize_alpha(alpha: f32) -> u8 {
+    let alpha = if alpha.is_finite() { alpha } else { 0.0 };
+    let alpha = alpha.clamp(0.0, 1.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        (alpha * 255.0).round() as u8
+    }
+}
+
+/// Where something stands in the frame: between the last two ticks.
+///
+/// The one without a record stands where it is: it came into the world
+/// during a tick, and there is nothing to interpolate from.
+fn interpolated(previous: Option<Transform25>, current: Transform25, alpha: u8) -> (Vec2Fx, i32) {
+    let Some(previous) = previous else {
+        return (current.position, current.height);
+    };
+    (
+        Vec2Fx::new(
+            between(previous.position.x, current.position.x, alpha),
+            between(previous.position.y, current.position.y, alpha),
+        ),
+        between(previous.height, current.height, alpha),
+    )
+}
+
+/// The whole-number share of the way from the one to the other.
+///
+/// The share is the alpha out of 255, and the arithmetic is whole
+/// numbers, so it is the same on every machine.
+fn between(previous: i32, current: i32, alpha: u8) -> i32 {
+    let difference = i64::from(current) - i64::from(previous);
+    let moved = difference * i64::from(alpha) / 255;
+    let moved = i32::try_from(moved).unwrap_or(if moved > 0 { i32::MAX } else { i32::MIN });
+    previous.saturating_add(moved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gf_core::fixed::Vec2Fx;
+    use gf_core::ids::SimId;
+    use gf_world::components::{Identity, Light25, LightKind, Sprite, TileLayer, Transform25};
+
+    /// The context of a test: the oblique projection, a picture of 96 by
+    /// 96 pixels, no fraction of a tick.
+    fn ctx(viewport: Option<(u32, u32)>, alpha: f32) -> ExtractCtx {
+        ExtractCtx {
+            projection: Projection25::oblique(),
+            viewport_px: viewport,
+            alpha,
+        }
+    }
+
+    /// A thing that stands somewhere, with a picture of a unit.
+    fn sprite_entity(world: &mut World, id: u64, x: i32, y: i32, height: i32) {
+        world.spawn((
+            Identity(SimId::new(id)),
+            Transform25 {
+                position: Vec2Fx::new(x, y),
+                height,
+            },
+            Sprite {
+                sheet: AssetId::nil(),
+                frame: 0,
+                size: Vec2Fx::new(256, 256),
+            },
+        ));
+    }
+
+    #[test]
+    fn a_sprite_is_extracted_where_it_stands() {
+        let mut world = World::new();
+        sprite_entity(&mut world, 1, 256, 256, 0);
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        assert_eq!(rendered.sprites.len(), 1);
+        let sprite = &rendered.sprites[0];
+        assert_eq!(sprite.identity, SimId::new(1));
+        assert_eq!(sprite.position, Vec2Fx::new(256, 256));
+        assert_eq!(sprite.height, 0);
+        assert!(close(sprite.depth, 1.0), "depth is {}", sprite.depth);
+        assert_eq!(sprite.frame, 0);
+    }
+
+    #[test]
+    fn the_sprites_are_drawn_far_ones_first() {
+        let mut world = World::new();
+        sprite_entity(&mut world, 1, 0, 512, 0);
+        sprite_entity(&mut world, 2, 0, 256, 0);
+        sprite_entity(&mut world, 3, 0, 512, 0);
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        let identities: Vec<u64> = rendered
+            .sprites
+            .iter()
+            .map(|sprite| sprite.identity.as_u64())
+            .collect();
+        // The two that stand at the same depth keep the order of their
+        // identities; the nearer one comes last.
+        assert_eq!(identities, vec![1, 3, 2]);
+    }
+
+    #[test]
+    fn a_sprite_that_is_not_on_the_picture_is_not_extracted() {
+        let mut world = World::new();
+        // The picture is 96 pixels, which is 16 units to the right and
+        // 32 units ahead of the camera.
+        sprite_entity(&mut world, 1, 256, 256, 0);
+        sprite_entity(&mut world, 2, 18 * 256, 256, 0);
+        sprite_entity(&mut world, 3, 0, 40 * 256, 0);
+        sprite_entity(&mut world, 4, 0, -4 * 256, 0);
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        let identities: Vec<u64> = rendered
+            .sprites
+            .iter()
+            .map(|sprite| sprite.identity.as_u64())
+            .collect();
+        assert_eq!(identities, vec![1]);
+    }
+
+    #[test]
+    fn a_tall_sprite_that_reaches_into_the_picture_is_extracted() {
+        let mut world = World::new();
+        // Its base is below the picture, and the top of it reaches up
+        // into it.
+        sprite_entity(&mut world, 1, 0, -256, 0);
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        assert_eq!(rendered.sprites.len(), 1);
+    }
+
+    #[test]
+    fn the_sprite_is_interpolated_between_the_ticks() {
+        let mut world = World::new();
+        let entity = world
+            .spawn((
+                Identity(SimId::new(1)),
+                Transform25::at(Vec2Fx::new(0, 0)),
+                PreviousTransform(Transform25::at(Vec2Fx::new(256, 0))),
+                Sprite {
+                    sheet: AssetId::nil(),
+                    frame: 0,
+                    size: Vec2Fx::new(256, 256),
+                },
+            ))
+            .id();
+
+        // Halfway through the tick, it is halfway between the two.
+        let halfway = extract(&mut world, &ctx(None, 0.5));
+        assert_eq!(halfway.sprites[0].position.x, 128);
+
+        // At the start of the tick, it is where it was.
+        let start = extract(&mut world, &ctx(None, 0.0));
+        assert_eq!(start.sprites[0].position.x, 256);
+
+        // At the end of the tick, it is where it is.
+        let end = extract(&mut world, &ctx(None, 1.0));
+        assert_eq!(end.sprites[0].position.x, 0);
+
+        // The height interpolates the same way.
+        world.entity_mut(entity).insert(Transform25 {
+            position: Vec2Fx::new(0, 0),
+            height: 256,
+        });
+        let lifted = extract(&mut world, &ctx(None, 1.0));
+        assert_eq!(lifted.sprites[0].height, 256);
+    }
+
+    #[test]
+    fn a_sprite_without_a_record_stands_where_it_is() {
+        let mut world = World::new();
+        sprite_entity(&mut world, 1, 256, 0, 0);
+
+        let rendered = extract(&mut world, &ctx(None, 0.0));
+
+        assert_eq!(rendered.sprites[0].position, Vec2Fx::new(256, 0));
+    }
+
+    #[test]
+    fn the_layers_of_tiles_come_in_the_order_of_their_identities() {
+        let mut world = World::new();
+        for (id, tiles) in [(2_u64, vec![7_u32, 8]), (1, vec![9])] {
+            world.spawn((
+                Identity(SimId::new(id)),
+                Transform25::at(Vec2Fx::new(0, 0)),
+                TileLayer {
+                    tileset: AssetId::nil(),
+                    tiles,
+                    columns: 2,
+                    height: 128,
+                },
+            ));
+        }
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert_eq!(rendered.tile_layers.len(), 2);
+        assert_eq!(rendered.tile_layers[0].identity, SimId::new(1));
+        assert_eq!(rendered.tile_layers[0].tiles, vec![9]);
+        assert_eq!(rendered.tile_layers[0].columns, 2);
+        assert_eq!(rendered.tile_layers[0].height, 128);
+        assert_eq!(rendered.tile_layers[1].identity, SimId::new(2));
+        assert_eq!(rendered.tile_layers[1].tiles, vec![7, 8]);
+    }
+
+    #[test]
+    fn the_lights_come_in_the_order_of_their_identities() {
+        let mut world = World::new();
+        for (id, kind) in [
+            (3_u64, LightKind::Point),
+            (1, LightKind::Ambient),
+            (2, LightKind::Point),
+        ] {
+            world.spawn((
+                Identity(SimId::new(id)),
+                Light25 {
+                    kind,
+                    position: Vec2Fx::new(256, 256),
+                    height: 128,
+                    radius: 256,
+                    intensity: 200,
+                },
+            ));
+        }
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        let identities: Vec<u64> = rendered
+            .lights
+            .iter()
+            .map(|light| light.identity.as_u64())
+            .collect();
+        assert_eq!(identities, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn a_point_light_that_is_far_from_the_picture_is_not_extracted() {
+        let mut world = World::new();
+        // One on the edge of the picture, and one far out of the reach
+        // of its own light.
+        world.spawn((
+            Identity(SimId::new(1)),
+            Light25 {
+                kind: LightKind::Point,
+                position: Vec2Fx::new(0, 32 * 256),
+                height: 0,
+                radius: 256,
+                intensity: 200,
+            },
+        ));
+        world.spawn((
+            Identity(SimId::new(2)),
+            Light25 {
+                kind: LightKind::Point,
+                position: Vec2Fx::new(0, 60 * 256),
+                height: 0,
+                radius: 256,
+                intensity: 200,
+            },
+        ));
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        assert_eq!(rendered.lights.len(), 1);
+        assert_eq!(rendered.lights[0].identity, SimId::new(1));
+    }
+
+    #[test]
+    fn an_ambient_light_is_never_left_out() {
+        let mut world = World::new();
+        world.spawn((
+            Identity(SimId::new(1)),
+            Light25 {
+                kind: LightKind::Ambient,
+                position: Vec2Fx::new(60_000 * 256, 0),
+                height: 0,
+                radius: 0,
+                intensity: 255,
+            },
+        ));
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        assert_eq!(rendered.lights.len(), 1);
+    }
+
+    #[test]
+    fn the_camera_is_the_one_with_the_lowest_identity() {
+        let mut world = World::new();
+        let mut zoomed = Camera25::new();
+        zoomed.zoom = 2.0;
+        world.spawn((Identity(SimId::new(2)), zoomed));
+        world.spawn((Identity(SimId::new(1)), Camera25::new()));
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        let camera = rendered.camera.expect("there is a camera");
+        assert_eq!(camera.zoom, 1.0);
+        assert_eq!(camera.projection, Projection25::oblique());
+    }
+
+    #[test]
+    fn a_world_without_a_camera_extracts_without_one() {
+        let mut world = World::new();
+        sprite_entity(&mut world, 1, 256, 256, 0);
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert!(rendered.camera.is_none());
+        assert_eq!(rendered.sprites.len(), 1);
+    }
+
+    #[test]
+    fn two_extracts_of_the_same_world_are_the_same() {
+        let mut world = World::new();
+        for index in 1..=5_i32 {
+            sprite_entity(
+                &mut world,
+                u64::try_from(index).unwrap_or(0),
+                index * 3 * 256,
+                (index % 3) * 256,
+                0,
+            );
+        }
+        world.spawn((Identity(SimId::new(6)), Camera25::new()));
+
+        let one = extract(&mut world, &ctx(Some((96, 96)), 0.25));
+        let other = extract(&mut world, &ctx(Some((96, 96)), 0.25));
+
+        assert_eq!(one, other);
+    }
+
+    /// The two numbers are the same, as near as the float cares.
+    fn close(one: f32, other: f32) -> bool {
+        (one - other).abs() < 1.0e-4
+    }
+}

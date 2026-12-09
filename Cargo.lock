@@ -1135,6 +1135,7 @@ dependencies = [
  "gf_cellgrid",
  "gf_core",
  "gf_gpu",
+ "gf_world",
  "thiserror 2.0.21",
  "tracing",
  "wgpu",

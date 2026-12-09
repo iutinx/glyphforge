@@ -333,7 +333,10 @@ impl App {
     /// Runs one tick of the simulation.
     ///
     /// The input of the tick goes into the world before the systems run,
-    /// so that every system of the tick sees the same input.
+    /// so that every system of the tick sees the same input. Where
+    /// everything is, is recorded before the systems run too, so that
+    /// the frame can be drawn between the last two ticks
+    /// (docs/architecture.md 8.10).
     pub fn sim_tick(&mut self) {
         let tick = self.clock.tick();
         let actions = self.input.frame();
@@ -343,6 +346,7 @@ impl App {
             commands: Vec::new(),
         });
         self.world.insert_resource(input);
+        gf_world::record_previous_transforms(&mut self.world);
         self.schedule.run(&mut self.world);
         self.clock.consume_step();
     }
@@ -351,6 +355,7 @@ impl App {
     pub fn sim_tick_with(&mut self, input: gf_sim::input::SimInput) {
         self.world
             .insert_resource(gf_world::components::TickInput(input));
+        gf_world::record_previous_transforms(&mut self.world);
         self.schedule.run(&mut self.world);
         self.clock.consume_step();
     }
@@ -599,5 +604,58 @@ mod tests {
         app.set_input(gf_input::Actions::new(map));
 
         assert_eq!(app.input().map().id_of("up"), Some(1));
+    }
+
+    #[test]
+    fn the_record_of_the_tick_is_what_the_tick_started_with() {
+        use gf_core::fixed::Vec2Fx;
+        use gf_world::components::{PreviousTransform, Transform25};
+        use gf_world::ecs::Query;
+
+        fn walk(mut things: Query<&mut Transform25>) {
+            for mut thing in &mut things {
+                thing.position.x += 256;
+            }
+        }
+
+        let mut app = App::new();
+        let thing = app.spawn(Transform25::at(Vec2Fx::new(0, 0)));
+        app.add_sim_system(SimStage::Update, walk);
+
+        app.sim_tick();
+
+        let current = app
+            .world()
+            .get::<Transform25>(thing)
+            .expect("the thing is there");
+        assert_eq!(current.position.x, 256, "the tick moved the thing");
+        let previous = app
+            .world()
+            .get::<PreviousTransform>(thing)
+            .expect("the thing is recorded");
+        assert_eq!(previous.0.position.x, 0, "the record is the boundary");
+    }
+
+    #[test]
+    fn the_tick_of_a_replay_records_the_previous_transform_too() {
+        use gf_core::fixed::Vec2Fx;
+        use gf_world::components::PreviousTransform;
+        use gf_world::components::Transform25;
+
+        let mut app = App::new();
+        let thing = app.spawn(Transform25::at(Vec2Fx::new(0, 0)));
+
+        let tick = app.clock().tick();
+        app.sim_tick_with(gf_sim::input::SimInput {
+            tick,
+            actions: gf_sim::input::ActionFrame::new(),
+            commands: Vec::new(),
+        });
+
+        let previous = app
+            .world()
+            .get::<PreviousTransform>(thing)
+            .expect("the thing is recorded");
+        assert_eq!(previous.0.position, Vec2Fx::new(0, 0));
     }
 }
