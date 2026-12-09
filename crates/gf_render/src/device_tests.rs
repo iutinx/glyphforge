@@ -530,6 +530,32 @@ fn compare(gpu: &[u8], cpu: &gf_cellgrid::raster::RgbaImage, size: UVec2) -> (us
     (strict, loose, worst)
 }
 
+/// A query set of two timestamp slots, for one frame in flight.
+fn timestamp_set(device: &wgpu::Device) -> wgpu::QuerySet {
+    device.create_query_set(&wgpu::QuerySetDescriptor {
+        label: Some("timestamps"),
+        ty: wgpu::QueryType::Timestamp,
+        count: 2,
+    })
+}
+
+/// A resolve and a readback buffer, for one frame in flight.
+fn timestamp_buffers(device: &wgpu::Device) -> (wgpu::Buffer, wgpu::Buffer) {
+    let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("resolve"),
+        size: 256,
+        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: 256,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    (resolve, readback)
+}
+
 /// How many cells a buffer has.
 fn buffer_dimensions(buffer: &CellBuffer) -> UVec2 {
     UVec2::new(buffer.width(), buffer.height())
@@ -600,7 +626,10 @@ fn the_pass_is_measured() {
 /// The timer of the GPU layer resolves the frame in a command buffer of
 /// its own, because that is what Metal wants: the samples of a pass are
 /// written when the pass has run, and a resolve that follows the pass in
-/// the same command buffer can read them before they are there.
+/// the same command buffer can read them before they are there. The
+/// resolve is also one pass behind its own: on a busy machine, a resolve
+/// that is straight after its own pass can read the end of the pass
+/// before it is written, and the reading then comes back backwards.
 #[test]
 fn the_timestamps_come_back_from_a_later_resolve() {
     let _guard = gpu_lock();
@@ -640,23 +669,16 @@ fn the_timestamps_come_back_from_a_later_resolve() {
     );
 
     let device = context.device();
-    let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
-        label: Some("timestamps"),
-        ty: wgpu::QueryType::Timestamp,
-        count: 2,
-    });
-    let resolve = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("resolve"),
-        size: 256,
-        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: 256,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
+
+    // The ring of the test: two query sets, and a resolve and a readback
+    // buffer for each of them, one per frame in flight. The timer of the
+    // GPU layer keeps six frames in flight; two are enough to prove the
+    // mechanism.
+    let query_sets = [timestamp_set(device), timestamp_set(device)];
+    let (resolve_a, readback_a) = timestamp_buffers(device);
+    let (resolve_b, readback_b) = timestamp_buffers(device);
+    let resolve = [&resolve_a, &resolve_b];
+    let readback = [&readback_a, &readback_b];
 
     // The pass, in a command buffer of its own.
     let pipeline = pass
@@ -664,14 +686,20 @@ fn the_timestamps_come_back_from_a_later_resolve() {
         .expect("the pipeline is built");
     let offscreen = Offscreen::new(device, size);
 
-    // The samples are read back, and the reading is tried again when it
-    // is empty. The end of a pass is written when the pass has run, and
-    // a machine that is busy elsewhere can have the readback happen
-    // before that. The test is about the resolve being late, not about
-    // the machine being idle.
-    let mut start = 0;
-    let mut end = 0;
-    for _ in 0..10 {
+    // The reading is tried again when it is not the pass's own. The end
+    // of a pass is written when the pass has run, and a machine that is
+    // busy elsewhere can have a resolve that is straight after its own
+    // pass run before that: the reading then pairs the start of the
+    // fresh pass with the end of the one before it, and that is
+    // backwards. So the resolve is never of the pass just submitted: it
+    // is of the one before it, which has had a whole pass since. This
+    // is the mechanism of the timer of the GPU layer, whose ring is
+    // deeper still.
+    let mut result = None;
+    for pass_number in 0..10 {
+        let slot = pass_number % 2;
+
+        // The pass, in a command buffer of its own.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("the pass"),
         });
@@ -680,25 +708,30 @@ fn the_timestamps_come_back_from_a_later_resolve() {
             &mut encoder,
             offscreen.view(),
             Some(wgpu::RenderPassTimestampWrites {
-                query_set: &query_set,
+                query_set: &query_sets[slot],
                 beginning_of_pass_write_index: Some(0),
                 end_of_pass_write_index: Some(1),
             }),
         );
         context.queue().submit([encoder.finish()]);
 
-        // The resolve, in a later command buffer. It cannot be in the same
-        // one: the samples of a pass are written when the pass has run, and a
-        // resolve that follows it in the same buffer can read them before
-        // they are there. This is what the timer of the GPU layer does.
+        if pass_number == 0 {
+            continue;
+        }
+
+        // The resolve, in a later command buffer, of the pass before
+        // this one. It cannot be in the same one: the samples of a pass
+        // are written when the pass has run, and a resolve that follows
+        // it in the same buffer can read them before they are there.
+        let older = (pass_number - 1) % 2;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("the resolve"),
         });
-        encoder.resolve_query_set(&query_set, 0..2, &resolve, 0);
-        encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 256);
+        encoder.resolve_query_set(&query_sets[older], 0..2, resolve[older], 0);
+        encoder.copy_buffer_to_buffer(resolve[older], 0, readback[older], 0, 256);
         context.queue().submit([encoder.finish()]);
 
-        let slice = readback.slice(..);
+        let slice = readback[older].slice(..);
         let (sender, receiver) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
@@ -712,16 +745,20 @@ fn the_timestamps_come_back_from_a_later_resolve() {
         let _ = receiver.recv();
 
         let data = slice.get_mapped_range().expect("the buffer is mapped");
-        start = u64::from_le_bytes(data[0..8].try_into().expect("eight bytes"));
-        end = u64::from_le_bytes(data[8..16].try_into().expect("eight bytes"));
+        let start = u64::from_le_bytes(data[0..8].try_into().expect("eight bytes"));
+        let end = u64::from_le_bytes(data[8..16].try_into().expect("eight bytes"));
         drop(data);
-        readback.unmap();
+        readback[older].unmap();
 
         if end > start {
+            result = Some((start, end));
             break;
         }
     }
 
+    let Some((start, end)) = result else {
+        panic!("the samples of no pass came back in order");
+    };
     tracing::info!(start, end, "the samples of the pass");
     assert!(end > start, "the pass took time: {start}..{end}");
 }
