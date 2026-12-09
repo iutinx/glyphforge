@@ -7,9 +7,10 @@
 use gf_assets::AssetId;
 use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
+use gf_sim::input::SimInput;
 use serde::{Deserialize, Serialize};
 
-use crate::ecs::Component;
+use crate::ecs::{Component, Resource};
 
 /// The identity of an entity of the simulation.
 ///
@@ -19,6 +20,13 @@ use crate::ecs::Component;
     Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub struct Identity(pub SimId);
+
+/// The input of the tick that is running.
+///
+/// The simulation layer does not know about the ECS, so the input of the
+/// tick is wrapped here to be a resource of the world.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TickInput(pub SimInput);
 
 /// Where something is in the world.
 ///

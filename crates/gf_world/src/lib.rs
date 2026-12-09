@@ -19,6 +19,8 @@
 //!   not name the ECS crate anywhere else, so a swap of it stays local.
 //! - [`components`] are the components of the world. The positions are in
 //!   fixed point, so the simulation is the same on every machine.
+//! - [`schedule`] is the schedule of the simulation over the ECS: the
+//!   four stages of the document, each a schedule of its own.
 //! - [`camera`] is the camera of the world. The simulation owns it, and
 //!   the presentation follows it.
 //!
@@ -28,12 +30,14 @@
 pub mod camera;
 pub mod components;
 pub mod ecs;
+pub mod schedule;
 
 pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
 pub use components::{
     Collider, Identity, Light25, LightKind, Material, Sprite, TileLayer, Transform25,
 };
 pub use ecs::{sorted_by_identity, spawn};
+pub use schedule::WorldSchedule;
 
 pub use gf_core::fixed::Vec2Fx;
 pub use gf_core::ids::SimId;

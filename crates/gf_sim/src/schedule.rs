@@ -23,6 +23,17 @@ pub enum SimStage {
 }
 
 impl SimStage {
+    /// The name of the stage, as the label of its schedule.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PreUpdate => "sim.pre_update",
+            Self::Update => "sim.update",
+            Self::PostUpdate => "sim.post_update",
+            Self::Cleanup => "sim.cleanup",
+        }
+    }
+
     /// The stages, in the order they run.
     pub const ALL: [SimStage; 4] = [
         SimStage::PreUpdate,

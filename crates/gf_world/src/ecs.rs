@@ -13,7 +13,31 @@ pub use bevy_ecs::component::Component;
 pub use bevy_ecs::entity::Entity;
 pub use bevy_ecs::query::{Added, Changed, Or, QueryBuilder, QueryState, With, Without};
 pub use bevy_ecs::resource::Resource;
+
+/// A resource of the world that holds a value of any kind.
+///
+/// The game does not name the ECS crate: it puts its own types in the
+/// world through this wrapper, which the facade owns. The value is
+/// mutable, because the systems of the game change it.
+#[derive(Resource)]
+pub struct Stored<T>(pub T);
+
+impl<T> std::ops::Deref for Stored<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> std::ops::DerefMut for Stored<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
 pub use bevy_ecs::schedule::{IntoScheduleConfigs, Schedule, ScheduleLabel, SystemSet};
+pub use bevy_ecs::system::ScheduleSystem;
 pub use bevy_ecs::system::{Commands, Query, Res, ResMut};
 pub use bevy_ecs::world::{EntityMut, EntityRef, World};
 
