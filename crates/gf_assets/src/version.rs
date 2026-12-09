@@ -94,7 +94,10 @@ pub fn read_versioned<T: Versioned + Default + Serialize>(
     }
 
     // The file is read as a value first, so that the fields the engine
-    // does not know can be found among the keys of the file.
+    // does not know can be found among the keys of the file. The data
+    // itself is read from the bytes afterwards, and not from the value:
+    // a bare identifier of an enum does not survive the value, because
+    // a `Button` becomes a unit in it, and the variant of it is lost.
     let value: ron::Value = ron::de::from_bytes(&data).map_err(|error| AssetError::Parse {
         path: path.to_path_buf(),
         message: error.to_string(),
@@ -135,7 +138,7 @@ pub fn read_versioned<T: Versioned + Default + Serialize>(
         );
     }
 
-    ron::de::from_value(value).map_err(|error| AssetError::Parse {
+    ron::de::from_bytes(&data).map_err(|error| AssetError::Parse {
         path: path.to_path_buf(),
         message: error.to_string(),
     })
@@ -311,5 +314,45 @@ mod tests {
         )
         .expect_err("the file is broken");
         assert!(matches!(error, AssetError::Parse { .. }));
+    }
+
+    /// A format whose field is an enum with a variant of no fields.
+    ///
+    /// A bare identifier of an enum does not survive the value the file
+    /// is checked against: this format is the test that the data is
+    /// read from the bytes, where it does survive.
+    #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+    struct Turned {
+        version: u32,
+        /// Which way the thing is turned.
+        way: Way,
+    }
+
+    /// Which way a thing is turned.
+    #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+    enum Way {
+        /// The usual way.
+        #[default]
+        Left,
+        /// The other way.
+        Right,
+    }
+
+    impl Versioned for Turned {
+        const VERSION: u32 = 1;
+    }
+
+    #[test]
+    fn a_variant_of_an_enum_survives_the_reading() {
+        let text = "(version: 1, way: Right)";
+        let turned: Turned = read_versioned(
+            text.as_bytes(),
+            Path::new("turned.ron"),
+            &[],
+            false,
+            &["way"],
+        )
+        .expect("the file is read");
+        assert_eq!(turned.way, Way::Right);
     }
 }
