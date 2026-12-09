@@ -6,7 +6,7 @@ glyphize). The question:
 > What should the camera do when it moves, so that a world of glyphs does
 > not twinkle?
 
-**Status: in progress.** The measure is done; the verdict of the author is not.
+**Status: done.** The measure is done, and so is the verdict of the author.
 
 The code is in `spikes/glyphize_s1` and is throwaway, like the rest of the
 spike. This file is what survives.
