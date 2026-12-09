@@ -30,6 +30,7 @@ rather than trusting this table.
 | `wgpu-naga-bridge` | 31.0.1 | MIT OR Apache-2.0 | `gf_gpu` | The mapping from the GPU library's features to naga's capabilities, so that a shader this engine accepts is a shader the device accepts | Copying the mapping into the engine, where it would drift from the one the GPU library uses |
 | `bytemuck` | 1.25.2 | MIT OR Apache-2.0 | `gf_cellgrid` | Pod casting, so a cell is uploaded to the GPU as it is, with no conversion step and no chance of the two drifting apart | Writing the bytes out by hand for every field (easy to get wrong and slow to review) |
 | `pollster` | 1.0.3 | MIT OR Apache-2.0 | `gf_gpu` | Blocks on the asynchronous adapter and device requests from the main thread, where the event loop lives | An async runtime, which the windowing and GPU layers do not want |
+| `bevy_ecs` | 0.20.1 | MIT OR Apache-2.0 | `gf_world` | The ECS behind the facade of `gf_world`, so that a swap of it stays local (architecture.md 4.2, decision D6). The open question O4 is answered with it, which is the default of the document | `hecs` (no schedules and no events, so more of the engine would be ours); a hand-written ECS (the most code to own and to test) |
 | `postcard` | 1.1.1 | MIT OR Apache-2.0 | `gf_sim` | The binary format of the replays and of the saves (architecture.md 11.4). It is small, exact and built on serde, so the types of the engine travel in it without a second set of derives | `bincode` (a second set of derives, and its format is not as stable); `rkyv` (faster, but it needs zero-copy reading and unsafe); RON for the replays (readable, but a long replay becomes a large file) |
 | `notify` | 9.0.0 | MIT OR Apache-2.0 | `gf_assets` | Watches the files of the assets, so that a change to one is noticed while the game runs (architecture.md 11.6). It runs on a thread of its own, as the file watching always does | `inotify`/`FSEvents` by hand (a backend per platform, and the macOS one is not small); polling the modification times of the files (a busy wait, and it misses the files that are written and renamed) |
 | `ab_glyph` | 0.2.32 | MIT OR Apache-2.0 | `gf_fontbake` | Rasterises the outlines of a font into the coverage of a cell, offline (architecture.md 9.9). The same library the editor uses for its own text | `fontdue` (architecture.md 9.9 names it as the alternative; it rasterises with its own parser and is less used); `rusttype` (does not rasterise); writing a scanline rasteriser (a month of work for no gain) |
@@ -53,6 +54,13 @@ engine does not modify, so `deny.toml` allows it explicitly. `notify` pulls
 `xxhash-rust`, under BSL-1.0 (the Boost Software License 1.0): it hashes the
 paths of the watched files. It is OSI-approved and permissive, and
 `deny.toml` allows it explicitly.
+
+`bevy_ecs` brings its own `glam` (0.33) and the engine's is 0.34.3, so
+there are two of them in the tree. They are different types, and the two
+sets never meet: the engine's world types are its own (`Vec2Fx` is fixed
+point and not a `glam` type at all), and the ECS types stay behind the
+facade of `gf_world`. `cargo deny check` says "multiple versions" for it,
+which is a warning and not an error.
 
 A version that was yanked upstream is a version to move away from: `serde`
 1.0.229 was yanked, and the pin is now 1.0.230. `cargo deny check` is what
@@ -78,7 +86,6 @@ the architecture document.
 | Area | Crate(s) | Notes |
 |------|----------|-------|
 | Ordered maps | `indexmap` | deterministic iteration in sim code |
-| ECS | `bevy_ecs` (standalone) | pinned; `hecs` is the alternative (open question O4) |
 | Reflection | `bevy_reflect` | behind a `gf_world` facade (open question O6) |
 | Window / gamepad | `winit`, `gilrs` | main thread only on macOS |
 | GPU | `wgpu`, `naga` | pinned together with the editor crates |

@@ -24,7 +24,7 @@ installs itself.
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
-| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state and the replay. **Milestone 2, first two slices.** |
+| `m2-app-sim` | `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera) | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components and the camera. **Milestone 2, three slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -70,14 +70,14 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 299 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 72 edges)"
+cargo test --workspace                                 # 325 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 79 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 42; `gf_platform` 26; `gf_gpu` 32;
 `gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 29;
-`gf_sim` 34; `sandbox` 4.
+`gf_core` 50; `gf_sim` 38; `gf_world` 14; `sandbox` 4.
 
 ## 2. Blocked on the author (still open)
 
@@ -597,6 +597,23 @@ three slices to get right. Everything here was measured on Metal.
   axes are `i16`: the layer above holds the names and the bindings, and
   a replay has to mean the same thing on every machine.
 
+### bevy_ecs 0.20.1
+
+- **`World::query` gives a `QueryState`, not a `Query`.** The state is
+  what a test iterates with (`state.iter(&world)`); the `Query` is what
+  a system gets. A helper that takes a `Query` cannot be tested outside
+  a system, so the helper that sorts the entities takes the pairs
+  themselves and there is a second one for the systems.
+- **`World::spawn` gives an `EntityWorldMut`**, so the entity is
+  `world.spawn(component).id()`.
+- **The `Query` has two lifetimes** (`Query<'world, 'state, D, F>`), and
+  the data is written `&'static Identity` for a read-only access — the
+  `'static` there is the marker of the borrow, not a promise about the
+  component.
+- **The crate brings its own `glam` (0.33)**, and the engine's is
+  0.34.3. The two sets of types are different types, which is why the
+  engine's own world types are its own.
+
 ### cargo-deny 0.22.3
 
 - `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
@@ -650,6 +667,15 @@ three slices to get right. Everything here was measured on Metal.
     architecture's table (§11.2) names `gf_cellgrid` as the loader crate of
     the font atlas, and the renderer keeps the GPU upload, which is what it
     is for.
+  - **The open questions O3 and O4 are answered.** The simulation works
+    in fixed point — `i32` sub-units, 256 to the unit — which is the
+    default of the document, and the ECS is `bevy_ecs`, pinned behind
+    the facade of `gf_world`, which is the other default. The cost of
+    the fixed point is that a position has to be converted to a float
+    at the edge of the presentation, and the cost of the ECS is a
+    dependency the engine does not own.
+  - **The camera snaps to a quarter of a cell** and the hysteresis is
+    0.15 (S8), and both are in `gf_world` now.
 - **Deviation (flagged for the author):** the layer rules now apply to
   **dev-dependencies** too, which is stricter than the document's wording. It
   means a lower-layer crate tested through `gf_testing` will need an ADR and
@@ -705,9 +731,11 @@ three slices to get right. Everything here was measured on Metal.
      thirty-four tests.
    - **M2c** — `gf_world`: the ECS facade (`bevy_ecs`, pinned — O4 is
      answered), `Transform25` in fixed-point (O3 is answered), the v1
-     components and the minimal camera. **This is the next slice.**
+     components and the minimal camera. **Done:** the crate is in, with
+     fourteen tests.
    - **M2d** — `gf_input`: the context stack, the action map and the
      bindings. The gamepad half waits for `gf_platform` to poll one.
+     **This is the next slice.**
    - **M2e** — `gf_app`: the plugin traits, the two schedules, the main
      loop and the headless runner; the sandbox becomes plugins.
    - **M2f** — `gf_testing`: the headless harness, the determinism test of
