@@ -38,6 +38,8 @@ notify = "9.0.0"
 # The atlas images: PNG in and PNG out.
 png = "0.18.1"
 pollster = "1.0.3"
+# The replays and the saves: a small, exact binary format.
+postcard = { version = "1.1.1", features = ["alloc"] }
 proptest = "1.12.0"
 raw-window-handle = "0.6.2"
 # The asset file format: RON, the format the data files use.

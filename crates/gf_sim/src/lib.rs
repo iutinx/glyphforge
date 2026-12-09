@@ -24,11 +24,15 @@
 //! system does not change the outcomes of the old ones.
 
 pub mod clock;
+pub mod hash;
 pub mod input;
+pub mod replay;
 pub mod schedule;
 
 pub use clock::{MAX_FRAME_DELTA, MAX_SIM_STEPS_PER_FRAME, SimClock};
+pub use hash::StateHash;
 pub use input::{ActionFrame, SimCommand, SimInput};
+pub use replay::{REPLAY_FILE_VERSION, Replay};
 pub use schedule::{SimSchedule, SimStage, SimSystem};
 
 pub use gf_core::time::{DEFAULT_SIM_HZ, Tick};
