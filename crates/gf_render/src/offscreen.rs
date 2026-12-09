@@ -160,6 +160,20 @@ impl Offscreen {
         pass.draw_layer(context, &self.view, layer, self.format, timer)
     }
 
+    /// Reads the pixels of the texture back.
+    ///
+    /// The pixels come back as they are stored: four bytes per pixel,
+    /// red, green, blue and alpha, row by row. The padding the driver
+    /// wants between the rows is taken out, so the picture is a plain
+    /// block of bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pixels cannot be read back.
+    pub fn read(&self, context: &GpuContext) -> Result<Vec<u8>, RenderError> {
+        read_texture(context, &self.texture, self.size)
+    }
+
     /// Draws a layer into the texture and reads the pixels back.
     ///
     /// The pixels come back as they are stored: four bytes per pixel,

@@ -24,7 +24,7 @@ installs itself.
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
-| `spike-s1` | `dbacb48`…`0131160` (twelve commits) | The throwaway code of spikes S1 and S8: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, and the measure of the shimmer. **Never merged.** Its result is `docs/adr/spike-s1.md` and `docs/adr/spike-s8.md`, which are on `m1-platform` |
+| `spike-s1` | `dbacb48`…`7d9fcbf` (seventeen commits) | The throwaway code of spikes S1, S8 and S2: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, and the measure of the performance. **Never merged.** Its result is `docs/adr/spike-s1.md`, `docs/adr/spike-s8.md` and `docs/adr/spike-s2.md`, which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
 The spike branch hangs off `m1-platform` and is never merged: what survives it
@@ -554,6 +554,13 @@ three slices to get right. Everything here was measured on Metal.
     same. (§8.3 leaves it open; the spike answered it.)
   - **The camera snaps to a quarter of a cell** and the hysteresis is 0.15
     (O16, appendix F).
+  - **The glyphize reads the block sparsely.** At sixty-five thousand cells it
+    costs 25.7 ms when every texel of a block is read, and 3.4 ms when every
+    third one is — and the look does not need more than one texel a cell
+    pixel (S1e), so the G-buffer is at the resolution of the cells (the
+    supersample of O17 is one) and the block is read with a stride. The
+    candidate list of a material stays small: the shape matching is a quarter
+    of the pass.
 - **Deviation (flagged for the author):** the layer rules now apply to
   **dev-dependencies** too, which is stricter than the document's wording. It
   means a lower-layer crate tested through `gf_testing` will need an ADR and
@@ -584,11 +591,13 @@ three slices to get right. Everything here was measured on Metal.
      in `docs/adr/spike-s8.md`: the hysteresis (0.15) does more for the
      shimmer than the snap, and the camera takes the hybrid of §7.5 — a
      quarter of a cell (O16).
-   - **S2** — performance at 30k, 65k and 130k cells. The next thing. The
-     stress harness of the sandbox (`--world 256x256`) is the tool for it,
-     and the spike's glyphize is the thing to measure: the target is
-     **≤ 1.5 ms for the glyphize and ≤ 8 ms in all, at 65k cells**.
-   - **S3** — UI readability over a busy world.
+   - **S2** — performance at 30k, 65k and 130k cells. **Done.** The verdict
+     is in `docs/adr/spike-s2.md`: the glyphize is seventeen times over its
+     budget as the spike has it, three quarters of the cost is the reading of
+     the block texel by texel, and reading every third texel brings thirty
+     thousand cells inside the budget. The engine's cell size is half the
+     spike's, which helps again.
+   - **S3** — UI readability over a busy world. **The next thing.**
    Then **M2**: `gf_app`, `gf_sim`, `gf_world`, `gf_assets` (the atlas
    loader moves there), `gf_input`, the headless runner and the first
    replay.
