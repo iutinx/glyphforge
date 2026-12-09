@@ -554,6 +554,12 @@ three slices to get right. Everything here was measured on Metal.
     same. (§8.3 leaves it open; the spike answered it.)
   - **The camera snaps to a quarter of a cell** and the hysteresis is 0.15
     (O16, appendix F).
+  - **The text of the UI needs a backplate**, and it has to be about three
+    quarters opaque: over the lit windows of the world, the contrast of the
+    text is 1.0 without one and 8.0 with one at three quarters. The
+    present pass draws several layers in one pass now, and the ones after
+    the world blend over it — the UI layer could not be drawn over anything
+    before that.
   - **The glyphize reads the block sparsely.** At sixty-five thousand cells it
     costs 25.7 ms when every texel of a block is read, and 3.4 ms when every
     third one is — and the look does not need more than one texel a cell
@@ -597,12 +603,19 @@ three slices to get right. Everything here was measured on Metal.
      the block texel by texel, and reading every third texel brings thirty
      thousand cells inside the budget. The engine's cell size is half the
      spike's, which helps again.
-   - **S3** — UI readability over a busy world. **The next thing.**
+   - **S3** — UI readability over a busy world. **Done.** The verdict is in
+     `docs/adr/spike-s3.md`: without a backplate the text is not readable at
+     all (the contrast over the lit windows is 1.0), and the backplate has to
+     be about three quarters opaque to pass the threshold of the
+     accessibility standards. The spike is also the reason the present pass
+     can draw several layers in one pass now — the UI layer could not be
+     drawn over anything before it.
    Then **M2**: `gf_app`, `gf_sim`, `gf_world`, `gf_assets` (the atlas
    loader moves there), `gf_input`, the headless runner and the first
    replay.
-   The spike's code lives on `spike-s1` and is throwaway; S2 may reuse it,
-   and it is deleted when the last spike is done.
+   **The spikes are over** — S1, S2, S3 and S8 are done, and their results
+   are the four ADRs in `docs/adr`. The code of the spike lives on the
+   branch `spike-s1` and is throwaway: it is deleted when the branch is.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
