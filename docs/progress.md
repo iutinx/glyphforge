@@ -4,6 +4,10 @@ Written 2026-12-07, at the end of a session that took the project from an empty
 repository to a working platform and GPU layer. Everything below is verified
 fact, not intention, except where it says "planned".
 
+Updated 2026-12-10, at the end of the session that closed milestone 2: the
+sandbox is a plugin of the app now, and the gamepad half of the input layer
+and the scene of milestone 3 are what is left of it.
+
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
 
@@ -24,7 +28,7 @@ installs itself.
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
-| `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. **Milestone 2, done.** |
+| `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs — plus the close-out: `5a87816` (the test of the timestamps), `0b95eef` (the data of a file read from its bytes), `8b7fb2c` (the SimDriver stage and the errors of a stage), `5190e09` (the sandbox as a plugin) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. The sandbox is a plugin of the app now, and the bindings of it are a file. **Milestone 2, done.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -70,15 +74,15 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 373 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 109 edges)"
+cargo test --workspace                                 # 382 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 112 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
-Test counts: `gf_cli` 18; `gf_core` 42; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 29;
-`gf_core` 50; `gf_sim` 38; `gf_world` 22; `gf_input` 23; `gf_app` 9;
-`gf_testing` 6; `sandbox` 6.
+Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 30;
+`gf_sim` 38; `gf_world` 22; `gf_input` 23; `gf_app` 13; `gf_testing` 6;
+`sandbox` 10.
 
 ## 2. Blocked on the author (still open)
 
@@ -201,14 +205,20 @@ runner, and the first replay.
 
 ### What is not done of milestone 2
 
-- **The sandbox is not a plugin yet.** The app, the plugins, the stages
-  and the headless runner are there and tested, and the sandbox still
-  runs its own loop. The rewire is the next slice.
 - **The gamepad half of the input layer.** `gf_platform` does not poll a
   stick yet, so the bindings file has no gamepad bindings and the raw
   events of a stick are not here.
 - **The scene, the prefabs and the projection** are in milestone 3, with
   the scene pass.
+
+Everything else of the milestone is done: the sandbox runs through the
+app now (the last thing that ran its own loop), in slices — the events
+of the assets are read at `FrameStage::First`, the picture is built at
+`PreRender`, the GPU side is made at `Render` when the window first has
+a handle, and the frame is presented and measured at `Present`. The
+bindings of the sandbox are a file (`games/sandbox/assets/bindings.ron`),
+watched like the colours are, and the picture carries the tick of the
+simulation and the actions the player holds.
 
 ## 4. Remaining Milestone 1
 
@@ -574,6 +584,14 @@ three slices to get right. Everything here was measured on Metal.
 
 ### gf_assets, the facts
 
+- **The data of a file is read from its bytes, not from the value.**
+  `read_versioned` reads the file as a `ron::Value` first, to find the
+  fields the engine does not know among the keys, and then reads the
+  data from the **bytes**. It used to read the data from the value, and
+  a bare identifier of an enum does not survive that: a `Button`
+  becomes `Value::Unit` in it, and the variant of it is lost. The
+  bindings of the sandbox were the file that found it; the regression
+  test is `a_variant_of_an_enum_survives_the_reading`.
 - **`ron` 0.12.3** — there is no `ron::from_bytes`: it is `ron::de::from_bytes`
   and `ron::de::from_str`; the top level only re-exports `from_str`,
   `Deserializer`, `to_string` and `Serializer`. `ron::de::from_value` takes a
@@ -652,15 +670,62 @@ three slices to get right. Everything here was measured on Metal.
 - **The stages of the frame are eight**, and the simulation is the other
   half of the app: it runs at its own rate, out of the clock, and one
   frame may run at most five ticks.
+- **The SimDriver stage runs the ticks now.** It existed and was never
+  run: the runner stepped the simulation on its own. The app comes with
+  one system of its own, registered in `App::new`, and the runner runs
+  the stages in their order. A system a game adds at the stage runs
+  after the stepping.
+- **A stage that fails stops the app.** `App::fail_stage(stage,
+  message)` records the first failure, and the runner says so and stops
+  after the frame: `AppError::Stage { stage, message }`. The first
+  failure wins; the later ones are symptoms, not causes.
+- **The actions of a game are handed to the app with `set_input`.** The
+  app starts with an empty map, because only a game knows what its
+  actions are. A plugin that loads a bindings file builds `Actions`
+  from it and hands them over. The ids of the actions are **1-based**:
+  `id_of` gives the place in the list plus one, and 0 means none.
+- **Field borrows through a `RefCell` guard are not split.** A system
+  that borrows one field of its state through `RefCell`'s `deref_mut`
+  holds the whole state, as far as the borrow checker can see: a plain
+  `let state = &mut *guard;` at the top of the system is what makes two
+  fields usable at the same time. (A `&mut` of a local struct splits
+  fields on its own — which is why the renderer of the sandbox, before
+  it was a plugin, never ran into this.)
 - **The headless runner** is the same app without a window: the stages
   that do not need one, and the ticks of the simulation. A test plays a
-  game with it and never opens a screen.
+  game with it and never opens a screen. It stops at the first stage
+  that failed, too.
 - **A plugin that needs another one** is remembered by the app, and the
   app says so when it runs — the plugins are built in the order they
   were added, and the missing one is a mistake of the game, not a
   crash.
 - **The state of the world is hashed in the order of the identities**,
   and the hash of the run is what the replay holds.
+
+### the sandbox as a plugin, the facts
+
+- **The stages do the work.** First reads the events of the assets (the
+  colours, the bindings, the atlas — consumers update at the start of
+  the stage, §11.6); PreRender builds the picture; Render makes the GPU
+  side when the window first has a handle, holds a frame and draws;
+  Present takes the screenshot, presents and measures.
+- **The paths are anchored to the repository**, through
+  `CARGO_MANIFEST_DIR` two levels up, so the tool and its tests read
+  the same files from wherever it is run. Before that, the paths were
+  relative to the current directory, which is why the tests could not
+  read the files the run reads.
+- **The server reloads every asset of a watched directory**, not the
+  one file that changed: an asset can be more than one file, and the
+  server cannot know which. A change to the look reloads the bindings
+  too — harmless, because both are idempotent.
+- **The GPU side waits for the window.** The context, the surface, the
+  atlas texture and the layer are made at Render, the first time the
+  window has a handle; a failure to start is a failure of the stage,
+  and the app stops. A lost surface is recreated on the next frame.
+- **What is still by hand:** the window path itself (resize, minimise,
+  DPI, the keys) — the headless tests cover the ticking, the picture
+  and the assets, and the rest is the same behaviour the sandbox had
+  before, now through the stages.
 
 ### bevy_ecs 0.20.1
 
@@ -813,6 +878,15 @@ three slices to get right. Everything here was measured on Metal.
      loop and the headless runner.
    - **M2f** — `gf_testing`: the headless harness, the determinism test
      of §15.4 and the first replay.
+   - **M2 close-out** — the sandbox runs through the app now: the
+     stages of the frame do its work, the bindings of it are a file,
+     and the picture carries the tick of the simulation and the held
+     actions. Two fixes came with it: the test of the timestamps now
+     gives the resolve one whole pass of slack (a resolve that is
+     straight after its own pass can race the end of the pass on a
+     busy machine), and the data of a versioned file is read from its
+     bytes, because a bare identifier of an enum does not survive the
+     value the file is checked against.
 
    **Then M3**: the scene pass, the G-buffer, the lighting, the camera
    and the projection — the 2.5D world drawn for the first time. The
