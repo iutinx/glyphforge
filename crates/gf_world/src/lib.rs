@@ -19,13 +19,17 @@
 //!   not name the ECS crate anywhere else, so a swap of it stays local.
 //! - [`components`] are the components of the world. The positions are in
 //!   fixed point, so the simulation is the same on every machine.
+//! - [`camera`] is the camera of the world. The simulation owns it, and
+//!   the presentation follows it.
 //!
-//! The camera, the scene, the prefabs and the projection come with the
-//! milestone that draws them (milestone 3).
+//! The scene, the prefabs and the projection come with the milestone that
+//! draws them (milestone 3).
 
+pub mod camera;
 pub mod components;
 pub mod ecs;
 
+pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
 pub use components::{
     Collider, Identity, Light25, LightKind, Material, Sprite, TileLayer, Transform25,
 };
