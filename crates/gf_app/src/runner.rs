@@ -48,35 +48,36 @@ impl App {
 
     /// Draws one frame.
     ///
-    /// The result is there for the stages that will be able to fail; a
-    /// stage that fails stops the frame and the app says so.
-    #[allow(clippy::unnecessary_wraps)]
+    /// The stages run in their order, and a stage that failed stops the
+    /// frame: the app says so (docs/architecture.md 5.2).
     fn frame(&mut self, context: &mut PlatformContext<'_>) -> Result<(), AppError> {
-        let delta = self.frame_delta();
         self.set_window(context);
 
-        self.run_stage(FrameStage::First);
-
-        // The raw input of the frame becomes the actions of the frame.
-        for event in context.take_input_events() {
-            self.input_mut().handle_event(&event);
+        // The stages of the frame. The raw input of the frame becomes
+        // the actions of the frame before the Input stage runs, and the
+        // SimDriver stage runs the ticks of the simulation.
+        for stage in FrameStage::ALL {
+            if stage == FrameStage::Input {
+                for event in context.take_input_events() {
+                    self.input_mut().handle_event(&event);
+                }
+            }
+            self.run_stage(stage);
+            if let Some(error) = self.error() {
+                return Err(clone_error(error));
+            }
         }
-        self.run_stage(FrameStage::Input);
-
-        // The ticks of the simulation.
-        self.run_sim(delta);
-
-        self.run_stage(FrameStage::PreRender);
-        self.run_stage(FrameStage::Extract);
-        self.run_stage(FrameStage::Render);
-        self.run_stage(FrameStage::Present);
-        self.run_stage(FrameStage::Last);
 
         // The edges of the frame are gone: a key that went down is an
         // edge of the frame it happened in.
         self.input_mut().end_frame();
 
-        context.request_redraw();
+        // Ask for the next frame. A minimised window is left alone:
+        // there is nothing to draw, and asking would spin the CPU for
+        // no reason.
+        if !self.window_state().minimized {
+            context.request_redraw();
+        }
         Ok(())
     }
 

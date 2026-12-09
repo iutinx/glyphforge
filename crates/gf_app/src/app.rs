@@ -78,6 +78,15 @@ pub enum AppError {
     /// The platform could not be started.
     #[error("the platform could not be started: {0}")]
     Platform(String),
+
+    /// A stage of the frame failed.
+    #[error("the stage `{stage}` failed: {message}")]
+    Stage {
+        /// The stage that failed.
+        stage: &'static str,
+        /// The message of the failure.
+        message: String,
+    },
 }
 
 /// The app: the world, the schedules, the clock and the plugins.
@@ -116,9 +125,14 @@ impl Default for App {
 
 impl App {
     /// An app with nothing in it.
+    ///
+    /// The app comes with one system of its own: the one of the
+    /// `SimDriver` stage, which runs as many ticks of the simulation as
+    /// the clock allows (docs/architecture.md 5.3). The stages of the
+    /// frame that a game adds run after it.
     #[must_use]
     pub fn new() -> Self {
-        Self {
+        let mut app = Self {
             world: World::new(),
             schedule: WorldSchedule::new(),
             clock: SimClock::new(),
@@ -131,7 +145,12 @@ impl App {
             window_state: WindowState::default(),
             window_handle: None,
             error: None,
-        }
+        };
+        app.add_frame_system(FrameStage::SimDriver, |app| {
+            let delta = app.frame_delta();
+            app.run_sim(delta);
+        });
+        app
     }
 
     /// Adds a plugin.
@@ -238,6 +257,15 @@ impl App {
         &mut self.input
     }
 
+    /// Replaces the actions of the player.
+    ///
+    /// A plugin that loads a bindings file builds the actions from it
+    /// and hands them to the app here: the app starts with an empty
+    /// map, because only a game knows what its actions are.
+    pub fn set_input(&mut self, input: Actions) {
+        self.input = input;
+    }
+
     /// The clock of the simulation.
     #[must_use]
     pub fn clock(&self) -> &SimClock {
@@ -270,6 +298,19 @@ impl App {
     #[must_use]
     pub fn error(&self) -> Option<&AppError> {
         self.error.as_ref()
+    }
+
+    /// A stage of the frame failed.
+    ///
+    /// The runner says so and stops the app after the frame. The first
+    /// failure wins: the later ones are symptoms, not causes.
+    pub fn fail_stage(&mut self, stage: FrameStage, message: impl Into<String>) {
+        if self.error.is_none() {
+            self.error = Some(AppError::Stage {
+                stage: stage.name(),
+                message: message.into(),
+            });
+        }
     }
 
     /// Runs the systems of a stage of the frame.
@@ -335,18 +376,23 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns an error when a plugin is missing something.
+    /// Returns an error when a plugin is missing something, or when a
+    /// stage of the frame fails.
     pub fn run_headless(&mut self, ticks: u64) -> Result<(), AppError> {
-        if let Some(error) = &self.error {
-            return Err(clone_error(error));
-        }
         for _ in 0..ticks {
-            self.run_stage(FrameStage::First);
-            self.run_stage(FrameStage::Input);
+            for stage in [
+                FrameStage::First,
+                FrameStage::Input,
+                FrameStage::PreRender,
+                FrameStage::Extract,
+                FrameStage::Last,
+            ] {
+                self.run_stage(stage);
+                if let Some(error) = self.error() {
+                    return Err(clone_error(error));
+                }
+            }
             self.sim_tick();
-            self.run_stage(FrameStage::PreRender);
-            self.run_stage(FrameStage::Extract);
-            self.run_stage(FrameStage::Last);
         }
         Ok(())
     }
@@ -368,6 +414,10 @@ pub(crate) fn clone_error(error: &AppError) -> AppError {
             missing: missing.clone(),
         },
         AppError::Platform(message) => AppError::Platform(message.clone()),
+        AppError::Stage { stage, message } => AppError::Stage {
+            stage,
+            message: message.clone(),
+        },
     }
 }
 
@@ -480,5 +530,74 @@ mod tests {
         app.run_stage(FrameStage::First);
         app.run_stage(FrameStage::Last);
         assert_eq!(*log.borrow(), vec!["first", "last"]);
+    }
+
+    #[test]
+    fn the_sim_driver_runs_the_ticks_of_the_clock() {
+        use gf_world::ecs::ResMut;
+
+        #[derive(Debug, Default, PartialEq, Eq)]
+        struct Ticks(u32);
+
+        fn count(mut ticks: ResMut<Stored<Ticks>>) {
+            ticks.0.0 += 1;
+        }
+
+        let mut app = App::new();
+        app.insert_resource(Stored(Ticks::default()));
+        app.add_sim_system(SimStage::Update, count);
+
+        // The clock of the app is real: a tick needs a sixtieth of a
+        // second, so the test waits for one before it asks for the
+        // ticks. The built-in system of the stage does the stepping.
+        // How many ticks fit in the wait depends on the machine, so the
+        // test asks for at least one, and not for one exactly.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        app.run_stage(FrameStage::SimDriver);
+
+        assert_ne!(app.world().resource::<Stored<Ticks>>().0, Ticks(0));
+    }
+
+    #[test]
+    fn a_stage_that_fails_stops_the_app() {
+        let mut app = App::new();
+        app.add_frame_system(FrameStage::Render, |app| {
+            app.fail_stage(FrameStage::Render, "no gpu");
+        });
+
+        app.run_stage(FrameStage::Render);
+
+        let error = app.error().expect("the app knows");
+        assert!(matches!(
+            error,
+            AppError::Stage {
+                stage: "render",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_first_failure_wins() {
+        let mut app = App::new();
+        app.fail_stage(FrameStage::Render, "the first");
+        app.fail_stage(FrameStage::Last, "the second");
+
+        assert!(matches!(
+            app.error(),
+            Some(AppError::Stage { message, .. }) if message == "the first"
+        ));
+    }
+
+    #[test]
+    fn the_input_of_the_app_is_replaced() {
+        let mut app = App::new();
+        assert!(app.input().map().is_empty());
+
+        let mut map = gf_input::ActionMap::new();
+        map.add(gf_input::Action::button("up"));
+        app.set_input(gf_input::Actions::new(map));
+
+        assert_eq!(app.input().map().id_of("up"), Some(1));
     }
 }
