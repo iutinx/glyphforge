@@ -16,6 +16,7 @@ use crate::material::{self, Material};
 use crate::scene::ScenePass;
 use crate::shade::ShadePass;
 use crate::snap::Snap;
+use crate::ui;
 
 /// The world of the spike.
 pub struct World {
@@ -27,6 +28,8 @@ pub struct World {
     present: PresentPass,
     /// The layer of the world.
     layer: Layer,
+    /// The layer of the UI, when there is one.
+    ui_layer: Option<Layer>,
     /// The pass that draws the world.
     scene: ScenePass,
     /// The pass that lights it.
@@ -110,6 +113,10 @@ impl World {
             material::set_weights(&mut packed.materials, weights);
         }
 
+        // The UI layer: a panel of text over the world, with a cell size
+        // of its own.
+        let ui_layer = ui_layer(&context, &present, options);
+
         // The scene, the pass that lights it, and the pass that turns it
         // into cells.
         //
@@ -157,6 +164,7 @@ impl World {
             atlas,
             present,
             layer,
+            ui_layer,
             scene,
             shade,
             glyphize,
@@ -214,6 +222,25 @@ impl World {
         ]
     }
 
+    /// Draws the layers of the frame: the world, and the UI over it.
+    ///
+    /// The UI is drawn over the world, and the effects of the world do
+    /// not touch it (architecture.md 12).
+    pub fn draw_layers(
+        &mut self,
+        target: &TextureView,
+        format: TextureFormat,
+        timer: Option<&gf_gpu::FrameTimer>,
+    ) -> anyhow::Result<()> {
+        let mut layers = vec![&self.layer];
+        if let Some(ui_layer) = &self.ui_layer {
+            layers.push(ui_layer);
+        }
+        self.present
+            .draw_layers(&self.context, target, &layers, format, timer, 3)
+            .map_err(|error| anyhow::anyhow!(error))
+    }
+
     /// The cells of the world, as they are now.
     #[must_use]
     pub fn cells(&self) -> &wgpu::Buffer {
@@ -228,16 +255,10 @@ impl World {
         self.shade.draw_picture(encoder, target);
     }
 
-    /// Draws one frame of the world into a target.
+    /// Draws the world: the scene, the light of it, and the cells.
     ///
-    /// The target is the picture that is written out, or the window.
-    pub fn render(
-        &mut self,
-        encoder: &mut CommandEncoder,
-        target: &TextureView,
-        format: TextureFormat,
-        timer: Option<&gf_gpu::FrameTimer>,
-    ) -> anyhow::Result<()> {
+    /// The layers of the frame are drawn after this, in their own pass.
+    pub fn render(&mut self, encoder: &mut CommandEncoder, timer: Option<&gf_gpu::FrameTimer>) {
         let camera = self.snap.apply(self.camera, self.cell_in_design_units());
         self.scene
             .set_camera(self.context.queue(), camera, self.time, self.normal_bits);
@@ -249,14 +270,39 @@ impl World {
         let size = self.layer.cell_buffer().size();
         encoder.copy_buffer_to_buffer(&self.cells, 0, self.layer.cell_buffer(), 0, size);
         encoder.copy_buffer_to_buffer(&self.cells, 0, &self.cells_prev, 0, size);
-        let pipeline = self.present.pipeline(format)?;
-        self.layer.draw(
-            pipeline,
-            encoder,
-            target,
-            timer.and_then(|timer| timer.writes(3)),
-        );
-        Ok(())
+    }
+}
+
+/// The layer of the UI, and the cells of it.
+///
+/// The UI has a cell size of its own (architecture.md 12), and the
+/// panel is a piece of text over the world.
+fn ui_layer(context: &GpuContext, present: &PresentPass, options: &Options) -> Option<Layer> {
+    let backplate = options.ui?;
+    let device = context.device();
+    let atlas = match Atlas::load(&crate::atlas_directory(options.ui_cell_px), "regular") {
+        Ok(atlas) => atlas,
+        Err(error) => {
+            tracing::error!(%error, "the atlas of the UI could not be read");
+            return None;
+        }
+    };
+    let texture = AtlasTexture::new(device, atlas.file.atlas.size_px, atlas.coverage());
+    let grid = ui::GRID;
+    let cells = ui::panel(atlas.table(), grid, backplate);
+    let uniforms = LayerUniforms::new(
+        options.ui_cell_px,
+        grid,
+        ui::ORIGIN,
+        atlas.file.atlas.cols,
+        atlas.file.atlas.cell_px,
+    );
+    match present.create_layer(&texture, grid, cells.as_bytes(), uniforms) {
+        Ok(layer) => Some(layer),
+        Err(error) => {
+            tracing::error!(%error, "the layer of the UI could not be made");
+            None
+        }
     }
 }
 

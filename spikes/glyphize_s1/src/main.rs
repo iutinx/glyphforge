@@ -14,10 +14,12 @@ mod glyphize;
 mod knobs;
 mod material;
 mod measure;
+mod readability;
 mod scene;
 mod shade;
 mod shimmer;
 mod snap;
+mod ui;
 mod window;
 mod world;
 
@@ -32,6 +34,8 @@ use wgpu::{
     CommandEncoderDescriptor, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     TextureViewDescriptor,
 };
+
+use gf_cellgrid::color::Rgba8;
 
 use crate::knobs::Knobs;
 use crate::material::Mode;
@@ -57,19 +61,96 @@ fn main() -> ExitCode {
 fn run() -> anyhow::Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
 
-    if options.window {
-        return window::run(&options);
+    match options.what {
+        What::Window => window::run(&options),
+        What::Readability => readability(&options),
+        What::Timing => timing(&options),
+        What::Shimmer => shimmer(&options),
+        What::Picture => picture(&options),
     }
+}
 
-    if options.frames > 1 {
-        return shimmer(&options);
-    }
+/// Measures the readability of the UI over the world.
+///
+/// The world is drawn on its own, and then with the UI over it, and the
+/// contrast between the ink of the text and the world behind it is the
+/// number of §18: the text has to stay readable over a busy world.
+fn readability(options: &Options) -> anyhow::Result<()> {
+    let backplate = options.ui.unwrap_or(true);
+    // The alpha of the backplate: how much of the world shows through
+    // it. A hundred and ninety-two is opaque, a hundred and twenty is a
+    // scrim, and nothing at all is no backplate.
+    let alpha = options.scrim.unwrap_or(255);
 
-    if options.timing > 0 {
-        return timing(&options);
-    }
+    // The world on its own.
+    let mut world = World::new(options)?;
+    let (target, view) = picture_target(world.context.device(), options.size);
+    let mut encoder = world
+        .context
+        .device()
+        .create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("frame"),
+        });
+    world.render(&mut encoder, None);
+    world.context.queue().submit([encoder.finish()]);
+    world.draw_layers(&view, TextureFormat::Rgba8UnormSrgb, None)?;
+    let alone = gf_render::offscreen::read_texture(&world.context, &target, options.size)?;
 
-    picture(&options)
+    // The world with the UI over it.
+    let options = Options {
+        ui: Some(backplate),
+        scrim: Some(alpha),
+        ..options.clone()
+    };
+    let mut world = World::new(&options)?;
+    let (target, view) = picture_target(world.context.device(), options.size);
+    let mut encoder = world
+        .context
+        .device()
+        .create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("frame"),
+        });
+    world.render(&mut encoder, None);
+    world.context.queue().submit([encoder.finish()]);
+    world.draw_layers(&view, TextureFormat::Rgba8UnormSrgb, None)?;
+    let with_ui = gf_render::offscreen::read_texture(&world.context, &target, options.size)?;
+
+    let atlas = gf_render::Atlas::load(&atlas_directory(options.ui_cell_px), "regular")?;
+    let grid = ui::GRID;
+    let pictures = readability::Pictures {
+        world: &alone,
+        with_ui: &with_ui,
+        size: options.size,
+    };
+    let panel = readability::Panel {
+        cell_px: options.ui_cell_px,
+        grid,
+        origin: ui::ORIGIN,
+    };
+    let checker = readability::Checker::new(
+        pictures,
+        &atlas,
+        panel,
+        if backplate {
+            Some(Rgba8::new(ui::PLATE.r, ui::PLATE.g, ui::PLATE.b, alpha))
+        } else {
+            None
+        },
+    );
+    let (worst, middle, counted) = checker.measure();
+    tracing::info!(
+        backplate,
+        worst = worst,
+        middle = middle,
+        pixels = counted,
+        ui_cell = ?options.ui_cell_px,
+        world_cell = ?options.cell_px,
+        "the readability of the text over the world"
+    );
+
+    // The picture of the world with the UI over it, for the eye.
+    write_png(&options.png, options.size, &with_ui)?;
+    Ok(())
 }
 
 /// Draws the frames and measures the parts of them.
@@ -98,13 +179,9 @@ fn timing(options: &Options) -> anyhow::Result<()> {
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
             label: Some("warm up"),
         });
-        world.render(
-            &mut encoder,
-            &view,
-            TextureFormat::Rgba8UnormSrgb,
-            Some(&timer),
-        )?;
+        world.render(&mut encoder, Some(&timer));
         queue.submit([encoder.finish()]);
+        world.draw_layers(&view, TextureFormat::Rgba8UnormSrgb, Some(&timer))?;
         timer.finish_frame(&world.context);
         timer.poll(&world.context);
     }
@@ -114,13 +191,9 @@ fn timing(options: &Options) -> anyhow::Result<()> {
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
             label: Some("frame"),
         });
-        world.render(
-            &mut encoder,
-            &view,
-            TextureFormat::Rgba8UnormSrgb,
-            Some(&timer),
-        )?;
+        world.render(&mut encoder, Some(&timer));
         queue.submit([encoder.finish()]);
+        world.draw_layers(&view, TextureFormat::Rgba8UnormSrgb, Some(&timer))?;
         timer.finish_frame(&world.context);
         timer.poll(&world.context);
         let durations = timer.durations();
@@ -165,7 +238,7 @@ fn shimmer(options: &Options) -> anyhow::Result<()> {
     let mut measure = shimmer::Shimmer::default();
     let mut previous: Option<Vec<u8>> = None;
 
-    for frame in 0..options.frames {
+    for frame in 0..options.timing {
         world.camera[0] += options.pan;
 
         let mut encoder =
@@ -175,8 +248,9 @@ fn shimmer(options: &Options) -> anyhow::Result<()> {
                 .create_command_encoder(&CommandEncoderDescriptor {
                     label: Some("frame"),
                 });
-        world.render(&mut encoder, &view, TextureFormat::Rgba8UnormSrgb, None)?;
+        world.render(&mut encoder, None);
         world.context.queue().submit([encoder.finish()]);
+        world.draw_layers(&view, TextureFormat::Rgba8UnormSrgb, None)?;
 
         if let Some(prefix) = &options.dump {
             let path = format!("{}{frame:03}.png", prefix.display());
@@ -219,13 +293,9 @@ fn picture(options: &Options) -> anyhow::Result<()> {
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("frame"),
     });
-    world.render(
-        &mut encoder,
-        &target_view,
-        TextureFormat::Rgba8UnormSrgb,
-        None,
-    )?;
+    world.render(&mut encoder, None);
     world.context.queue().submit([encoder.finish()]);
+    world.draw_layers(&target_view, TextureFormat::Rgba8UnormSrgb, None)?;
 
     // The picture, read back out of the GPU.
     let pixels = gf_render::offscreen::read_texture(&world.context, &target, size)?;
@@ -347,14 +417,28 @@ pub fn atlas_directory(cell_px: UVec2) -> PathBuf {
     Path::new(ATLAS_ROOT).join(format!("{}x{}", cell_px.x, cell_px.y))
 }
 
+/// What the spike was asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// Write a picture.
+    Picture,
+    /// Open a window.
+    Window,
+    /// Measure the readability of the UI over the world.
+    Readability,
+    /// Measure the parts of the frame.
+    Timing,
+    /// Measure the shimmer of the picture.
+    Shimmer,
+}
+
 /// What the spike was asked for.
+#[derive(Clone)]
 pub struct Options {
     /// Where to write the picture.
     pub png: PathBuf,
     /// Where to write the world before the glyphize.
     pub lit: Option<PathBuf>,
-    /// Whether the spike opens a window.
-    pub window: bool,
     /// How long the window stays open, in seconds.
     pub seconds: Option<u64>,
     /// The size of the picture, in pixels.
@@ -381,14 +465,20 @@ pub struct Options {
     pub knobs: Knobs,
     /// How the camera is snapped to the cells.
     pub snap: Snap,
-    /// How many frames the picture is measured over.
-    pub frames: u32,
+    /// What the spike was asked to do.
+    pub what: What,
     /// How far the camera goes a frame, in design units.
     pub pan: f32,
     /// Where the frames of the measurement are written.
     pub dump: Option<PathBuf>,
-    /// How many frames the performance is measured over.
+    /// How many frames the measure is over.
     pub timing: u32,
+    /// Whether the UI has a backplate behind it, when there is a UI.
+    pub ui: Option<bool>,
+    /// The size of a cell of the UI, in pixels.
+    pub ui_cell_px: UVec2,
+    /// How much of the world shows through the backplate of the UI.
+    pub scrim: Option<u8>,
 }
 
 impl Options {
@@ -407,7 +497,6 @@ impl Options {
         Self {
             png: PathBuf::from("s1.png"),
             lit: None,
-            window: false,
             seconds: None,
             size: UVec2::new(2560, 1440),
             cell_px: UVec2::new(12, 24),
@@ -422,10 +511,13 @@ impl Options {
             normal_bits: 8,
             knobs: Knobs::default(),
             snap: Snap::None,
-            frames: 1,
+            what: What::Picture,
             pan: 12.0,
             dump: None,
             timing: 0,
+            ui: None,
+            ui_cell_px: UVec2::new(10, 20),
+            scrim: None,
         }
     }
 
@@ -445,7 +537,7 @@ impl Options {
                 self.lit = Some(PathBuf::from(value));
             }
             "--window" => {
-                self.window = true;
+                self.what = What::Window;
             }
             "--seconds" => {
                 let value = args.next().context("--seconds needs a number")?;
@@ -493,8 +585,16 @@ impl Options {
                 self.snap = Snap::parse(&value)
                     .ok_or_else(|| anyhow::anyhow!("the snap is one of none, cell, quarter"))?;
             }
+            "--readability" => {
+                self.what = What::Readability;
+            }
+            "--ui" | "--scrim" | "--ui-cell" => {
+                let value = args.next().context("the flag needs a value")?;
+                self.set_ui(arg, &value)?;
+            }
             "--timing" => {
                 let value = args.next().context("--timing needs a number")?;
+                self.what = What::Timing;
                 self.timing = value.parse()?;
             }
             "--dump" => {
@@ -503,7 +603,8 @@ impl Options {
             }
             "--frames" => {
                 let value = args.next().context("--frames needs a number")?;
-                self.frames = value.parse()?;
+                self.what = What::Shimmer;
+                self.timing = value.parse()?;
             }
             "--pan" => {
                 let value = args.next().context("--pan needs a number")?;
@@ -519,6 +620,17 @@ impl Options {
                 self.knobs.block_stride = value.parse().unwrap_or(1).max(1);
             }
             other => anyhow::bail!("unknown option `{other}`"),
+        }
+        Ok(())
+    }
+
+    /// Turns one of the settings of the UI.
+    fn set_ui(&mut self, name: &str, value: &str) -> anyhow::Result<()> {
+        match name {
+            "--ui" => self.ui = Some(parse_ui(value)?),
+            "--scrim" => self.scrim = Some(value.parse()?),
+            "--ui-cell" => self.ui_cell_px = parse_size(value)?,
+            _ => anyhow::bail!("unknown setting `{name}`"),
         }
         Ok(())
     }
@@ -577,6 +689,16 @@ fn parse_normal(text: &str) -> anyhow::Result<(bool, u32)> {
         "16" | "rg16" | "octahedral" => Ok((true, 8)),
         "4" => Ok((false, 4)),
         _ => anyhow::bail!("the normal format is one of 4, 8, 16"),
+    }
+}
+
+/// Reads the UI of the command line: a panel with a backplate, or one
+/// without.
+fn parse_ui(text: &str) -> anyhow::Result<bool> {
+    match text {
+        "plate" | "backplate" => Ok(true),
+        "bare" | "none" => Ok(false),
+        _ => anyhow::bail!("the UI is one of plate, bare"),
     }
 }
 
