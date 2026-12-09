@@ -11,3 +11,14 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+# The ECS behind the facade, so that a swap of it stays local.
+bevy_ecs.workspace = true
+gf_assets.workspace = true
+gf_core.workspace = true
+gf_sim.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# The tests write the components in RON.
+ron.workspace = true

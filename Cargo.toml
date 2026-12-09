@@ -16,6 +16,8 @@ repository = "https://github.com/iutinx/glyphforge"
 # Font rasterising, offline: the glyphs are baked once, not at runtime.
 ab_glyph = "0.2.32"
 anyhow = "1.0.105"
+# The ECS behind the facade of gf_world, so that a swap of it stays local.
+bevy_ecs = "0.20.1"
 # Pod casting, so a cell can be uploaded to the GPU as it is.
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cargo_metadata = "0.23.1"
@@ -26,6 +28,7 @@ gf_core = { path = "crates/gf_core", version = "0.1.0" }
 gf_gpu = { path = "crates/gf_gpu", version = "0.1.0" }
 gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
 gf_render = { path = "crates/gf_render", version = "0.1.0" }
+gf_sim = { path = "crates/gf_sim", version = "0.1.0" }
 # `libm` makes glam prefer the pure-Rust math library over std, which keeps
 # its transcendental functions deterministic across platforms. `serde` lets
 # the vector types travel in the asset files.
