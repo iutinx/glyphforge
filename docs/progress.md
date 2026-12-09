@@ -8,6 +8,11 @@ Updated 2026-12-10, at the end of the session that closed milestone 2: the
 sandbox is a plugin of the app now, and the gamepad half of the input layer
 and the scene of milestone 3 are what is left of it.
 
+Updated again the same day: the first slice of milestone 3 is in. The
+projection of the world and the extract of it are done (the branch
+`m3-scene`); the scene pass that draws the extract is the next slice of
+the milestone.
+
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
 
@@ -29,6 +34,7 @@ installs itself.
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 | `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs — plus the close-out: `5a87816` (the test of the timestamps), `0b95eef` (the data of a file read from its bytes), `8b7fb2c` (the SimDriver stage and the errors of a stage), `5190e09` (the sandbox as a plugin) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. The sandbox is a plugin of the app now, and the bindings of it are a file. **Milestone 2, done.** |
+| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick) | `gf_world`: `Projection25` with the four presets of the document, and `PreviousTransform`, which the app records at the boundary of every tick. `gf_render`: the extract — the camera with the projection, the layers of tiles in the order of their identities, the sprites sorted far-ones-first with the ties by identity, the lights — with the things that are off the picture left out, and the transforms interpolated between the ticks, in whole sub-units. One fix came with it: the default of the camera was the derived one, which is a camera zoomed by zero. **Milestone 3, first slice.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -74,14 +80,14 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 382 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 112 edges)"
+cargo test --workspace                                 # 414 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 111 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 30;
-`gf_sim` 38; `gf_world` 22; `gf_input` 23; `gf_app` 13; `gf_testing` 6;
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 27; `gf_assets` 30;
+`gf_sim` 38; `gf_world` 39; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
 `sandbox` 10.
 
 ## 2. Blocked on the author (still open)
@@ -894,6 +900,26 @@ three slices to get right. Everything here was measured on Metal.
    **The spikes are over** — S1, S2, S3 and S8 are done, and their results
    are the four ADRs in `docs/adr`. The code of the spike lives on the
    branch `spike-s1` and is throwaway: it is deleted when the branch is.
+
+   **M3a is done** (the branch `m3-scene`): the projection
+   (`Projection25` with its presets, in `gf_world`) and the extract (in
+   `gf_render`): the sprites sorted far-ones-first with ties by
+   identity, culled against the picture, interpolated between the
+   ticks in whole sub-units; the record of the transforms at the
+   boundary of the tick, which the app does. Two conventions the
+   extract settles, which the scene pass leans on:
+   - **The picture is in the space of the projection, and the camera's
+     own ground point is its bottom left corner.** The world ahead of
+     the camera is up the screen, which is the negative y of the
+     projection, so the picture reaches up from the camera; the ground
+     level of a side-on world sits at its bottom edge.
+   - **A sprite stands up in the world.** Its size is how wide and how
+     tall it is (the width along x, the height up), so the depth of it
+     is the depth of where it stands. A sprite that lies flat on the
+     ground is a different component, when one is needed.
+   The next slice of M3 is the scene pass: the G-buffer, the tile
+   layers drawn into it, and the wiring of the app's Extract stage,
+   which has sat empty since milestone 2.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
