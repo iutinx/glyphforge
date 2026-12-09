@@ -188,6 +188,53 @@ fn the_cache_reuses_a_pipeline() {
     assert_eq!(cache.len(), 1);
 }
 
+/// The frame timer measures a compute pass as well as a render pass.
+///
+/// The glyphize is a compute pass, and wgpu keeps the two kinds of
+/// timestamp writes apart.
+#[test]
+fn the_timer_measures_a_compute_pass() {
+    let Some(context) = context() else {
+        return;
+    };
+    if !context.supports(wgpu::Features::TIMESTAMP_QUERY) {
+        tracing::info!("this device has no timestamp queries; the CPU clock is used");
+        return;
+    }
+
+    let timer = crate::timing::FrameTimer::new(&context, 2);
+    assert!(timer.is_gpu(), "the GPU timestamps are in use");
+
+    // The two kinds of write ask for the same timestamps of the same
+    // part, and the same part of the ring.
+    let render = timer.writes(0).expect("the first part is measured");
+    let compute = timer.compute_writes(0).expect("the first part is measured");
+    assert_eq!(
+        render.beginning_of_pass_write_index,
+        compute.beginning_of_pass_write_index
+    );
+    assert_eq!(
+        render.end_of_pass_write_index,
+        compute.end_of_pass_write_index
+    );
+
+    // The parts are numbered, and the second one is a different pair of
+    // timestamps.
+    let second = timer
+        .compute_writes(1)
+        .expect("the second part is measured");
+    assert_ne!(
+        second.beginning_of_pass_write_index, compute.beginning_of_pass_write_index,
+        "the second part has its own timestamps"
+    );
+
+    // A part that is not there is nothing.
+    assert!(
+        timer.compute_writes(2).is_none(),
+        "there are only two parts"
+    );
+}
+
 /// The frame timer measures the parts of a frame on the GPU.
 #[test]
 fn the_timer_measures_a_frame() {

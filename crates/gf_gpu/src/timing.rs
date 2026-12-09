@@ -47,8 +47,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wgpu::{
-    Buffer, BufferDescriptor, BufferUsages, MapMode, PollType, QuerySet, QuerySetDescriptor,
-    QueryType, RenderPassTimestampWrites,
+    Buffer, BufferDescriptor, BufferUsages, ComputePassTimestampWrites, MapMode, PollType,
+    QuerySet, QuerySetDescriptor, QueryType, RenderPassTimestampWrites,
 };
 
 use crate::context::GpuContext;
@@ -120,6 +120,28 @@ impl FrameTimer {
         }
         let slot = gpu.slots.get(gpu.current)?;
         Some(RenderPassTimestampWrites {
+            query_set: &slot.query_set,
+            beginning_of_pass_write_index: Some(part * TIMESTAMPS_PER_PART),
+            end_of_pass_write_index: Some(part * TIMESTAMPS_PER_PART + 1),
+        })
+    }
+
+    /// The timestamp writes for a part of a compute pass.
+    ///
+    /// The compute pass of the glyphize is measured the same way as a
+    /// render pass, and it is a different type in wgpu: the two do not
+    /// borrow the same query set.
+    ///
+    /// `None` when the GPU timestamps are not in use, or when the part
+    /// is out of range.
+    #[must_use]
+    pub fn compute_writes(&self, part: u32) -> Option<ComputePassTimestampWrites<'_>> {
+        let gpu = self.gpu.as_ref()?;
+        if part >= gpu.parts {
+            return None;
+        }
+        let slot = gpu.slots.get(gpu.current)?;
+        Some(ComputePassTimestampWrites {
             query_set: &slot.query_set,
             beginning_of_pass_write_index: Some(part * TIMESTAMPS_PER_PART),
             end_of_pass_write_index: Some(part * TIMESTAMPS_PER_PART + 1),

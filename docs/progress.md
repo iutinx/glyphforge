@@ -23,9 +23,12 @@ installs itself.
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
-| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
+| `spike-s1` | `dbacb48`…`0131160` (twelve commits) | The throwaway code of spikes S1 and S8: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, and the measure of the shimmer. **Never merged.** Its result is `docs/adr/spike-s1.md` and `docs/adr/spike-s8.md`, which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
+The spike branch hangs off `m1-platform` and is never merged: what survives it
+is the two ADRs and their pictures, which were carried over by hand.
 
 ### The GPU context, surface and pipeline slices
 
@@ -541,6 +544,16 @@ three slices to get right. Everything here was measured on Metal.
 - **ADR 0002** — layers for the reserved crates: `gf_net` and `gf_script` are
   L6 leaves, `gf_reflect` is L2 because `gf_world`'s reflection facade is its
   only consumer. The layer table in architecture.md §4.3 was updated to match.
+- **The spikes of §18 decided three things** that the engine has to build:
+  - **The edge overlay is a switch of its own**, per material or global, and
+    not one of the three modes of §9.3. The shape matching fills the inside
+    of a cell and the edges draw its outline.
+  - **The normal of the G-buffer is `Rgba8Unorm`** with three numbers, not
+    `Rg16Float` with the normal folded: the banding of an eight-bit normal is
+    under the resolution of an eight-bit picture, and the bandwidth is the
+    same. (§8.3 leaves it open; the spike answered it.)
+  - **The camera snaps to a quarter of a cell** and the hysteresis is 0.15
+    (O16, appendix F).
 - **Deviation (flagged for the author):** the layer rules now apply to
   **dev-dependencies** too, which is stricter than the document's wording. It
   means a lower-layer crate tested through `gf_testing` will need an ADR and
@@ -560,19 +573,27 @@ three slices to get right. Everything here was measured on Metal.
    says "runs on macOS and Windows", and the Windows half is still open.**
 2. Keep this file updated as each slice lands: the branch table, the test
    counts and the "next steps" list should reflect reality, not intention.
-3. **Milestone 1 is done** (see the acceptance table in section 4). The
-   next work is the risk spikes of architecture.md §18, in this order:
-   - **S1** — does glyphize look good from 2.5D layers? A scene of
-     albedo, normal, depth and material into a compute shader into cells,
-     with the modes A, B and C. Throwaway code in `spikes/`, and the
-     result in `docs/adr/spike-s1.md`.
-   - **S8** — camera movement against glyph shimmer, alongside S1.
-   - **S2** — performance at 30k, 65k and 130k cells. The stress harness
-     of the sandbox (`--world 256x256`) is the tool for it.
+3. **Milestone 1 is done** (see the acceptance table in section 4). The risk
+   spikes of architecture.md §18 came first, and **S1 and S8 are done**:
+   - **S1** — does glyphize look good from 2.5D layers? **Done.** The
+     verdict is in `docs/adr/spike-s1.md`: the shape matching and the edges
+     together, the edge overlay as a switch of its own, the format of the
+     normal (§8.3) settled as `Rgba8Unorm`, and the supersample factor
+     (O17) settled as one.
+   - **S8** — camera movement against glyph shimmer. **Done.** The verdict is
+     in `docs/adr/spike-s8.md`: the hysteresis (0.15) does more for the
+     shimmer than the snap, and the camera takes the hybrid of §7.5 — a
+     quarter of a cell (O16).
+   - **S2** — performance at 30k, 65k and 130k cells. The next thing. The
+     stress harness of the sandbox (`--world 256x256`) is the tool for it,
+     and the spike's glyphize is the thing to measure: the target is
+     **≤ 1.5 ms for the glyphize and ≤ 8 ms in all, at 65k cells**.
    - **S3** — UI readability over a busy world.
    Then **M2**: `gf_app`, `gf_sim`, `gf_world`, `gf_assets` (the atlas
    loader moves there), `gf_input`, the headless runner and the first
    replay.
+   The spike's code lives on `spike-s1` and is throwaway; S2 may reuse it,
+   and it is deleted when the last spike is done.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
