@@ -25,12 +25,14 @@
 
 pub mod clock;
 pub mod hash;
+pub mod ids;
 pub mod input;
 pub mod replay;
 pub mod schedule;
 
 pub use clock::{MAX_FRAME_DELTA, MAX_SIM_STEPS_PER_FRAME, SimClock};
 pub use hash::StateHash;
+pub use ids::SimIdAllocator;
 pub use input::{ActionFrame, SimCommand, SimInput};
 pub use replay::{REPLAY_FILE_VERSION, Replay};
 pub use schedule::{SimSchedule, SimStage, SimSystem};
