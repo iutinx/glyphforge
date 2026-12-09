@@ -1,0 +1,431 @@
+//! The projection of the world onto the screen.
+//!
+//! The world has three axes: x to the right, y forward along the ground,
+//! and z up (docs/architecture.md 7.1). The projection is a fixed-angle
+//! one: everything is drawn at the same angle, and the angle is the five
+//! numbers of the projection. A game picks one of the presets, and every
+//! scene of it is drawn with that one.
+//!
+//! The projection is for the presentation, so its numbers are floats and
+//! its screen positions are floats (docs/architecture.md 6.2). The
+//! inputs are the fixed-point numbers of the simulation, and the
+//! arithmetic is multiplications and additions only, so the result is
+//! the same on every machine and the tests can pin it.
+//!
+//! The screen of the projection has the camera's own ground point at its
+//! origin: a thing that stands ahead of the camera is up the screen,
+//! which is the negative y of it, and the y of the screen grows down
+//! from the top of the picture.
+
+use gf_core::fixed::{SUB, Vec2Fx};
+use serde::{Deserialize, Serialize};
+
+use crate::camera::Camera25;
+
+/// The number of sub-units of a unit, as the float the arithmetic works
+/// in.
+const SUB_F64: f64 = SUB as f64;
+
+/// Where something lands on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenPoint {
+    /// How far to the right it is, in pixels, from the origin of the
+    /// picture.
+    pub x: f32,
+    /// How far down it is, in pixels, from the origin of the picture.
+    /// The world ahead of the camera is up the screen, so it is negative
+    /// here.
+    pub y: f32,
+    /// How far away it is, for the order of the drawing. The larger it
+    /// is, the further away the thing is.
+    pub depth: f32,
+}
+
+/// The box of a thing on the screen.
+///
+/// The smallest box that holds the thing, in pixels of the projection.
+/// What is drawn of it may be smaller than the box, but it is never
+/// outside of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenBox {
+    /// The left edge, in pixels from the origin.
+    pub min_x: f32,
+    /// The top edge, in pixels from the origin.
+    pub min_y: f32,
+    /// The right edge, in pixels from the origin.
+    pub max_x: f32,
+    /// The bottom edge, in pixels from the origin.
+    pub max_y: f32,
+}
+
+impl ScreenBox {
+    /// Whether the box reaches into another one.
+    ///
+    /// The boxes touch where an edge of the one is an edge of the other,
+    /// and touching counts as reaching in.
+    #[must_use]
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.max_x >= other.min_x
+            && self.min_x <= other.max_x
+            && self.max_y >= other.min_y
+            && self.min_y <= other.max_y
+    }
+}
+
+/// The projection of the world onto the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Projection25 {
+    /// How many pixels a unit of the world is, before the zoom.
+    pub pixels_per_unit: f32,
+    /// How much a step forward is on the screen, compared with a step to
+    /// the right.
+    pub k_depth: f32,
+    /// How much a step up is on the screen, compared with a step to the
+    /// right.
+    pub k_height: f32,
+    /// How much a step forward counts in the depth, for the order of the
+    /// drawing.
+    pub depth_a: f32,
+    /// How much a step up counts in the depth, for the order of the
+    /// drawing.
+    pub depth_b: f32,
+}
+
+impl Projection25 {
+    /// The classic three-quarter look: a step forward is half as tall on
+    /// the screen as a step to the right is wide, and a step up is a
+    /// whole one.
+    #[must_use]
+    pub fn oblique() -> Self {
+        Self {
+            pixels_per_unit: 6.0,
+            k_depth: 0.5,
+            k_height: 1.0,
+            depth_a: 1.0,
+            depth_b: 0.25,
+        }
+    }
+
+    /// From above: a step forward is as tall as a step to the right is
+    /// wide, and the height is not drawn at all.
+    #[must_use]
+    pub fn top_down() -> Self {
+        Self {
+            pixels_per_unit: 6.0,
+            k_depth: 1.0,
+            k_height: 0.0,
+            depth_a: 1.0,
+            depth_b: 0.25,
+        }
+    }
+
+    /// From the side: a step forward does not move on the screen at all,
+    /// and the layers of the world slide over each other.
+    #[must_use]
+    pub fn side_on() -> Self {
+        Self {
+            pixels_per_unit: 6.0,
+            k_depth: 0.0,
+            k_height: 1.0,
+            depth_a: 1.0,
+            depth_b: 0.25,
+        }
+    }
+
+    /// The isometric look: a step forward is a bit more than half as tall
+    /// on the screen as a step to the right is wide.
+    #[must_use]
+    pub fn isometric_like() -> Self {
+        Self {
+            pixels_per_unit: 6.0,
+            k_depth: 0.577,
+            k_height: 1.0,
+            depth_a: 1.0,
+            depth_b: 0.25,
+        }
+    }
+
+    /// How many pixels a unit of the world is, with the zoom of the
+    /// camera in it.
+    #[must_use]
+    pub fn scale(&self, zoom: f32) -> f32 {
+        self.pixels_per_unit * zoom
+    }
+
+    /// Where a point of the world lands on the screen.
+    ///
+    /// The point stands on the ground at the position, and as high above
+    /// it as the height says. The camera is the one the picture is drawn
+    /// from: what stands at the camera lands at the origin of the
+    /// picture, and what stands ahead of it is up the screen.
+    #[must_use]
+    pub fn project(&self, position: Vec2Fx, height: i32, camera: &Camera25) -> ScreenPoint {
+        let scale = f64::from(self.pixels_per_unit) * f64::from(camera.zoom);
+        let dx = f64::from(position.x.saturating_sub(camera.position.x));
+        let dy = f64::from(position.y.saturating_sub(camera.position.y));
+        let dz = f64::from(height.saturating_sub(camera.height));
+        ScreenPoint {
+            x: as_f32(dx * scale / SUB_F64),
+            y: as_f32(
+                -(dy * f64::from(self.k_depth) + dz * f64::from(self.k_height)) * scale / SUB_F64,
+            ),
+            depth: as_f32((dy * f64::from(self.depth_a) + dz * f64::from(self.depth_b)) / SUB_F64),
+        }
+    }
+
+    /// The box of a thing on the screen, from two of its corners.
+    ///
+    /// The corners are the two ends of the thing in the world, with how
+    /// high each end is. Every corner between them lands inside the box,
+    /// because the projection is straight lines all the way.
+    #[must_use]
+    pub fn screen_box(
+        &self,
+        one: Vec2Fx,
+        one_height: i32,
+        other: Vec2Fx,
+        other_height: i32,
+        camera: &Camera25,
+    ) -> ScreenBox {
+        let one = self.project(one, one_height, camera);
+        let other = self.project(other, other_height, camera);
+        ScreenBox {
+            min_x: one.x.min(other.x),
+            min_y: one.y.min(other.y),
+            max_x: one.x.max(other.x),
+            max_y: one.y.max(other.y),
+        }
+    }
+}
+
+impl Default for Projection25 {
+    /// The oblique view, which is the look the engine is for.
+    fn default() -> Self {
+        Self::oblique()
+    }
+}
+
+/// A float of the wider kind, as the float of the screen.
+///
+/// The number may lose the precision of the wider kind, which the
+/// picture does not care about.
+fn as_f32(value: f64) -> f32 {
+    #[allow(clippy::cast_possible_truncation)]
+    {
+        value as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two numbers are the same, as near as the float cares.
+    fn close(one: f32, other: f32) -> bool {
+        (one - other).abs() < 1.0e-4
+    }
+
+    /// A camera at a place, at the ground, not zoomed.
+    fn camera_at(x: i32, y: i32) -> Camera25 {
+        let mut camera = Camera25::new();
+        camera.move_to(Vec2Fx::new(x, y));
+        camera
+    }
+
+    #[test]
+    fn the_presets_are_the_four_of_them() {
+        let oblique = Projection25::oblique();
+        assert!((oblique.pixels_per_unit - 6.0).abs() < f32::EPSILON);
+        assert!((oblique.k_depth - 0.5).abs() < f32::EPSILON);
+        assert!((oblique.k_height - 1.0).abs() < f32::EPSILON);
+        assert!((oblique.depth_a - 1.0).abs() < f32::EPSILON);
+        assert!((oblique.depth_b - 0.25).abs() < f32::EPSILON);
+
+        let top_down = Projection25::top_down();
+        assert!((top_down.k_depth - 1.0).abs() < f32::EPSILON);
+        assert!((top_down.k_height - 0.0).abs() < f32::EPSILON);
+
+        let side_on = Projection25::side_on();
+        assert!((side_on.k_depth - 0.0).abs() < f32::EPSILON);
+        assert!((side_on.k_height - 1.0).abs() < f32::EPSILON);
+
+        let isometric = Projection25::isometric_like();
+        assert!((isometric.k_depth - 0.577).abs() < f32::EPSILON);
+        assert!((isometric.k_height - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_default_is_the_oblique_one() {
+        assert_eq!(Projection25::default(), Projection25::oblique());
+    }
+
+    #[test]
+    fn the_point_of_the_camera_is_at_the_origin_of_the_picture() {
+        let projection = Projection25::oblique();
+        let camera = camera_at(256, 512);
+        let point = projection.project(Vec2Fx::new(256, 512), camera.height, &camera);
+
+        assert!(close(point.x, 0.0), "x is {}", point.x);
+        assert!(close(point.y, 0.0), "y is {}", point.y);
+        assert!(close(point.depth, 0.0), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn a_unit_to_the_right_is_as_many_pixels_as_the_projection_says() {
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let point = projection.project(Vec2Fx::new(256, 0), 0, &camera);
+
+        assert!(close(point.x, 6.0), "x is {}", point.x);
+        assert!(close(point.y, 0.0), "y is {}", point.y);
+        assert!(close(point.depth, 0.0), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn a_unit_forward_is_half_of_that_up_the_screen_and_it_is_farther() {
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let point = projection.project(Vec2Fx::new(0, 256), 0, &camera);
+
+        assert!(close(point.x, 0.0), "x is {}", point.x);
+        assert!(close(point.y, -3.0), "y is {}", point.y);
+        assert!(close(point.depth, 1.0), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn a_unit_up_is_a_whole_one_up_the_screen() {
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let point = projection.project(Vec2Fx::new(0, 0), 256, &camera);
+
+        assert!(close(point.x, 0.0), "x is {}", point.x);
+        assert!(close(point.y, -6.0), "y is {}", point.y);
+        assert!(close(point.depth, 0.25), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn the_zoom_of_the_camera_scales_the_picture() {
+        let projection = Projection25::oblique();
+        let mut camera = Camera25::new();
+        camera.zoom = 2.0;
+        let point = projection.project(Vec2Fx::new(256, 0), 0, &camera);
+
+        assert!(close(point.x, 12.0), "x is {}", point.x);
+        assert!(close(point.depth, 0.0), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn the_height_of_the_camera_lifts_the_world() {
+        let projection = Projection25::oblique();
+        let mut camera = Camera25::new();
+        camera.height = 256;
+        let point = projection.project(Vec2Fx::new(0, 0), 0, &camera);
+
+        assert!(close(point.x, 0.0), "x is {}", point.x);
+        assert!(close(point.y, 6.0), "y is {}", point.y);
+    }
+
+    #[test]
+    fn top_down_does_not_draw_the_height() {
+        let projection = Projection25::top_down();
+        let camera = Camera25::new();
+        let up = projection.project(Vec2Fx::new(0, 0), 256, &camera);
+        let forward = projection.project(Vec2Fx::new(0, 256), 0, &camera);
+
+        assert!(close(up.y, 0.0), "the height is {}", up.y);
+        assert!(close(forward.y, -6.0), "the forward is {}", forward.y);
+    }
+
+    #[test]
+    fn side_on_does_not_draw_the_forward() {
+        let projection = Projection25::side_on();
+        let camera = Camera25::new();
+        let forward = projection.project(Vec2Fx::new(0, 256), 0, &camera);
+        let up = projection.project(Vec2Fx::new(0, 0), 256, &camera);
+
+        assert!(close(forward.y, 0.0), "the forward is {}", forward.y);
+        assert!(close(up.y, -6.0), "the height is {}", up.y);
+    }
+
+    #[test]
+    fn the_camera_moved_moves_the_world() {
+        let projection = Projection25::oblique();
+        let camera = camera_at(256, 512);
+        let point = projection.project(Vec2Fx::new(512, 512), 0, &camera);
+
+        assert!(close(point.x, 6.0), "x is {}", point.x);
+        assert!(close(point.y, 0.0), "y is {}", point.y);
+        assert!(close(point.depth, 0.0), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn a_point_that_is_far_away_does_not_break() {
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let point = projection.project(Vec2Fx::new(i32::MAX, i32::MIN), i32::MAX, &camera);
+
+        assert!(point.x.is_finite(), "x is {}", point.x);
+        assert!(point.y.is_finite(), "y is {}", point.y);
+        assert!(point.depth.is_finite(), "depth is {}", point.depth);
+    }
+
+    #[test]
+    fn the_box_of_a_thing_holds_both_corners() {
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let screen =
+            projection.screen_box(Vec2Fx::new(0, 0), 0, Vec2Fx::new(256, 256), 256, &camera);
+
+        // The near corner is at the origin of the picture, and the far
+        // one is a unit to the right, half a unit up from the forward
+        // and a unit up from the height: nine pixels up in all.
+        assert!(close(screen.min_x, 0.0), "min x is {}", screen.min_x);
+        assert!(close(screen.max_x, 6.0), "max x is {}", screen.max_x);
+        assert!(close(screen.min_y, -9.0), "min y is {}", screen.min_y);
+        assert!(close(screen.max_y, 0.0), "max y is {}", screen.max_y);
+    }
+
+    #[test]
+    fn a_box_reaches_into_the_picture_or_it_does_not() {
+        // The picture is a hundred pixels wide and tall, and it reaches
+        // up from the camera: its top edge is at minus a hundred.
+        let picture = ScreenBox {
+            min_x: 0.0,
+            min_y: -100.0,
+            max_x: 100.0,
+            max_y: 0.0,
+        };
+
+        let inside = ScreenBox {
+            min_x: 50.0,
+            min_y: -50.0,
+            max_x: 60.0,
+            max_y: -40.0,
+        };
+        assert!(inside.overlaps(&picture));
+
+        let to_the_right = ScreenBox {
+            min_x: 101.0,
+            min_y: -50.0,
+            max_x: 120.0,
+            max_y: -40.0,
+        };
+        assert!(!to_the_right.overlaps(&picture));
+
+        let above_the_picture = ScreenBox {
+            min_x: 50.0,
+            min_y: -120.0,
+            max_x: 60.0,
+            max_y: -101.0,
+        };
+        assert!(!above_the_picture.overlaps(&picture));
+
+        let touching = ScreenBox {
+            min_x: 100.0,
+            min_y: -50.0,
+            max_x: 120.0,
+            max_y: -40.0,
+        };
+        assert!(touching.overlaps(&picture), "the edges touch");
+    }
+}

@@ -10,7 +10,7 @@ use gf_core::ids::SimId;
 use gf_sim::input::SimInput;
 use serde::{Deserialize, Serialize};
 
-use crate::ecs::{Component, Resource};
+use crate::ecs::{Component, Entity, Resource, World};
 
 /// The identity of an entity of the simulation.
 ///
@@ -131,6 +131,38 @@ pub enum LightKind {
     Point,
 }
 
+/// Where something stood one tick ago.
+///
+/// The frame is drawn between two ticks: a thing that moved is drawn
+/// between where it was and where it is, at the fraction of the tick the
+/// frame is in (docs/architecture.md 5.3, 8.10). The app records the
+/// transform at the boundary of every tick, and the extract reads it.
+/// The record is not part of the state of the simulation: the hash of
+/// the world does not see it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousTransform(pub Transform25);
+
+/// Records where everything is, at the boundary of the tick.
+///
+/// The app calls this before the systems of a tick run, so that the
+/// record is where everything stood between the ticks
+/// (docs/architecture.md 8.10). A thing that has no record yet, because
+/// it came into the world during a tick, is drawn where it is.
+pub fn record_previous_transforms(world: &mut World) {
+    let found: Vec<(Entity, Transform25)> = {
+        let mut state = world.query::<(Entity, &Transform25)>();
+        state
+            .iter(world)
+            .map(|(entity, transform)| (entity, *transform))
+            .collect()
+    };
+    for (entity, transform) in found {
+        world
+            .entity_mut(entity)
+            .insert(PreviousTransform(transform));
+    }
+}
+
 /// The box of something, for the collisions.
 ///
 /// The collision is in fixed point and deterministic
@@ -222,5 +254,44 @@ mod tests {
         let text = ron::to_string(&transform).expect("the transform is written");
         let read: Transform25 = ron::from_str(&text).expect("the transform is read");
         assert_eq!(read, transform);
+    }
+
+    #[test]
+    fn the_record_is_what_the_tick_started_with() {
+        let mut world = World::new();
+        let entity = world.spawn(Transform25::at(Vec2Fx::new(0, 0))).id();
+
+        record_previous_transforms(&mut world);
+        let recorded = world
+            .get::<PreviousTransform>(entity)
+            .expect("the thing is recorded");
+        assert_eq!(recorded.0.position, Vec2Fx::new(0, 0));
+
+        // The thing moves during the tick, and the record stays where it
+        // was, until the next record at the next boundary.
+        world
+            .entity_mut(entity)
+            .insert(Transform25::at(Vec2Fx::new(256, 0)));
+        let recorded = world
+            .get::<PreviousTransform>(entity)
+            .expect("the thing is recorded");
+        assert_eq!(recorded.0.position, Vec2Fx::new(0, 0));
+
+        record_previous_transforms(&mut world);
+        let recorded = world
+            .get::<PreviousTransform>(entity)
+            .expect("the thing is recorded");
+        assert_eq!(recorded.0.position, Vec2Fx::new(256, 0));
+    }
+
+    #[test]
+    fn a_thing_without_a_transform_is_not_recorded() {
+        let mut world = World::new();
+        world.spawn(Identity(SimId::new(1)));
+
+        record_previous_transforms(&mut world);
+
+        let mut state = world.query::<&PreviousTransform>();
+        assert_eq!(state.iter(&world).count(), 0);
     }
 }

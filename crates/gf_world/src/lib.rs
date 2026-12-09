@@ -23,22 +23,26 @@
 //!   four stages of the document, each a schedule of its own.
 //! - [`camera`] is the camera of the world. The simulation owns it, and
 //!   the presentation follows it.
+//! - [`projection`] is the projection of the world onto the screen: the
+//!   fixed-angle one a game picks, with its presets.
 //!
-//! The scene, the prefabs and the projection come with the milestone that
-//! draws them (milestone 3).
+//! The scene and the prefabs come with the rest of milestone 3.
 
 pub mod camera;
 pub mod components;
 pub mod ecs;
 pub mod hash;
+pub mod projection;
 pub mod schedule;
 
 pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
 pub use components::{
-    Collider, Identity, Light25, LightKind, Material, Sprite, TileLayer, Transform25,
+    Collider, Identity, Light25, LightKind, Material, PreviousTransform, Sprite, TileLayer,
+    Transform25, record_previous_transforms,
 };
 pub use ecs::{sorted_by_identity, spawn};
 pub use hash::state_hash;
+pub use projection::{Projection25, ScreenBox, ScreenPoint};
 pub use schedule::WorldSchedule;
 
 pub use gf_core::fixed::Vec2Fx;
