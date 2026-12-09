@@ -23,13 +23,13 @@ The scene is procedural, so the camera can pan over it and the world can be
 looked at from anywhere. The materials are data (§9.5), and the ramps, the
 edge sets and the colour rules are all in the material table.
 
-The pictures of the slices are in `spikes/glyphize_s1/pictures`.
+The pictures of the slices are in `docs/adr/pictures/spike-s1`.
 
 ## S1a — the plumbing
 
 One ramp, mode A, for the whole world.
 
-![mode A with one ramp](../spikes/glyphize_s1/pictures/s1a-mode-a-one-ramp.png)
+![mode A with one ramp](pictures/spike-s1/s1a-mode-a-one-ramp.png)
 
 **What it shows.** The sky is sparse dots, the grass is a field of colons, and
 the lit windows of the wall are the only bright thing in the picture.
@@ -47,7 +47,7 @@ how much brighter the glyph is than the scene, how much darker the background
 is, and how much of the colour of the scene the glyph keeps. The material of a
 cell is the one most of its block is made of.
 
-![the materials](../spikes/glyphize_s1/pictures/s1b-materials.png)
+![the materials](pictures/spike-s1/s1b-materials.png)
 
 **What it shows.** The sky is a smooth gradient, the grass is a fine field of
 dots, the wall reads as a building with its windows lit, and the pool is a
@@ -65,7 +65,7 @@ block, the share of the block that is not the material of the cell, and the
 step in the depth over it. The direction of the edge is the gradient turned by
 a quarter, bucketed into four.
 
-![mode B, the edges](../spikes/glyphize_s1/pictures/s1c-mode-b-edges.png)
+![mode B, the edges](pictures/spike-s1/s1c-mode-b-edges.png)
 
 **What it shows.** The stone has a silhouette. The wall has edges down its
 sides. The pool has a boundary.
@@ -92,11 +92,11 @@ of the material.
 The modes are data too: a material has a mode of its own, and the materials
 that have no opinion take the global default.
 
-![mode B, the edges only](../spikes/glyphize_s1/pictures/s1d-mode-b.png)
+![mode B, the edges only](pictures/spike-s1/s1d-mode-b.png)
 
-![mode C, the shape matching](../spikes/glyphize_s1/pictures/s1d-mode-c.png)
+![mode C, the shape matching](pictures/spike-s1/s1d-mode-c.png)
 
-![mode C with the edges over it](../spikes/glyphize_s1/pictures/s1d-mode-c-with-edges.png)
+![mode C with the edges over it](pictures/spike-s1/s1d-mode-c-with-edges.png)
 
 **What it shows.** Mode B on its own gives the stone a silhouette and the pool
 a boundary, but the inside of both is flat. Mode C on its own gives the inside
@@ -104,7 +104,7 @@ a texture — the pool is a field of dots, the lit windows are at-signs — and 
 silhouette is gone. Mode C with the edges laid over it has both: the stone is
 a shape with marks in it, and the pool is a pool with a rim.
 
-![the modes of the materials, with the edges](../spikes/glyphize_s1/pictures/s1d-mix-with-edges.png)
+![the modes of the materials, with the edges](pictures/spike-s1/s1d-mix-with-edges.png)
 
 **What it settles.** The three modes are not rivals — they answer three
 different questions. **The ramp answers "how bright is this cell", the edges
@@ -134,7 +134,7 @@ what glows — and a shade pass turns that into light. That is the way the
 engine will do it (§8.3, §8.9), and it is the only way to see what the
 packing of a normal costs.
 
-![the world before the glyphize, with the normal of eight bits](../spikes/glyphize_s1/pictures/s1e-lit-normal8.png)
+![the world before the glyphize, with the normal of eight bits](pictures/spike-s1/s1e-lit-normal8.png)
 
 ### The normal of the G-buffer — the question of §8.3
 
@@ -175,7 +175,7 @@ and the edges have more than enough to work with. The resolution of the
 G-buffer is the scene pass's business — a real game has geometry that needs
 the antialiasing — and not the glyphize's.
 
-![the supersample at one](../spikes/glyphize_s1/pictures/s1e-supersample1.png)
+![the supersample at one](pictures/spike-s1/s1e-supersample1.png)
 
 ### The instrument
 
@@ -188,7 +188,40 @@ made it are one thing.
 
 ### The verdict
 
-<!-- The verdict of the author, after the tuning session. -->
+The author judged the picture of the spike with the window open, and the
+verdict is this:
+
+- **The modes are the mix.** The sky takes the global default — the ramp, it
+  is a smooth gradient and nothing else is needed for it. The grass, the
+  stone, the water and the lit windows are **shape matched**: the grass gets
+  the text-like marks of the reference, the pool its rings, the lit windows
+  their at-signs. The wall is drawn with **its edges**.
+- **The edges are laid over the glyph of the cell**, whichever mode it is in.
+  This is the finding of S1d, and it is the one that matters most: the shape
+  matching fills the inside of a cell and the edges draw its outline, and a
+  picture that reads needs both.
+- **The settings are the ones the spike was built with**: the curve of the
+  brightness 1.0, the threshold of an edge 0.08, the weights of an edge
+  1.0 / 0.35 / 0.6 (the brightness of the cell, the boundary of the
+  material, the step in the depth), and the weights of the match 1.0 / 0.6 /
+  0.8 (the mean, the shape, the edge). The materials that want weights of
+  their own keep them: the grass 1.0 / 0.8 / 0.4, the stone 1.0 / 0.8 / 0.6.
+
+![the picture of the spike](pictures/spike-s1/s1e-verdict.png)
+
+### What the engine should do
+
+- **The mode is a setting of the material** (§9.5), and the global default is
+  the fallback — as the spike has it.
+- **The edge overlay is a switch of its own**, per material or global, and
+  not a mode: the three modes of §9.3 answer three different questions, and
+  the picture needs the answers of more than one of them.
+- **The shape matching needs the descriptors the baker already writes** — the
+  coverage grid of four by eight, the mean, and the direction the coverage
+  grows in. The spike reads them as they are, forty-eight bytes a glyph, and
+  the candidate list of the material is what keeps the cost bounded.
+- **The settings of appendix F are the defaults**: the curve 1.0, the
+  threshold 0.08, the weights 1.0 / 0.6 / 0.8.
 
 ## Still to come
 

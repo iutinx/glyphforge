@@ -60,12 +60,26 @@ the cells that change a frame — with the worst frame beside it.
   a free camera and it jumps less than a whole cell — but it is still a
   trade, and the numbers do not say which of the three *looks* best.
 
+## The verdict
+
+The author judged the window with the camera moving, and the verdict is this:
+
+- **The camera snaps to a quarter of a cell** (`CameraSnap::Quarter`), the
+  hybrid of §7.5. It changes less than a free camera and it jumps less than a
+  whole cell, and the world moves in steps small enough to read as movement.
+- **The hysteresis is 0.15**, the value of appendix F. It does more for the
+  shimmer than the snap does, and it is on by default.
+
+So the default of O16 is the hybrid, and the engine's settings table gets
+`camera_snap: Quarter` and `hysteresis: 0.15`.
+
 ## What it does not settle
 
-- **The verdict of the author**: which of the three the engine takes by
-  default (O16). The window has a key for it (`s`), and the numbers above are
-  the evidence.
 - **The shimmer of the whole picture, not of the cells.** The measure counts
   the cells that change; it does not say how much of the change the eye sees.
   A cell in the sky changing from a dot to a colon is not the same thing as a
   window changing from a block to a bright one.
+- **The shimmer of a moving *world*, not of a moving camera.** The spike pans
+  the camera over a still world; a game where the world moves under a still
+  camera has the same problem and the same answers, but they are worth
+  measuring when the world moves.
