@@ -1083,6 +1083,17 @@ dependencies = [
 [[package]]
 name = "gf_input"
 version = "0.1.0"
+dependencies = [
+ "gf_assets",
+ "gf_core",
+ "gf_platform",
+ "gf_sim",
+ "proptest",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "gf_net"
@@ -1094,6 +1105,7 @@ version = "0.1.0"
 dependencies = [
  "directories",
  "raw-window-handle",
+ "serde",
  "thiserror 2.0.21",
  "tracing",
  "winit",

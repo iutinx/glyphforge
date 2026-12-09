@@ -21,7 +21,7 @@
 //!   the game runs.
 //! - [`context`] is the stack of the contexts. The one on the top is in
 //!   charge, and it can stop the ones below it from seeing the events.
-//! - The mapper turns the raw events into the frame of a tick.
+//! - [`mapper`] turns the raw events into the frame of a tick.
 //!
 //! The gamepad half waits for `gf_platform` to poll one: the raw events
 //! of a stick are not here yet, and the bindings file has a place for
@@ -30,9 +30,11 @@
 pub mod actions;
 pub mod bindings;
 pub mod context;
+pub mod mapper;
 
 pub use actions::{Action, ActionKind, ActionMap};
 pub use bindings::{BINDINGS_FILE_VERSION, Binding, Bindings, BindingsLoader, Context};
 pub use context::ContextStack;
+pub use mapper::Actions;
 
 pub use gf_sim::input::ActionFrame;
