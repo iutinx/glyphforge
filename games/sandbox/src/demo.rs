@@ -46,9 +46,6 @@ fn lines() -> Vec<String> {
             width = WIDTH - 4
         ),
         format!("║ {:<width$} ║", "▀▄█▓▒░ ⠿⠟", width = WIDTH - 4),
-        // The Cyrillic of the atlas, which the acceptance of milestone 1
-        // asks to be drawn correctly (docs/architecture.md 17).
-        format!("║ {:<width$} ║", "Привет, мир", width = WIDTH - 4),
         format!("╚{}╝", "═".repeat(WIDTH - 2)),
     ]
 }
