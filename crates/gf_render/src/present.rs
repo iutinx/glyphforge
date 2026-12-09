@@ -13,10 +13,10 @@ use gf_gpu::{FrameTimer, GpuContext, Inputs, PipelineCache, ShaderLibrary};
 use wgpu::{
     BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
     ColorTargetState, CommandEncoder, Device, FragmentState, MipmapFilterMode, MultisampleState,
-    PipelineCompilationOptions, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPassTimestampWrites, RenderPipeline, RenderPipelineDescriptor, Sampler,
-    SamplerBindingType, ShaderModuleDescriptor, ShaderStages, TextureFormat, TextureSampleType,
-    TextureView, TextureViewDimension, VertexState,
+    PipelineCompilationOptions, PrimitiveState, RenderPass, RenderPassColorAttachment,
+    RenderPassDescriptor, RenderPassTimestampWrites, RenderPipeline, RenderPipelineDescriptor,
+    Sampler, SamplerBindingType, ShaderModuleDescriptor, ShaderStages, TextureFormat,
+    TextureSampleType, TextureView, TextureViewDimension, VertexState,
 };
 
 use crate::error::RenderError;
@@ -28,6 +28,26 @@ pub const SHADER_NAME: &str = "present";
 
 /// The body of the pass, without the cell struct.
 const PASS_BODY: &str = include_str!("shaders/present.wgsl");
+
+/// The blending of a layer that is drawn over another one.
+///
+/// The colour of the cell comes from the alpha of its background, and
+/// the alpha of the cell is the alpha of its background: a cell that is
+/// not there lets the world show through.
+fn blend() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::SrcAlpha,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
 
 /// The source of the present pass.
 ///
@@ -64,6 +84,8 @@ pub struct PresentPass {
 struct PresentKey {
     /// The format the pipeline draws into.
     format: String,
+    /// Whether the layer is drawn over another one.
+    blended: bool,
 }
 
 impl PresentPass {
@@ -162,6 +184,37 @@ impl PresentPass {
     /// Returns an error when the shader is missing or the pipeline cannot
     /// be built.
     pub fn pipeline(&mut self, format: TextureFormat) -> Result<&RenderPipeline, RenderError> {
+        self.pipeline_for(format, false)
+    }
+
+    /// The pipeline of a layer that is drawn over another one.
+    ///
+    /// The UI layer is drawn over the world (architecture.md 12), and it
+    /// blends: the cells that are not there let the world show through,
+    /// and the backplates of the panel do not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shader is missing or the pipeline cannot
+    /// be built.
+    pub fn blended_pipeline(
+        &mut self,
+        format: TextureFormat,
+    ) -> Result<&RenderPipeline, RenderError> {
+        self.pipeline_for(format, true)
+    }
+
+    /// The pipeline of the pass, with or without the blending.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shader is missing or the pipeline cannot
+    /// be built.
+    fn pipeline_for(
+        &mut self,
+        format: TextureFormat,
+        blended: bool,
+    ) -> Result<&RenderPipeline, RenderError> {
         let source = self
             .library
             .get(SHADER_NAME)
@@ -185,10 +238,12 @@ impl PresentPass {
 
         let key = PresentKey {
             format: format!("{format:?}"),
+            blended,
         };
         let inputs = Inputs::empty()
             .with_bytes(shader_source().as_bytes())
-            .with_bytes(format!("{format:?}").as_bytes());
+            .with_bytes(format!("{format:?}").as_bytes())
+            .with_bytes(&[u8::from(blended)]);
 
         self.cache
             .get_or_build(key, inputs, || -> Result<RenderPipeline, RenderError> {
@@ -209,7 +264,7 @@ impl PresentPass {
                             compilation_options: PipelineCompilationOptions::default(),
                             targets: &[Some(ColorTargetState {
                                 format,
-                                blend: None,
+                                blend: blended.then_some(blend()),
                                 write_mask: wgpu::ColorWrites::ALL,
                             })],
                         }),
@@ -223,6 +278,70 @@ impl PresentPass {
             .map_err(|failure| RenderError::Pipeline {
                 message: failure.error.clone(),
             })
+    }
+
+    /// Draws several layers into a target, and submits the work.
+    ///
+    /// The first layer is the world, and the ones after it are drawn over
+    /// it: the UI layer, and whatever else is on the screen
+    /// (architecture.md 12). The layers blend, so the cells of the UI
+    /// that are not there let the world show through.
+    ///
+    /// The layers may have cell sizes of their own: each one brings its
+    /// own grid, and the pass draws them all.
+    ///
+    /// The `part` is the one the frame profiler measures the pass with,
+    /// when there is a timer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pipeline cannot be built.
+    pub fn draw_layers(
+        &mut self,
+        context: &GpuContext,
+        target: &TextureView,
+        layers: &[&Layer],
+        format: TextureFormat,
+        timer: Option<&FrameTimer>,
+        part: u32,
+    ) -> Result<(), RenderError> {
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some(SHADER_NAME),
+                });
+
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some(SHADER_NAME),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: timer.and_then(|timer| timer.writes(part)),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            for (index, layer) in layers.iter().enumerate() {
+                let pipeline = if index == 0 {
+                    self.pipeline(format)?
+                } else {
+                    self.blended_pipeline(format)?
+                };
+                layer.draw_in(&mut pass, pipeline);
+            }
+        }
+
+        context.queue().submit([encoder.finish()]);
+        Ok(())
     }
 
     /// Draws a layer into a target, and submits the work.
@@ -412,6 +531,16 @@ impl Layer {
             multiview_mask: None,
         });
 
+        self.draw_in(&mut pass, pipeline);
+    }
+
+    /// Draws the layer into a pass that is already open.
+    ///
+    /// The pass is the one of the frame, and the layer is one of the
+    /// layers of it: the world, the UI, and whatever else is on the
+    /// screen (architecture.md 12). The cells that are not there let the
+    /// layer below show through, so the pass blends.
+    pub fn draw_in(&self, pass: &mut RenderPass<'_>, pipeline: &RenderPipeline) {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         // One oversized triangle: three vertices cover the window.

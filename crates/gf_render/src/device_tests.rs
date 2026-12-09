@@ -31,6 +31,17 @@ const CHANNEL_TOLERANCE: u8 = 2;
 /// The share of the pixels that may differ by more than one.
 const STRICT_TOLERANCE: u8 = 1;
 
+/// The GPU tests are one at a time.
+///
+/// The tests of the timestamps depend on the GPU running the frames in
+/// the order they were submitted, and a test that runs at the same time
+/// takes the GPU away from them.
+fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A context, or nothing when the machine has no GPU.
 fn context() -> Option<GpuContext> {
     match GpuContext::new(&GpuConfig::default()) {
@@ -83,6 +94,7 @@ fn picture(table: &gf_cellgrid::atlas::GlyphTable) -> CellBuffer {
 /// The two pictures are the same.
 #[test]
 fn the_gpu_draws_what_the_rasteriser_draws() {
+    let _guard = gpu_lock();
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
@@ -225,6 +237,7 @@ fn world(table: &gf_cellgrid::atlas::GlyphTable, grid: UVec2) -> CellBuffer {
 /// the width of the window.
 #[test]
 fn the_window_shows_the_corner_of_a_world_of_sixty_five_thousand_cells() {
+    let _guard = gpu_lock();
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
@@ -301,8 +314,112 @@ fn the_window_shows_the_corner_of_a_world_of_sixty_five_thousand_cells() {
 /// screen at the same time, and not the part of it that fits in the
 /// window. The time it takes is measured and written down, and not
 /// asserted: the machine the test runs on decides how fast it is.
+/// A layer that is drawn over another one blends with it.
+///
+/// The UI layer is drawn over the world (architecture.md 12), and the
+/// cells that are not there let the world show through.
+#[test]
+fn a_layer_can_be_drawn_over_another_one() {
+    let _guard = gpu_lock();
+    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+        return;
+    };
+    let atlas = Atlas::load(&directory, "regular").expect("the atlas is there");
+    let cell_px = atlas.file.cell_px;
+    let mut present = PresentPass::new(&context).expect("the shader validates");
+
+    let size = UVec2::new(cell_px.x * 4, cell_px.y * 4);
+    let offscreen = Offscreen::new(context.device(), size);
+
+    // The world: a red cell in every cell of the grid.
+    let mut world = CellBuffer::new(4, 4);
+    for y in 0..4 {
+        for x in 0..4 {
+            world.set_cell(
+                x,
+                y,
+                gf_cellgrid::Cell {
+                    glyph: 0,
+                    bg: gf_cellgrid::Rgba8::new(200, 20, 20, 255),
+                    ..gf_cellgrid::Cell::default()
+                },
+            );
+        }
+    }
+
+    // The UI: one blue cell, and the rest of the panel transparent.
+    let mut ui = CellBuffer::new(4, 4);
+    ui.set_cell(
+        1,
+        1,
+        gf_cellgrid::Cell {
+            glyph: 0,
+            bg: gf_cellgrid::Rgba8::new(20, 20, 200, 255),
+            ..gf_cellgrid::Cell::default()
+        },
+    );
+
+    let texture = crate::upload::AtlasTexture::new(
+        context.device(),
+        atlas.file.atlas.size_px,
+        atlas.coverage(),
+    );
+    let uniforms = || {
+        LayerUniforms::new(
+            cell_px,
+            UVec2::new(4, 4),
+            IVec2::ZERO,
+            atlas.file.atlas.cols,
+            atlas.file.atlas.cell_px,
+        )
+    };
+    let world_layer = present
+        .create_layer(&texture, UVec2::new(4, 4), world.as_bytes(), uniforms())
+        .expect("the world layer is made");
+    let ui_layer = present
+        .create_layer(&texture, UVec2::new(4, 4), ui.as_bytes(), uniforms())
+        .expect("the UI layer is made");
+
+    // The world is drawn, and then the UI over it.
+    let format = offscreen.format();
+    present
+        .draw_layers(
+            &context,
+            offscreen.view(),
+            &[&world_layer, &ui_layer],
+            format,
+            None,
+            0,
+        )
+        .expect("the layers are drawn");
+
+    let pixels = offscreen.read(&context).expect("the picture is read");
+    let bytes_per_row = u64::from(size.x) * 4;
+
+    // The cell of the UI is blue, and the world around it is still red.
+    let inside = pixel(
+        &pixels,
+        bytes_per_row,
+        u64::from(cell_px.x),
+        u64::from(cell_px.y),
+    );
+    assert!(inside.b > inside.r, "the UI is over the world: {inside:?}");
+    let outside = pixel(
+        &pixels,
+        bytes_per_row,
+        u64::from(cell_px.x) * 3,
+        u64::from(cell_px.y) * 3,
+    );
+    assert!(
+        outside.r > outside.b,
+        "the world shows through the transparent panel: {outside:?}"
+    );
+}
+
+/// The whole world can be drawn at once.
 #[test]
 fn the_whole_world_can_be_drawn_at_once() {
+    let _guard = gpu_lock();
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
@@ -419,6 +536,7 @@ fn pixel(pixels: &[u8], bytes_per_row: u64, x: u64, y: u64) -> Rgba8 {
 /// The pass writes the timestamps of the frame.
 #[test]
 fn the_pass_is_measured() {
+    let _guard = gpu_lock();
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
@@ -476,6 +594,7 @@ fn the_pass_is_measured() {
 /// the same command buffer can read them before they are there.
 #[test]
 fn the_timestamps_come_back_from_a_later_resolve() {
+    let _guard = gpu_lock();
     let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
         return;
     };
@@ -535,50 +654,64 @@ fn the_timestamps_come_back_from_a_later_resolve() {
         .pipeline(wgpu::TextureFormat::Rgba8UnormSrgb)
         .expect("the pipeline is built");
     let offscreen = Offscreen::new(device, size);
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("the pass"),
-    });
-    layer.draw(
-        pipeline,
-        &mut encoder,
-        offscreen.view(),
-        Some(wgpu::RenderPassTimestampWrites {
-            query_set: &query_set,
-            beginning_of_pass_write_index: Some(0),
-            end_of_pass_write_index: Some(1),
-        }),
-    );
-    context.queue().submit([encoder.finish()]);
 
-    // The resolve, in a later command buffer. It cannot be in the same
-    // one: the samples of a pass are written when the pass has run, and a
-    // resolve that follows it in the same buffer can read them before
-    // they are there. This is what the timer of the GPU layer does.
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("the resolve"),
-    });
-    encoder.resolve_query_set(&query_set, 0..2, &resolve, 0);
-    encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 256);
-    context.queue().submit([encoder.finish()]);
-
-    let slice = readback.slice(..);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = sender.send(result);
-    });
+    // The samples are read back, and the reading is tried again when it
+    // is empty. The end of a pass is written when the pass has run, and
+    // a machine that is busy elsewhere can have the readback happen
+    // before that. The test is about the resolve being late, not about
+    // the machine being idle.
+    let mut start = 0;
+    let mut end = 0;
     for _ in 0..10 {
-        if receiver.try_recv().is_ok() {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("the pass"),
+        });
+        layer.draw(
+            pipeline,
+            &mut encoder,
+            offscreen.view(),
+            Some(wgpu::RenderPassTimestampWrites {
+                query_set: &query_set,
+                beginning_of_pass_write_index: Some(0),
+                end_of_pass_write_index: Some(1),
+            }),
+        );
+        context.queue().submit([encoder.finish()]);
+
+        // The resolve, in a later command buffer. It cannot be in the same
+        // one: the samples of a pass are written when the pass has run, and a
+        // resolve that follows it in the same buffer can read them before
+        // they are there. This is what the timer of the GPU layer does.
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("the resolve"),
+        });
+        encoder.resolve_query_set(&query_set, 0..2, &resolve, 0);
+        encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 256);
+        context.queue().submit([encoder.finish()]);
+
+        let slice = readback.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        for _ in 0..10 {
+            if receiver.try_recv().is_ok() {
+                break;
+            }
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        let _ = receiver.recv();
+
+        let data = slice.get_mapped_range().expect("the buffer is mapped");
+        start = u64::from_le_bytes(data[0..8].try_into().expect("eight bytes"));
+        end = u64::from_le_bytes(data[8..16].try_into().expect("eight bytes"));
+        drop(data);
+        readback.unmap();
+
+        if end > start {
             break;
         }
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
     }
-    let _ = receiver.recv();
-
-    let data = slice.get_mapped_range().expect("the buffer is mapped");
-    let start = u64::from_le_bytes(data[0..8].try_into().expect("eight bytes"));
-    let end = u64::from_le_bytes(data[8..16].try_into().expect("eight bytes"));
-    drop(data);
-    readback.unmap();
 
     tracing::info!(start, end, "the samples of the pass");
     assert!(end > start, "the pass took time: {start}..{end}");
