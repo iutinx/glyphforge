@@ -1,0 +1,1077 @@
+//! The scene pass: the world drawn into the G-buffer.
+//!
+//! The pass draws the tile layers of the extract into the four targets
+//! of the G-buffer in one go (docs/architecture.md 8.1, 8.3): a tile is
+//! a parallelogram on the screen — the projection of its ground square —
+//! and every pixel of it takes the colour, the normal, the depth and the
+//! material of the tile.
+//!
+//! The work is shared this way: the **extract** hands the layers over,
+//! whole; the **CPU side** of this pass projects every tile of them with
+//! the camera of the extract, leaves the ones that are off the picture
+//! out, and packs what is left into instances; the **GPU side** expands
+//! each instance into its two triangles and writes the four targets. The
+//! order of the drawing is the painter's one: the far tiles are drawn
+//! first, and what they hold on the screen the near ones overwrite, so
+//! no depth buffer is needed (docs/architecture.md 8.3).
+//!
+//! A tile of a layer is one unit of the world wide and deep. The tile at
+//! `x` and `y` of a layer stands `x` units to the right and `y` units
+//! ahead of where the layer stands, and as high above the ground as the
+//! layer is, plus what the tileset says about the tile itself. Tile zero
+//! draws nothing.
+//!
+//! The instances are 44 bytes, and the shader mirrors the layout the
+//! Rust side defines. The offsets are checked by the tests, the way the
+//! layer uniforms are (docs/architecture.md 8.4).
+
+use std::num::NonZeroU64;
+
+use gf_core::fixed::{SUB, Vec2Fx};
+use gf_core::glam::UVec2;
+use gf_gpu::{FrameTimer, GpuContext, Inputs, PipelineCache, ShaderLibrary};
+use gf_world::projection::Projection25;
+use wgpu::{
+    BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
+    ColorTargetState, Device, FragmentState, LoadOp, MultisampleState, PipelineCompilationOptions,
+    PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
+    RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderStages, StoreOp, VertexBufferLayout,
+    VertexFormat, VertexState, VertexStepMode,
+};
+
+use crate::error::RenderError;
+use crate::extract::{ExtractedCamera, ExtractedTileLayer, RenderWorld, the_picture};
+use crate::gbuffer::GBuffer;
+use crate::tileset::{TileDef, Tilesets};
+
+/// The name the scene shader is known by.
+pub const SCENE_SHADER_NAME: &str = "scene";
+
+/// The body of the pass.
+const PASS_BODY: &str = include_str!("shaders/scene.wgsl");
+
+/// The size of one instance, in bytes.
+pub const INSTANCE_SIZE: u64 = 44;
+
+/// Where the fields of an instance are, in bytes.
+const ORIGIN_OFFSET: u64 = 0;
+const EDGE_X_OFFSET: u64 = 8;
+const EDGE_Y_OFFSET: u64 = 16;
+const DEPTH_OFFSET: u64 = 24;
+const DEPTH_V_OFFSET: u64 = 28;
+const ALBEDO_OFFSET: u64 = 32;
+const NORMAL_OFFSET: u64 = 36;
+const MATERIAL_OFFSET: u64 = 40;
+
+/// One tile of the picture, as the GPU draws it.
+///
+/// The quad is a parallelogram: where it starts, and the two edges of it,
+/// in the space of the projection — the camera's own ground point is the
+/// origin, and the world ahead of it is up the screen, which is the
+/// negative y of the projection (docs/architecture.md 7.1). How a point
+/// of that space lands in the picture is the shader's business, from the
+/// size of the picture in the uniforms. The depth is the one of the
+/// starting corner, and `depth_v` is how much deeper the far edge of it
+/// is, which the GPU interpolates over the tile. The colours are packed
+/// the way the cells are: red in the low byte.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct TileInstance {
+    /// Where the near corner of the tile lands, in the projection.
+    pub origin: [f32; 2],
+    /// Where the tile's right edge goes.
+    pub edge_x: [f32; 2],
+    /// Where the tile's forward edge goes.
+    pub edge_y: [f32; 2],
+    /// How far away the near corner is.
+    pub depth: f32,
+    /// How much deeper the far edge is.
+    pub depth_v: f32,
+    /// The colour of the surface, packed sRGB.
+    pub albedo: u32,
+    /// The normal of the surface, encoded.
+    pub normal: u32,
+    /// Which material the surface is.
+    pub material: u32,
+}
+
+/// The uniforms of the pass: how big the picture is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct SceneUniforms {
+    /// The size of the picture, in pixels.
+    pub size: [f32; 2],
+    /// Padding, so that the struct is a whole number of sixteen bytes.
+    pub padding: [f32; 2],
+}
+
+impl SceneUniforms {
+    /// The uniforms of a picture.
+    #[must_use]
+    pub fn new(size: UVec2) -> Self {
+        Self {
+            size: [as_f32(i64::from(size.x)), as_f32(i64::from(size.y))],
+            padding: [0.0; 2],
+        }
+    }
+}
+
+/// The picture of one frame, as the scene pass draws it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneFrame {
+    /// The tiles, far ones first.
+    pub instances: Vec<TileInstance>,
+}
+
+/// Builds the picture from the extract, for the scene pass to draw.
+///
+/// The viewport is how many pixels the picture is, when there is one:
+/// the tiles that are off it are left out. A tile whose tileset is not
+/// loaded, or whose tile the tileset does not have, is left out too, and
+/// the store says so once, not every frame.
+///
+/// The instances are in the space of the projection, where the camera's
+/// own ground point is the origin: how they land in the picture is the
+/// shader's business, from the size of it in the uniforms.
+#[must_use]
+pub fn build_scene(
+    render: &RenderWorld,
+    viewport: Option<(u32, u32)>,
+    tilesets: &mut Tilesets,
+) -> SceneFrame {
+    let camera = render.camera.unwrap_or_default();
+    let projection = camera.projection;
+    let picture = viewport
+        .map(|(width, height)| the_picture(as_f32(i64::from(width)), as_f32(i64::from(height))));
+
+    let mut instances: Vec<TileInstance> = Vec::new();
+    // The things that are not there are said once, after the work: the
+    // store is borrowed while the tiles are read, and the warnings are
+    // the store's to give.
+    let mut missing: Vec<gf_assets::AssetId> = Vec::new();
+    let mut unknown: Vec<(gf_assets::AssetId, u32)> = Vec::new();
+    for layer in &render.tile_layers {
+        let Some(tileset) = tilesets.get(layer.tileset) else {
+            missing.push(layer.tileset);
+            continue;
+        };
+        let columns = usize::try_from(layer.columns).unwrap_or(0);
+        if columns == 0 {
+            continue;
+        }
+        let rows = layer.rows();
+
+        for y in 0..rows {
+            for x in 0..columns {
+                let Some(id) =
+                    layer.tile_at(u32::try_from(x).unwrap_or(0), u32::try_from(y).unwrap_or(0))
+                else {
+                    continue;
+                };
+                if id == 0 {
+                    continue;
+                }
+                let Some(def) = tileset.tile(id) else {
+                    unknown.push((layer.tileset, id));
+                    continue;
+                };
+                if let Some(picture) = &picture {
+                    let near = place(layer, x, y);
+                    let height = height_of(layer, def);
+                    let reached = projection.screen_box_at(
+                        near,
+                        height,
+                        corner_ahead_of(near),
+                        height,
+                        camera.position,
+                        camera.height,
+                        camera.zoom,
+                    );
+                    if !reached.overlaps(picture) {
+                        continue;
+                    }
+                }
+                instances.push(instance_of(&camera, layer, x, y, def));
+            }
+        }
+    }
+
+    // The far ones are drawn first, so that the near ones overwrite
+    // them. Ties keep the order they were built in: the layers in the
+    // order of their identities, the tiles of a layer row by row — which
+    // is the same on every machine. A stable sort keeps it that way.
+    instances.sort_by(|one, other| other.depth.total_cmp(&one.depth));
+
+    for id in missing {
+        tilesets.warn_missing(id);
+    }
+    for (id, tile) in unknown {
+        tilesets.warn_tile(id, tile);
+    }
+
+    SceneFrame { instances }
+}
+
+/// The projection the camera draws with.
+fn projection_of(camera: &ExtractedCamera) -> Projection25 {
+    camera.projection
+}
+
+/// Where the tile at `x` and `y` of a layer stands, on the ground.
+fn place(layer: &ExtractedTileLayer, x: usize, y: usize) -> Vec2Fx {
+    Vec2Fx::new(stepped(layer.position.x, x), stepped(layer.position.y, y))
+}
+
+/// A position that is `steps` whole units along an axis.
+fn stepped(base: i32, steps: usize) -> i32 {
+    let moved = i64::from(base) + i64::try_from(steps).unwrap_or(0) * i64::from(SUB);
+    i32::try_from(moved).unwrap_or(if moved > 0 { i32::MAX } else { i32::MIN })
+}
+
+/// The far corner of a tile's ground square, from its near corner.
+fn corner_ahead_of(near: Vec2Fx) -> Vec2Fx {
+    Vec2Fx::new(near.x.saturating_add(SUB), near.y.saturating_add(SUB))
+}
+
+/// How high a tile sits: where its layer is, plus what it says itself.
+fn height_of(layer: &ExtractedTileLayer, def: &TileDef) -> i32 {
+    layer.height.saturating_add(def.height)
+}
+
+/// The instance of one tile.
+///
+/// The quad is in the space of the projection: the near corner is where
+/// the tile's near ground corner lands, and the two edges are where its
+/// right edge and its forward edge go, from that corner. How the corner
+/// lands in the picture is the shader's business.
+fn instance_of(
+    camera: &ExtractedCamera,
+    layer: &ExtractedTileLayer,
+    x: usize,
+    y: usize,
+    def: &TileDef,
+) -> TileInstance {
+    let projection = projection_of(camera);
+    let near = place(layer, x, y);
+    let right = Vec2Fx::new(near.x.saturating_add(SUB), near.y);
+    let ahead = Vec2Fx::new(near.x, near.y.saturating_add(SUB));
+    let height = height_of(layer, def);
+
+    let p0 = projection.project_at(near, height, camera.position, camera.height, camera.zoom);
+    let p1 = projection.project_at(right, height, camera.position, camera.height, camera.zoom);
+    let p2 = projection.project_at(ahead, height, camera.position, camera.height, camera.zoom);
+
+    TileInstance {
+        origin: [p0.x, p0.y],
+        edge_x: [p1.x - p0.x, p1.y - p0.y],
+        edge_y: [p2.x - p0.x, p2.y - p0.y],
+        depth: p0.depth,
+        depth_v: p2.depth - p0.depth,
+        albedo: def.albedo.pack(),
+        normal: def.normal.encode(),
+        material: u32::from(def.material),
+    }
+}
+
+/// The source of the scene shader.
+#[must_use]
+pub fn shader_source() -> &'static str {
+    PASS_BODY
+}
+
+/// The key a pipeline is cached under: the four formats it writes into.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SceneKey {
+    albedo: String,
+    normal: String,
+    depth: String,
+    material: String,
+}
+
+/// The pass that draws the tiles of the world into the G-buffer.
+///
+/// The shader is validated when the pass is made, and the pipeline is
+/// built the first time it draws and kept for the next time
+/// (docs/architecture.md 8.9).
+pub struct ScenePass {
+    device: Device,
+    library: ShaderLibrary,
+    cache: PipelineCache<SceneKey, RenderPipeline>,
+    layout: BindGroupLayout,
+    bind_group: BindGroup,
+    uniforms: Buffer,
+    instances: Buffer,
+    instance_capacity: u64,
+}
+
+impl ScenePass {
+    /// Creates the pass and validates its shader.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shader does not validate.
+    pub fn new(context: &GpuContext) -> Result<Self, RenderError> {
+        let mut library = ShaderLibrary::new();
+        library
+            .update(SCENE_SHADER_NAME, PASS_BODY, context.shader_caps())
+            .map_err(|error| RenderError::Shader {
+                name: error.name().to_owned(),
+                message: error.message().to_owned(),
+            })?;
+
+        let device = context.device().clone();
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(SCENE_SHADER_NAME),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: NonZeroU64::new(16),
+                },
+                count: None,
+            }],
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene uniforms"),
+            size: 16,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(SCENE_SHADER_NAME),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
+        });
+        let instances = Self::empty_instances(&device);
+
+        Ok(Self {
+            device,
+            library,
+            cache: PipelineCache::new(),
+            layout,
+            bind_group,
+            uniforms,
+            instances,
+            instance_capacity: 0,
+        })
+    }
+
+    /// A buffer to hold instances in, before the first one is uploaded.
+    fn empty_instances(device: &Device) -> Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene instances"),
+            size: INSTANCE_SIZE,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// The pipeline for the formats of a G-buffer, built when needed.
+    ///
+    /// The parts of the pass the pipeline is built from are handed over
+    /// one by one, so that the draw that asks for it can use the other
+    /// parts of the pass while the pipeline is out of the cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shader is missing or the pipeline
+    /// cannot be built.
+    fn pipeline<'p>(
+        device: &Device,
+        library: &ShaderLibrary,
+        layout: &BindGroupLayout,
+        cache: &'p mut PipelineCache<SceneKey, RenderPipeline>,
+    ) -> Result<&'p RenderPipeline, RenderError> {
+        let source = library
+            .get(SCENE_SHADER_NAME)
+            .ok_or_else(|| RenderError::MissingShader {
+                name: SCENE_SHADER_NAME.to_owned(),
+            })?
+            .source();
+
+        let module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some(SCENE_SHADER_NAME),
+            source,
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(SCENE_SHADER_NAME),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+
+        let key = SceneKey {
+            albedo: format!("{:?}", crate::gbuffer::ALBEDO_FORMAT),
+            normal: format!("{:?}", crate::gbuffer::NORMAL_FORMAT),
+            depth: format!("{:?}", crate::gbuffer::DEPTH_FORMAT),
+            material: format!("{:?}", crate::gbuffer::MATERIAL_FORMAT),
+        };
+        let inputs = Inputs::empty()
+            .with_bytes(PASS_BODY.as_bytes())
+            .with_bytes(key.albedo.as_bytes())
+            .with_bytes(key.normal.as_bytes())
+            .with_bytes(key.depth.as_bytes())
+            .with_bytes(key.material.as_bytes());
+
+        cache
+            .get_or_build(key, inputs, || -> Result<RenderPipeline, RenderError> {
+                Ok(device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: Some(SCENE_SHADER_NAME),
+                    layout: Some(&pipeline_layout),
+                    vertex: VertexState {
+                        module: &module,
+                        entry_point: Some("vs_main"),
+                        compilation_options: PipelineCompilationOptions::default(),
+                        buffers: &[Some(instance_layout())],
+                    },
+                    fragment: Some(FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_main"),
+                        compilation_options: PipelineCompilationOptions::default(),
+                        targets: &gbuffer_targets(),
+                    }),
+                    primitive: PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                }))
+            })
+            .map_err(|failure| RenderError::Pipeline {
+                message: failure.error.clone(),
+            })
+    }
+
+    /// Draws the picture into the G-buffer, and submits the work.
+    ///
+    /// The four targets are cleared first, so that what a frame before
+    /// drew does not show through where this frame draws nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pipeline cannot be built.
+    pub fn draw(
+        &mut self,
+        context: &GpuContext,
+        gbuffer: &GBuffer,
+        frame: &SceneFrame,
+        timer: Option<&FrameTimer>,
+        part: u32,
+    ) -> Result<(), RenderError> {
+        let pipeline = Self::pipeline(&self.device, &self.library, &self.layout, &mut self.cache)?;
+
+        let uniforms = SceneUniforms::new(gbuffer.size());
+        context
+            .queue()
+            .write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+
+        let bytes = bytemuck::cast_slice(frame.instances.as_slice());
+        Self::upload_instances(
+            &self.device,
+            &mut self.instances,
+            &mut self.instance_capacity,
+            context.queue(),
+            bytes,
+        );
+
+        let count = u32::try_from(frame.instances.len()).unwrap_or(u32::MAX);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(SCENE_SHADER_NAME),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some(SCENE_SHADER_NAME),
+                color_attachments: &[
+                    Some(RenderPassColorAttachment {
+                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Albedo),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: LoadOp::Clear(Color::TRANSPARENT),
+                            store: StoreOp::Store,
+                        },
+                    }),
+                    Some(RenderPassColorAttachment {
+                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Normal),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            // What the world does not draw is flat
+                            // ground: the encoded face-up normal.
+                            load: LoadOp::Clear(Color {
+                                r: 0.5,
+                                g: 0.5,
+                                b: 1.0,
+                                a: 0.0,
+                            }),
+                            store: StoreOp::Store,
+                        },
+                    }),
+                    Some(RenderPassColorAttachment {
+                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Depth),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: LoadOp::Clear(Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: StoreOp::Store,
+                        },
+                    }),
+                    Some(RenderPassColorAttachment {
+                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Material),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: LoadOp::Clear(Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: StoreOp::Store,
+                        },
+                    }),
+                ],
+                depth_stencil_attachment: None,
+                timestamp_writes: timer.and_then(|timer| timer.writes(part)),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            if !frame.instances.is_empty() {
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+            }
+            // Two triangles of a quad: six vertices an instance.
+            pass.draw(0..6, 0..count);
+        }
+
+        context.queue().submit([encoder.finish()]);
+        Ok(())
+    }
+
+    /// Makes room for the instances of a frame, and uploads them.
+    ///
+    /// The buffer grows and is not shrunk: a scene does not get smaller
+    /// for long.
+    fn upload_instances(
+        device: &Device,
+        instances: &mut Buffer,
+        capacity: &mut u64,
+        queue: &wgpu::Queue,
+        bytes: &[u8],
+    ) {
+        let wanted = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if wanted > *capacity {
+            let wanted_capacity = wanted.max(4096);
+            *instances = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scene instances"),
+                size: wanted_capacity,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            *capacity = wanted_capacity;
+        }
+        if !bytes.is_empty() {
+            queue.write_buffer(instances, 0, bytes);
+        }
+    }
+}
+
+/// A whole number, as the float of the picture.
+fn as_f32(value: i64) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    {
+        value as f32
+    }
+}
+
+/// The layout of the instances, as the vertex stage reads them.
+fn instance_layout() -> VertexBufferLayout<'static> {
+    VertexBufferLayout {
+        array_stride: INSTANCE_SIZE,
+        step_mode: VertexStepMode::Instance,
+        attributes: &[
+            wgpu::VertexAttribute {
+                format: VertexFormat::Float32x2,
+                offset: ORIGIN_OFFSET,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Float32x2,
+                offset: EDGE_X_OFFSET,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Float32x2,
+                offset: EDGE_Y_OFFSET,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Float32,
+                offset: DEPTH_OFFSET,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Float32,
+                offset: DEPTH_V_OFFSET,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint32,
+                offset: ALBEDO_OFFSET,
+                shader_location: 5,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint32,
+                offset: NORMAL_OFFSET,
+                shader_location: 6,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint32,
+                offset: MATERIAL_OFFSET,
+                shader_location: 7,
+            },
+        ],
+    }
+}
+
+/// The four targets of the G-buffer, as the fragment stage writes them.
+fn gbuffer_targets() -> [Option<ColorTargetState>; 4] {
+    [
+        Some(ColorTargetState {
+            format: crate::gbuffer::ALBEDO_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(ColorTargetState {
+            format: crate::gbuffer::NORMAL_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(ColorTargetState {
+            format: crate::gbuffer::DEPTH_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(ColorTargetState {
+            format: crate::gbuffer::MATERIAL_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gf_assets::AssetId;
+    use gf_cellgrid::color::Rgba8;
+    use gf_core::ids::SimId;
+    use gf_world::projection::Projection25;
+
+    use crate::extract::{ExtractedTileLayer, RenderWorld};
+    use crate::tileset::{TileDef, TilesetAsset, TilesetFile};
+
+    /// A camera at the origin, on the ground, not zoomed, with the
+    /// oblique projection.
+    fn camera() -> ExtractedCamera {
+        ExtractedCamera {
+            position: Vec2Fx::ZERO,
+            height: 0,
+            zoom: 1.0,
+            projection: Projection25::oblique(),
+        }
+    }
+
+    /// A camera that stands where the position says.
+    fn camera_at(x: i32, y: i32, zoom: f32) -> ExtractedCamera {
+        ExtractedCamera {
+            position: Vec2Fx::new(x, y),
+            height: 0,
+            zoom,
+            projection: Projection25::oblique(),
+        }
+    }
+
+    /// A tile of a colour, on the ground, of no material.
+    fn tile(albedo: Rgba8) -> TileDef {
+        TileDef {
+            albedo,
+            ..TileDef::default()
+        }
+    }
+
+    /// A store with one tileset in it, of three tiles: green, grey and
+    /// one raised a unit; and the identity the tileset is under.
+    fn store() -> (Tilesets, AssetId) {
+        let id = AssetId::new();
+        let mut store = Tilesets::new();
+        store.insert(
+            id,
+            TilesetAsset {
+                file: TilesetFile {
+                    version: 1,
+                    tiles: vec![
+                        tile(Rgba8::BLACK),
+                        tile(Rgba8::new(86, 125, 70, 255)),
+                        tile(Rgba8::new(120, 120, 128, 255)),
+                        TileDef {
+                            albedo: Rgba8::new(90, 70, 55, 255),
+                            material: 5,
+                            height: 256,
+                            ..TileDef::default()
+                        },
+                    ],
+                },
+            },
+        );
+        (store, id)
+    }
+
+    /// A layer of tiles of ids, at a place and a height.
+    fn layer(
+        id: u64,
+        tileset: AssetId,
+        x: i32,
+        y: i32,
+        height: i32,
+        columns: u32,
+        tiles: Vec<u32>,
+    ) -> ExtractedTileLayer {
+        ExtractedTileLayer {
+            identity: SimId::new(id),
+            position: Vec2Fx::new(x, y),
+            tileset,
+            tiles,
+            columns,
+            height,
+        }
+    }
+
+    #[test]
+    fn an_instance_is_the_size_the_shader_expects() {
+        use std::mem::offset_of;
+
+        assert_eq!(
+            size_of::<TileInstance>(),
+            usize::try_from(INSTANCE_SIZE).unwrap_or(0)
+        );
+        assert_eq!(INSTANCE_SIZE % 4, 0, "the vertex buffer wants it lined up");
+        assert_eq!(offset_of!(TileInstance, origin) as u64, ORIGIN_OFFSET);
+        assert_eq!(offset_of!(TileInstance, edge_x) as u64, EDGE_X_OFFSET);
+        assert_eq!(offset_of!(TileInstance, edge_y) as u64, EDGE_Y_OFFSET);
+        assert_eq!(offset_of!(TileInstance, depth) as u64, DEPTH_OFFSET);
+        assert_eq!(offset_of!(TileInstance, depth_v) as u64, DEPTH_V_OFFSET);
+        assert_eq!(offset_of!(TileInstance, albedo) as u64, ALBEDO_OFFSET);
+        assert_eq!(offset_of!(TileInstance, normal) as u64, NORMAL_OFFSET);
+        assert_eq!(offset_of!(TileInstance, material) as u64, MATERIAL_OFFSET);
+    }
+
+    #[test]
+    fn the_source_has_the_bindings_the_layout_expects() {
+        let source = shader_source();
+        for location in 0..8 {
+            assert!(
+                source.contains(&format!("@location({location})")),
+                "the vertex location {location} is missing"
+            );
+        }
+        assert!(source.contains("fn vs_main"));
+        assert!(source.contains("fn fs_main"));
+        assert!(
+            source.contains("fn srgb_to_linear"),
+            "the colour is decoded to linear light before it is written"
+        );
+    }
+
+    #[test]
+    fn a_tile_of_the_ground_square_becomes_one_instance() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 1);
+        let instance = frame.instances[0];
+        // The oblique projection: a unit to the right is six pixels, a
+        // unit ahead is three up the screen, and a unit ahead is a whole
+        // one deeper.
+        assert_eq!(instance.origin, [0.0, 0.0]);
+        assert_eq!(instance.edge_x, [6.0, 0.0]);
+        assert!(
+            (instance.edge_y[0]).abs() < f32::EPSILON,
+            "the forward edge does not lean"
+        );
+        assert!(
+            (instance.edge_y[1] + 3.0).abs() < 1.0e-4,
+            "the forward edge is {}",
+            instance.edge_y[1]
+        );
+        assert!((instance.depth).abs() < f32::EPSILON);
+        assert!((instance.depth_v - 1.0).abs() < 1.0e-4);
+        assert_eq!(instance.albedo, Rgba8::new(86, 125, 70, 255).pack());
+        assert_eq!(instance.normal, 0x00FF_8080, "the face-up normal, encoded");
+        assert_eq!(instance.material, 0);
+    }
+
+    #[test]
+    fn a_tile_ahead_is_drawn_up_the_screen_and_further_away() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 256, 0, 1, vec![2])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        let instance = frame.instances[0];
+        // A unit ahead: three pixels up the screen, which is negative y
+        // in the space of the projection.
+        assert_eq!(instance.origin, [0.0, -3.0]);
+        assert!((instance.depth - 1.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn a_raised_tile_is_a_unit_up_and_deeper() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![3])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        let instance = frame.instances[0];
+        // The tileset says the tile is a unit up: six pixels up the
+        // screen, and a quarter of a unit deeper.
+        assert!(
+            (instance.origin[1] + 6.0).abs() < 1.0e-4,
+            "the tile is {}",
+            instance.origin[1]
+        );
+        assert!((instance.depth - 0.25).abs() < 1.0e-4);
+        assert_eq!(instance.material, 5);
+    }
+
+    #[test]
+    fn a_tile_of_a_layer_that_is_up_is_up_with_it() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 256, 1, vec![1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        let instance = frame.instances[0];
+        assert!((instance.origin[1] + 6.0).abs() < 1.0e-4);
+        assert!((instance.depth - 0.25).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn a_tile_that_is_off_the_picture_is_not_built() {
+        let (mut store, tileset) = store();
+        // The picture is 96 pixels, which is sixteen units to the right
+        // of the camera. A row of eighteen tiles runs past it: the one
+        // at the sixteenth unit touches the edge, and touching counts,
+        // and the one past it is left out.
+        let render = RenderWorld {
+            camera: Some(camera_at(0, 0, 1.0)),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 18, vec![1; 18])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, Some((96, 96)), &mut store);
+
+        assert_eq!(frame.instances.len(), 17);
+    }
+
+    #[test]
+    fn without_a_picture_nothing_is_left_out() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera_at(0, 0, 1.0)),
+            tile_layers: vec![layer(
+                1,
+                tileset,
+                0,
+                0,
+                0,
+                3,
+                vec![1, 1, 1, 1, 1, 1, 1, 1, 1],
+            )],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 9);
+    }
+
+    #[test]
+    fn the_far_tiles_are_drawn_first() {
+        let (mut store, tileset) = store();
+        // The near layer comes first in the extract, which is the order
+        // of the identities; the far tile is drawn first all the same.
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![
+                layer(1, tileset, 0, 0, 0, 1, vec![1]),
+                layer(2, tileset, 0, 256, 0, 1, vec![2]),
+            ],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 2);
+        assert!(
+            frame.instances[0].depth > frame.instances[1].depth,
+            "the far one is first"
+        );
+    }
+
+    #[test]
+    fn tiles_of_one_depth_keep_the_order_they_were_built_in() {
+        let (mut store, tileset) = store();
+        // Two tiles of a row are as far away as each other: the one at
+        // the origin keeps its place, and the one to the right comes
+        // after it.
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![1, 2])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances[0].origin[0], 0.0);
+        assert_eq!(frame.instances[1].origin[0], 6.0);
+    }
+
+    #[test]
+    fn the_empty_tile_draws_nothing() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 3, vec![0, 1, 0])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 1);
+        assert_eq!(
+            frame.instances[0].origin[0], 6.0,
+            "the tile to the right of the empty one"
+        );
+    }
+
+    #[test]
+    fn a_tile_the_tileset_does_not_have_is_left_out() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![9, 1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 1);
+    }
+
+    #[test]
+    fn a_layer_whose_tileset_is_not_loaded_is_left_out() {
+        let mut store = Tilesets::new();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, AssetId::new(), 0, 0, 0, 1, vec![1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 0);
+    }
+
+    #[test]
+    fn a_layer_without_columns_is_left_out() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 0, vec![1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances.len(), 0);
+    }
+
+    #[test]
+    fn the_camera_the_extract_hands_over_is_the_one_the_tiles_are_drawn_with() {
+        let (mut store, tileset) = store();
+        // The camera stands two units to the right, so the tile at the
+        // origin is two units to the left of it.
+        let render = RenderWorld {
+            camera: Some(camera_at(512, 0, 1.0)),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert!((frame.instances[0].origin[0] + 12.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn the_zoom_of_the_camera_scales_the_tiles() {
+        let (mut store, tileset) = store();
+        let render = RenderWorld {
+            camera: Some(camera_at(0, 0, 2.0)),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![1])],
+            sprites: Vec::new(),
+            lights: Vec::new(),
+        };
+
+        let frame = build_scene(&render, None, &mut store);
+
+        assert_eq!(frame.instances[0].edge_x, [12.0, 0.0]);
+        assert!((frame.instances[0].edge_y[1] + 6.0).abs() < 1.0e-4);
+    }
+}

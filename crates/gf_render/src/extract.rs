@@ -60,6 +60,23 @@ pub struct ExtractedCamera {
     pub projection: Projection25,
 }
 
+impl Default for ExtractedCamera {
+    /// A camera at the origin, not zoomed, with the projection the
+    /// engine is for.
+    ///
+    /// The derived default would be a camera that is zoomed by zero,
+    /// which is a camera that shows nothing — the same mistake the
+    /// camera of the world made once (docs/architecture.md 7.5).
+    fn default() -> Self {
+        Self {
+            position: Vec2Fx::ZERO,
+            height: 0,
+            zoom: 1.0,
+            projection: Projection25::default(),
+        }
+    }
+}
+
 /// A sprite, as the renderer draws it.
 ///
 /// The sprite is a picture standing up in the world: how wide it is is
@@ -103,6 +120,27 @@ pub struct ExtractedTileLayer {
     pub columns: u32,
     /// How high the tiles sit above the ground, in sub-units.
     pub height: i32,
+}
+
+impl ExtractedTileLayer {
+    /// The tile at a place in the layer, the way the layer of the world
+    /// answers it (docs/architecture.md 7.3).
+    #[must_use]
+    pub fn tile_at(&self, x: u32, y: u32) -> Option<u32> {
+        if self.columns == 0 || x >= self.columns {
+            return None;
+        }
+        let index = y.checked_mul(self.columns)?.checked_add(x)?;
+        let index = usize::try_from(index).ok()?;
+        self.tiles.get(index).copied()
+    }
+
+    /// How many rows of tiles the layer has.
+    #[must_use]
+    pub fn rows(&self) -> usize {
+        let columns = usize::try_from(self.columns).unwrap_or(0);
+        self.tiles.len().checked_div(columns).unwrap_or(0)
+    }
 }
 
 /// A light, as the renderer lights with it.
@@ -301,7 +339,7 @@ fn the_camera(world: &mut World) -> Option<Camera25> {
 /// of the projection (docs/architecture.md 7.1). A picture of as many
 /// pixels wide and tall as the numbers say, then, reaches from the
 /// camera to the right, and up from it.
-fn the_picture(width: f32, height: f32) -> ScreenBox {
+pub(crate) fn the_picture(width: f32, height: f32) -> ScreenBox {
     ScreenBox {
         min_x: 0.0,
         min_y: -height,

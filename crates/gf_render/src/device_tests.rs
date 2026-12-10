@@ -18,8 +18,12 @@ use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::GpuContext;
 use gf_gpu::config::GpuConfig;
 
-use crate::offscreen::Offscreen;
+use crate::extract::{ExtractedCamera, ExtractedTileLayer, RenderWorld};
+use crate::gbuffer::{GBuffer, GBufferTarget};
+use crate::offscreen::{Offscreen, read_texture_block};
 use crate::present::{Layer, PresentPass};
+use crate::scene::{SceneFrame, ScenePass, build_scene};
+use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
 
 /// The difference the two are allowed to have in a channel.
@@ -761,4 +765,369 @@ fn the_timestamps_come_back_from_a_later_resolve() {
     };
     tracing::info!(start, end, "the samples of the pass");
     assert!(end > start, "the pass took time: {start}..{end}");
+}
+
+/// A tileset of three tiles, and the identity of it.
+///
+/// Tile one is green, tile two is grey, tile three is brown and raised a
+/// unit, of a material of its own.
+fn scene_tilesets() -> (Tilesets, gf_assets::AssetId) {
+    use crate::tileset::{TileDef, TilesetAsset, TilesetFile, Tilesets};
+    use gf_cellgrid::color::Rgba8;
+
+    let id = gf_assets::AssetId::new();
+    let mut store = Tilesets::new();
+    store.insert(
+        id,
+        TilesetAsset {
+            file: TilesetFile {
+                version: 1,
+                tiles: vec![
+                    TileDef::default(),
+                    TileDef {
+                        albedo: Rgba8::new(86, 125, 70, 255),
+                        material: 1,
+                        ..TileDef::default()
+                    },
+                    TileDef {
+                        albedo: Rgba8::new(120, 120, 128, 255),
+                        material: 2,
+                        ..TileDef::default()
+                    },
+                    TileDef {
+                        albedo: Rgba8::new(90, 70, 55, 255),
+                        material: 3,
+                        height: 256,
+                        ..TileDef::default()
+                    },
+                ],
+            },
+        },
+    );
+    (store, id)
+}
+
+/// The world of the scene tests: a camera at the origin, not zoomed,
+/// with the oblique projection.
+fn scene_camera() -> ExtractedCamera {
+    ExtractedCamera {
+        position: gf_core::fixed::Vec2Fx::ZERO,
+        height: 0,
+        zoom: 1.0,
+        projection: gf_world::projection::Projection25::oblique(),
+    }
+}
+
+/// A layer of tiles, at a place and a height.
+fn scene_layer(
+    id: u64,
+    tileset: gf_assets::AssetId,
+    x: i32,
+    y: i32,
+    height: i32,
+    columns: u32,
+    tiles: Vec<u32>,
+) -> ExtractedTileLayer {
+    ExtractedTileLayer {
+        identity: gf_core::ids::SimId::new(id),
+        position: gf_core::fixed::Vec2Fx::new(x, y),
+        tileset,
+        tiles,
+        columns,
+        height,
+    }
+}
+
+/// The tile of the picture a pixel is on, and where it is on the tile.
+///
+/// The pixel is named by its centre, in pixels of the picture. The tile
+/// is a parallelogram in the space of the projection, and the picture is
+/// `height` pixels up from the camera, so the pixel's place in the
+/// projection is worked out first, and then the two edges of the tile
+/// are solved for it.
+fn covering(
+    frame: &SceneFrame,
+    picture_height: f64,
+    px: f64,
+    py: f64,
+) -> Option<(usize, f64, f64)> {
+    let x = px;
+    // The picture is the window, and the camera's own ground point is
+    // its bottom left corner: a pixel's row, which counts down from the
+    // top, is that many pixels above the bottom.
+    let y = py - picture_height;
+
+    for (index, instance) in frame.instances.iter().enumerate() {
+        let determinant = f64::from(instance.edge_x[0]) * f64::from(instance.edge_y[1])
+            - f64::from(instance.edge_x[1]) * f64::from(instance.edge_y[0]);
+        if determinant.abs() < 1.0e-9 {
+            continue;
+        }
+        let dx = x - f64::from(instance.origin[0]);
+        let dy = y - f64::from(instance.origin[1]);
+        let sx =
+            (dx * f64::from(instance.edge_y[1]) - dy * f64::from(instance.edge_y[0])) / determinant;
+        let sy =
+            (f64::from(instance.edge_x[0]) * dy - f64::from(instance.edge_x[1]) * dx) / determinant;
+        if (0.0..=1.0).contains(&sx) && (0.0..=1.0).contains(&sy) {
+            return Some((index, sx, sy));
+        }
+    }
+    None
+}
+
+/// The scene pass writes the four targets of the G-buffer.
+#[test]
+fn the_scene_pass_writes_the_g_buffer() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, tileset) = scene_tilesets();
+
+    // A picture of twenty-four by sixteen pixels, with two by two tiles
+    // on the ground: the tiles cover the bottom nine pixels of it, and
+    // the rest is what the world does not draw.
+    let size = UVec2::new(24, 16);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
+        sprites: Vec::new(),
+        lights: Vec::new(),
+    };
+    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+    assert_eq!(frame.instances.len(), 4);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut pass = ScenePass::new(&context).expect("the shader validates");
+    pass.draw(&context, &gbuffer, &frame, None, 0)
+        .expect("the scene is drawn");
+
+    let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
+        .expect("the albedo is read");
+    let normal = read_texture_block(&context, gbuffer.texture(GBufferTarget::Normal), size, 4)
+        .expect("the normal is read");
+    let depth = read_texture_block(&context, gbuffer.texture(GBufferTarget::Depth), size, 4)
+        .expect("the depth is read");
+    let material = read_texture_block(&context, gbuffer.texture(GBufferTarget::Material), size, 2)
+        .expect("the material is read");
+
+    // The clear of each target, where the world does not draw.
+    let clear_normal = [0x80_u8, 0x80, 0xFF, 0x00];
+    let mut albedo_off = 0_u8;
+    let mut normal_wrong = 0_usize;
+    let mut depth_off = 0_usize;
+    let mut material_wrong = 0_usize;
+
+    for y in 0..u64::from(size.y) {
+        for x in 0..u64::from(size.x) {
+            let centre = (
+                f64::from(u32::try_from(x).unwrap_or(0)) + 0.5,
+                f64::from(u32::try_from(y).unwrap_or(0)) + 0.5,
+            );
+            let found = covering(&frame, f64::from(size.y), centre.0, centre.1);
+            let albedo_at = |offset: u64| -> [u8; 4] {
+                let start = usize::try_from(y * u64::from(size.x) * 4 + offset * 4).unwrap_or(0);
+                albedo[start..start + 4].try_into().expect("four bytes")
+            };
+            let normal_at = |offset: u64| -> [u8; 4] {
+                let start = usize::try_from(y * u64::from(size.x) * 4 + offset * 4).unwrap_or(0);
+                normal[start..start + 4].try_into().expect("four bytes")
+            };
+            let depth_at = |offset: u64| -> f32 {
+                let start = usize::try_from(y * u64::from(size.x) * 4 + offset * 4).unwrap_or(0);
+                f32::from_le_bytes(depth[start..start + 4].try_into().expect("four bytes"))
+            };
+            let material_at = |offset: u64| -> u16 {
+                let start = usize::try_from(y * u64::from(size.x) * 2 + offset * 2).unwrap_or(0);
+                u16::from_le_bytes(material[start..start + 2].try_into().expect("two bytes"))
+            };
+
+            let Some((index, _, sy)) = found else {
+                // What the world does not draw: the clear of each
+                // target.
+                for (channel, expected) in albedo_at(x).iter().enumerate() {
+                    albedo_off = albedo_off.max(expected.abs_diff([0_u8, 0, 0, 0][channel]));
+                }
+                if normal_at(x) != clear_normal {
+                    normal_wrong += 1;
+                }
+                if depth_at(x).abs() > 1.0e-6 {
+                    depth_off += 1;
+                }
+                if material_at(x) != 0 {
+                    material_wrong += 1;
+                }
+                continue;
+            };
+
+            let instance = frame.instances[index];
+            let drawn = albedo_at(x);
+            let packed = instance.albedo.to_le_bytes();
+            for channel in 0..3 {
+                albedo_off = albedo_off.max(drawn[channel].abs_diff(packed[channel]));
+            }
+            albedo_off = albedo_off.max(drawn[3].abs_diff(packed[3]));
+
+            if normal_at(x) != instance.normal.to_le_bytes() {
+                normal_wrong += 1;
+            }
+            let expected_depth = f64::from(instance.depth) + f64::from(instance.depth_v) * sy;
+            if (f64::from(depth_at(x)) - expected_depth).abs() > 1.0e-3 {
+                depth_off += 1;
+            }
+            if material_at(x) != u16::try_from(instance.material).unwrap_or(u16::MAX) {
+                material_wrong += 1;
+            }
+        }
+    }
+
+    assert!(
+        albedo_off <= CHANNEL_TOLERANCE,
+        "the albedo is off by {albedo_off} at the worst"
+    );
+    assert_eq!(normal_wrong, 0, "pixels with the wrong normal");
+    assert_eq!(depth_off, 0, "pixels with the wrong depth");
+    assert_eq!(material_wrong, 0, "pixels with the wrong material");
+}
+
+/// The painter's order: the near tile holds the pixel.
+///
+/// A tile raised a unit and one that is two rows behind it hold the same
+/// pixels of the picture, and the depth of the projection says which one
+/// is nearer: the raised one is, and it is the one the pixel reads.
+#[test]
+fn the_near_tile_holds_the_pixel() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, tileset) = scene_tilesets();
+
+    let size = UVec2::new(24, 16);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        // The raised tile of row one, and the ground tile of row three:
+        // they hold the same pixels, and the ground one is farther.
+        tile_layers: vec![
+            scene_layer(1, tileset, 0, 256, 0, 1, vec![3]),
+            scene_layer(2, tileset, 0, 768, 0, 1, vec![1]),
+        ],
+        sprites: Vec::new(),
+        lights: Vec::new(),
+    };
+    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut pass = ScenePass::new(&context).expect("the shader validates");
+    pass.draw(&context, &gbuffer, &frame, None, 0)
+        .expect("the scene is drawn");
+
+    let material = read_texture_block(&context, gbuffer.texture(GBufferTarget::Material), size, 2)
+        .expect("the material is read");
+
+    // The pixel at three and a half, five and a half: inside both
+    // tiles. The raised one is the nearer of the two, and it wins.
+    let at = |px: u64, py: u64| -> u16 {
+        let start = usize::try_from(py * u64::from(size.x) * 2 + px * 2).unwrap_or(0);
+        u16::from_le_bytes(material[start..start + 2].try_into().expect("two bytes"))
+    };
+    assert_eq!(at(3, 5), 3, "the raised tile is the nearer one");
+}
+
+/// The debug view of the G-buffer shows the targets as they are.
+#[test]
+fn the_debug_view_shows_the_targets() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, tileset) = scene_tilesets();
+
+    let size = UVec2::new(24, 16);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
+        sprites: Vec::new(),
+        lights: Vec::new(),
+    };
+    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    scene
+        .draw(&context, &gbuffer, &frame, None, 0)
+        .expect("the scene is drawn");
+
+    let mut view = crate::viewer::ViewPass::new(&context).expect("the view shader validates");
+    let window = crate::offscreen::Offscreen::new(context.device(), size);
+
+    // The colour of the surfaces, as it was authored.
+    view.draw(
+        &context,
+        window.view(),
+        gbuffer.view(GBufferTarget::Albedo),
+        crate::viewer::ViewMode::Albedo,
+        1.0,
+        window.format(),
+    )
+    .expect("the view is drawn");
+    let shown = window.read(&context).expect("the view is read");
+    let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
+        .expect("the albedo is read");
+    let bytes_per_row = u64::from(size.x) * 4;
+    let mut off = 0_u8;
+    for index in 0..usize::try_from(bytes_per_row * u64::from(size.y)).unwrap_or(0) {
+        off = off.max(shown[index].abs_diff(albedo[index]));
+    }
+    assert!(off <= CHANNEL_TOLERANCE, "the albedo view is off by {off}");
+
+    // One colour per material, and none where nothing is drawn.
+    view.draw(
+        &context,
+        window.view(),
+        gbuffer.view(GBufferTarget::Material),
+        crate::viewer::ViewMode::Material,
+        1.0,
+        window.format(),
+    )
+    .expect("the view is drawn");
+    let shown = window.read(&context).expect("the view is read");
+    let drawn = pixel(&shown, bytes_per_row, 3, 15);
+    assert!(
+        u16::from(drawn.r) + u16::from(drawn.g) + u16::from(drawn.b) > 0,
+        "a material is a colour"
+    );
+    let empty = pixel(&shown, bytes_per_row, 12, 3);
+    assert_eq!(
+        u16::from(empty.r) + u16::from(empty.g) + u16::from(empty.b),
+        0,
+        "nothing is drawn there"
+    );
+
+    // The depth: near is dark, far is light, by the scale.
+    view.draw(
+        &context,
+        window.view(),
+        gbuffer.view(GBufferTarget::Depth),
+        crate::viewer::ViewMode::Depth,
+        2.0,
+        window.format(),
+    )
+    .expect("the view is drawn");
+    let shown = window.read(&context).expect("the view is read");
+    let depth = read_texture_block(&context, gbuffer.texture(GBufferTarget::Depth), size, 4)
+        .expect("the depth is read");
+    let start = usize::try_from(15 * bytes_per_row + 3 * 4).unwrap_or(0);
+    let value = f32::from_le_bytes(depth[start..start + 4].try_into().expect("four bytes"));
+    let drawn = pixel(&shown, bytes_per_row, 3, 15);
+    // The grey is written as linear light, and the target of the view is
+    // sRGB, so what is stored is the encoded one (docs/architecture.md
+    // 8.9).
+    let expected = gf_cellgrid::color::linear_to_srgb(f64::from(value) / 2.0);
+    assert!(
+        (u16::from(drawn.r)).abs_diff(u16::from(expected)) <= 3,
+        "the depth is shown as a grey of its value: {} against {expected}",
+        drawn.r
+    );
 }

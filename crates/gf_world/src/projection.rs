@@ -160,10 +160,35 @@ impl Projection25 {
     /// picture, and what stands ahead of it is up the screen.
     #[must_use]
     pub fn project(&self, position: Vec2Fx, height: i32, camera: &Camera25) -> ScreenPoint {
-        let scale = f64::from(self.pixels_per_unit) * f64::from(camera.zoom);
-        let dx = f64::from(position.x.saturating_sub(camera.position.x));
-        let dy = f64::from(position.y.saturating_sub(camera.position.y));
-        let dz = f64::from(height.saturating_sub(camera.height));
+        self.project_at(
+            position,
+            height,
+            camera.position,
+            camera.height,
+            camera.zoom,
+        )
+    }
+
+    /// Where a point of the world lands on the screen, from the parts of
+    /// the camera.
+    ///
+    /// This is [`Projection25::project`] without the camera: the extract
+    /// hands the camera over as its parts, and the renderer projects with
+    /// those, without building a camera of the simulation again
+    /// (docs/architecture.md 8.10).
+    #[must_use]
+    pub fn project_at(
+        &self,
+        position: Vec2Fx,
+        height: i32,
+        camera_position: Vec2Fx,
+        camera_height: i32,
+        zoom: f32,
+    ) -> ScreenPoint {
+        let scale = f64::from(self.pixels_per_unit) * f64::from(zoom);
+        let dx = f64::from(position.x.saturating_sub(camera_position.x));
+        let dy = f64::from(position.y.saturating_sub(camera_position.y));
+        let dz = f64::from(height.saturating_sub(camera_height));
         ScreenPoint {
             x: as_f32(dx * scale / SUB_F64),
             y: as_f32(
@@ -187,8 +212,36 @@ impl Projection25 {
         other_height: i32,
         camera: &Camera25,
     ) -> ScreenBox {
-        let one = self.project(one, one_height, camera);
-        let other = self.project(other, other_height, camera);
+        self.screen_box_at(
+            one,
+            one_height,
+            other,
+            other_height,
+            camera.position,
+            camera.height,
+            camera.zoom,
+        )
+    }
+
+    /// The box of a thing on the screen, from two corners and the parts
+    /// of the camera.
+    ///
+    /// This is [`Projection25::screen_box`] without the camera, for the
+    /// renderer that works from the extract (docs/architecture.md 8.10).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn screen_box_at(
+        &self,
+        one: Vec2Fx,
+        one_height: i32,
+        other: Vec2Fx,
+        other_height: i32,
+        camera_position: Vec2Fx,
+        camera_height: i32,
+        zoom: f32,
+    ) -> ScreenBox {
+        let one = self.project_at(one, one_height, camera_position, camera_height, zoom);
+        let other = self.project_at(other, other_height, camera_position, camera_height, zoom);
         ScreenBox {
             min_x: one.x.min(other.x),
             min_y: one.y.min(other.y),
@@ -427,5 +480,47 @@ mod tests {
             max_y: -40.0,
         };
         assert!(touching.overlaps(&picture), "the edges touch");
+    }
+
+    #[test]
+    fn the_project_from_the_parts_is_the_project_from_the_camera() {
+        let projection = Projection25::oblique();
+        let mut camera = Camera25::new();
+        camera.move_to(Vec2Fx::new(256, 512));
+        camera.height = 128;
+        camera.zoom = 2.0;
+
+        let from_camera = projection.project(Vec2Fx::new(512, 256), 384, &camera);
+        let from_parts = projection.project_at(
+            Vec2Fx::new(512, 256),
+            384,
+            camera.position,
+            camera.height,
+            camera.zoom,
+        );
+
+        assert_eq!(from_camera, from_parts);
+    }
+
+    #[test]
+    fn the_box_from_the_parts_is_the_box_from_the_camera() {
+        let projection = Projection25::oblique();
+        let mut camera = Camera25::new();
+        camera.move_to(Vec2Fx::new(256, 0));
+        camera.zoom = 2.0;
+
+        let from_camera =
+            projection.screen_box(Vec2Fx::new(256, 0), 0, Vec2Fx::new(512, 256), 256, &camera);
+        let from_parts = projection.screen_box_at(
+            Vec2Fx::new(256, 0),
+            0,
+            Vec2Fx::new(512, 256),
+            256,
+            camera.position,
+            camera.height,
+            camera.zoom,
+        );
+
+        assert_eq!(from_camera, from_parts);
     }
 }
