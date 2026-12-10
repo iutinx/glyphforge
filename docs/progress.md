@@ -13,6 +13,13 @@ projection of the world and the extract of it are done (the branch
 `m3-scene`); the scene pass that draws the extract is the next slice of
 the milestone.
 
+Updated a third time, the same day still: the scene pass is in. The
+world is drawn into the G-buffer, the extract stage of the app runs,
+and the window shows a view of the G-buffer on a key (the branch
+`m3-scene`); the lighting pass, the sprites, and the debug G-buffer
+viewer's key are what is left of the milestone — the viewer's key came
+with this slice.
+
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
 
@@ -34,7 +41,7 @@ installs itself.
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 | `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs — plus the close-out: `5a87816` (the test of the timestamps), `0b95eef` (the data of a file read from its bytes), `8b7fb2c` (the SimDriver stage and the errors of a stage), `5190e09` (the sandbox as a plugin) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. The sandbox is a plugin of the app now, and the bindings of it are a file. **Milestone 2, done.** |
-| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick) | `gf_world`: `Projection25` with the four presets of the document, and `PreviousTransform`, which the app records at the boundary of every tick. `gf_render`: the extract — the camera with the projection, the layers of tiles in the order of their identities, the sprites sorted far-ones-first with the ties by identity, the lights — with the things that are off the picture left out, and the transforms interpolated between the ticks, in whole sub-units. One fix came with it: the default of the camera was the derived one, which is a camera zoomed by zero. **Milestone 3, first slice.** |
+| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick), `c9d3213` (the G-buffer, and the scene pass that draws it), `23e3068` (the sandbox as a scene, and the key of the view) | `gf_world`: `Projection25` with the four presets of the document, and `PreviousTransform`, which the app records at the boundary of every tick; the projection projects from the parts of a camera now, and the presets are constants. `gf_render`: the extract — the camera with the projection, the layers of tiles in the order of their identities, the sprites sorted far-ones-first with the ties by identity, the lights — with the things that are off the picture left out, and the transforms interpolated between the ticks, in whole sub-units; the **G-buffer** — the albedo in `Rgba8UnormSrgb`, the normal in `Rgba8Unorm`, the depth in `R32Float` as a colour attachment (the painter's order rules, and there is no hardware depth buffer), the material in `R16Uint` — with the clear of each target a value of its own, and the **scene pass** — a tile is a parallelogram of forty-four bytes, the far ones drawn first, all four targets written in one pass; the **tileset** — a versioned RON through the asset layer, watched like the rest, where tile zero draws nothing; the **debug view** — one target of the G-buffer put on the screen as it is stored. The sandbox: the demo scene (a camera, sixty-four by eighty tiles of ground, a platform a unit up), the extract stage of the app running for the first time, and a key that walks what the window shows — the picture of cells, and the four views of the G-buffer. **Milestone 3, two of its slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -80,15 +87,15 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 414 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 111 edges)"
+cargo test --workspace                                 # 446 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 113 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 27; `gf_assets` 30;
-`gf_sim` 38; `gf_world` 39; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
-`sandbox` 10.
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 50; `gf_assets` 30;
+`gf_sim` 38; `gf_world` 41; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
+`sandbox` 17.
 
 ## 2. Blocked on the author (still open)
 
@@ -919,7 +926,65 @@ three slices to get right. Everything here was measured on Metal.
      ground is a different component, when one is needed.
    The next slice of M3 is the scene pass: the G-buffer, the tile
    layers drawn into it, and the wiring of the app's Extract stage,
-   which has sat empty since milestone 2.
+   which has sat empty since milestone 2. It is done now, and this is
+    what it settles:
+    - **The G-buffer is the window, and its clear values are values of
+      their own.** The albedo clears to transparent; the normal to the
+      encoded face-up one, because the ground that is not drawn is
+      flat; the depth to zero, because what is not drawn is as near as
+      the camera itself; the material to none. The formats are the ones
+      §8.3 names and the spikes settled: `Rgba8UnormSrgb`,
+      `Rgba8Unorm`, `R32Float` as a colour attachment — there is no
+      hardware depth buffer, the painter's order rules — and
+      `R16Uint`.
+    - **A tile is a parallelogram of forty-four bytes.** The instance
+      carries the near corner and the two edges of the tile's ground
+      square, in the space of the projection, so every preset is the
+      same shape to the shader; the depth is the near corner's, and how
+      much deeper the far edge is, which the GPU interpolates — the
+      depth is linear in the forward axis, and the interpolation is
+      exact. The offsets are checked by the tests, the way the layer
+      uniforms are.
+    - **The painter's order is one sort, on the CPU.** The instances
+      are sorted far-first with a stable sort, so ties keep the order
+      the builder made them in — the layers in the order of their
+      identities, the tiles of a layer row by row. A ground tiling of
+      one-unit tiles never overlaps itself; what overlaps is a raised
+      tile over the rows behind it, and the depth of the projection
+      decides which one wins (a device test holds a raised tile over
+      the ground tile two rows behind it).
+    - **The v1 tileset is flat, and tile zero draws nothing.** One
+      versioned RON: per tile, a colour, a normal (default face-up), a
+      material and a height offset. The textures of tiles come with
+      the sprites and the painted layers, where the atlas machinery is
+      needed anyway. A layer whose tileset is not loaded, or whose
+      tile the tileset does not have, is left out, with one warning,
+      not one every frame.
+    - **The debug view is a pass of its own, and the material target
+      is read, not sampled.** A target of whole numbers (`R16Uint`)
+      binds as a texture of whole numbers, so the viewer has two
+      fragment stages: one that samples a target of floats, one that
+      reads texels. The window starts on the world, and the key of the
+      view (`v`) walks the picture of cells and the four views.
+    - **The extract stage runs.** The sandbox registers a system at
+      `FrameStage::Extract` that runs `gf_render::extract` with the
+      projection the game picked, the size of the window and
+      `clock.alpha()`, and hands the `RenderWorld` to its Render
+      stage. The headless run extracts too, with nothing to cull
+      against.
+    - **The picture of the demo is drawn.** The sandbox window shows
+      the world of the demo scene in each of the four views (`cargo
+      run -p sandbox`, `--view albedo|normal|depth|material`): the
+      gradient of the depth runs up the screen, the lake is a hole in
+      it, the raised tiles are where they should be, and the material
+      view is one colour per material, with the boundaries where the
+      map has them. The device test covers every pixel of all four
+      targets of a small scene, exact but for the encoding of the
+      colour, which is held to two.
+
+    The next slice of M3 is the sprites drawn into the G-buffer (the
+    extract already sorts them), and after that the lighting pass,
+    with its moving point light — the acceptance of the milestone.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
