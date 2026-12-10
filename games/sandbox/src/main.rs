@@ -9,6 +9,7 @@
 mod demo;
 mod look;
 mod plugin;
+mod scene;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,7 +27,7 @@ use gf_render::{AtlasTexture, Offscreen, PresentPass};
 
 use crate::demo::demo;
 use crate::look::Look;
-use crate::plugin::{SandboxPlugin, WORLD_CELL, atlas_path};
+use crate::plugin::{Mode, SandboxPlugin, WORLD_CELL, atlas_path};
 
 fn main() -> ExitCode {
     logging::init("info");
@@ -86,6 +87,7 @@ fn main() -> ExitCode {
         options.world,
         present,
         options.window,
+        options.view,
     ));
 
     match app.run(config) {
@@ -214,6 +216,8 @@ struct SandboxOptions {
     world: Option<UVec2>,
     /// Whether the frames are presented without waiting for the screen.
     no_vsync: bool,
+    /// What the window starts by showing.
+    view: Mode,
     /// The arguments the platform gets.
     rest: Vec<String>,
 }
@@ -225,6 +229,7 @@ impl SandboxOptions {
         let mut window = None;
         let mut world = None;
         let mut no_vsync = false;
+        let mut view = None;
         let mut rest = Vec::new();
         let mut args = args.peekable();
         while let Some(arg) = args.next() {
@@ -241,6 +246,14 @@ impl SandboxOptions {
                     let value = args.next().ok_or("--world needs a size, such as 256x256")?;
                     world = Some(parse_size(&value)?);
                 }
+                "--view" => {
+                    let value = args
+                        .next()
+                        .ok_or("--view needs a name: picture, albedo, normal, depth or material")?;
+                    view = Some(Mode::named(&value).ok_or_else(|| {
+                        format!("{value} is not a view: picture, albedo, normal, depth or material")
+                    })?);
+                }
                 "--no-vsync" => no_vsync = true,
                 other => rest.push(other.to_owned()),
             }
@@ -250,6 +263,9 @@ impl SandboxOptions {
             window,
             world,
             no_vsync,
+            // The window starts by showing the world: the picture of
+            // cells is a press of the key of the view away.
+            view: view.unwrap_or(Mode::Albedo),
             rest,
         })
     }
@@ -320,9 +336,47 @@ mod tests {
 
         assert_eq!(options.world, Some(UVec2::new(256, 256)));
         assert!(options.no_vsync);
+        assert_eq!(options.view, Mode::Albedo, "the window starts on the world");
         assert_eq!(
             options.rest,
             vec!["--exit-after".to_string(), "3".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_view_the_command_line_asks_for_is_where_the_window_starts() {
+        let options = SandboxOptions::parse(
+            ["--view", "depth", "--exit-after", "3"]
+                .into_iter()
+                .map(ToString::to_string),
+        )
+        .expect("valid arguments");
+
+        assert_eq!(options.view, Mode::Depth);
+
+        let options =
+            SandboxOptions::parse(["--view", "shiny"].into_iter().map(ToString::to_string));
+        assert!(options.is_err(), "a view that is not one of the five");
+
+        // The five walk round in a ring.
+        let mut mode = Mode::Picture;
+        let walked = std::iter::from_fn(|| {
+            let current = mode;
+            mode = mode.next();
+            Some(current)
+        })
+        .take(6)
+        .collect::<Vec<_>>();
+        assert_eq!(
+            walked,
+            vec![
+                Mode::Picture,
+                Mode::Albedo,
+                Mode::Normal,
+                Mode::Depth,
+                Mode::Material,
+                Mode::Picture,
+            ]
         );
     }
 }

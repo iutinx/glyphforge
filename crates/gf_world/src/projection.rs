@@ -96,7 +96,7 @@ impl Projection25 {
     /// the screen as a step to the right is wide, and a step up is a
     /// whole one.
     #[must_use]
-    pub fn oblique() -> Self {
+    pub const fn oblique() -> Self {
         Self {
             pixels_per_unit: 6.0,
             k_depth: 0.5,
@@ -109,7 +109,7 @@ impl Projection25 {
     /// From above: a step forward is as tall as a step to the right is
     /// wide, and the height is not drawn at all.
     #[must_use]
-    pub fn top_down() -> Self {
+    pub const fn top_down() -> Self {
         Self {
             pixels_per_unit: 6.0,
             k_depth: 1.0,
@@ -122,7 +122,7 @@ impl Projection25 {
     /// From the side: a step forward does not move on the screen at all,
     /// and the layers of the world slide over each other.
     #[must_use]
-    pub fn side_on() -> Self {
+    pub const fn side_on() -> Self {
         Self {
             pixels_per_unit: 6.0,
             k_depth: 0.0,
@@ -135,7 +135,7 @@ impl Projection25 {
     /// The isometric look: a step forward is a bit more than half as tall
     /// on the screen as a step to the right is wide.
     #[must_use]
-    pub fn isometric_like() -> Self {
+    pub const fn isometric_like() -> Self {
         Self {
             pixels_per_unit: 6.0,
             k_depth: 0.577,

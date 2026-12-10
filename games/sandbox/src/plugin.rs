@@ -39,11 +39,17 @@ use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::config::GpuConfig;
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
 use gf_input::{Actions, Bindings, BindingsLoader};
-use gf_render::{AtlasTexture, Layer, LayerUniforms, PresentPass, RenderError};
+use gf_render::{
+    AtlasTexture, GBuffer, GBufferTarget, Layer, LayerUniforms, PresentPass, RenderError,
+    RenderWorld, SceneFrame, ScenePass, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass,
+    build_scene,
+};
 use gf_world::ecs::{ResMut, Stored};
+use gf_world::projection::Projection25;
 
-use crate::demo::demo;
+use crate::demo::{demo, reading_only};
 use crate::look::{Look, LookLoader};
+use crate::scene;
 use crate::write_png;
 
 /// Where the baked atlases are, relative to the root of the repository.
@@ -72,6 +78,82 @@ const GAMEPLAY: &str = "gameplay";
 /// that goes with them.
 pub(crate) const WORLD_CELL: UVec2 = UVec2::new(6, 12);
 
+/// The projection the world is drawn with: the classic three-quarter
+/// look, which is the look the engine is for.
+///
+/// The projection is a setting of the game, and the sandbox picks the
+/// one the presets offer (docs/architecture.md 7.1).
+const PROJECTION: Projection25 = Projection25::oblique();
+
+/// How deep the depth view reads as white, in units of the world.
+///
+/// The world ahead of the camera of the demo reaches about forty units,
+/// so a depth of this much is the brightest the view shows.
+const DEPTH_VIEW_SCALE: f32 = 48.0;
+
+/// What the window shows.
+///
+/// The picture of cells the sandbox has always drawn, or one target of
+/// the G-buffer the scene pass draws the world into. The key of the
+/// view (the `cycle_view` action of the bindings) walks the five of
+/// them in this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// The picture of cells, as it has always been.
+    #[default]
+    Picture,
+    /// The colour of the surfaces of the world, as it was authored.
+    Albedo,
+    /// The way the surfaces face, as the normal map they are stored as.
+    Normal,
+    /// How far away the surfaces are: near is dark, far is light.
+    Depth,
+    /// Which material the surfaces are: one colour per material.
+    Material,
+}
+
+impl Mode {
+    /// The one that comes after this one, round the five of them.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::Picture => Self::Albedo,
+            Self::Albedo => Self::Normal,
+            Self::Normal => Self::Depth,
+            Self::Depth => Self::Material,
+            Self::Material => Self::Picture,
+        }
+    }
+
+    /// The target of the G-buffer the mode shows, and the way the view
+    /// shows it. The picture of cells is not a target of the G-buffer,
+    /// and it has none.
+    #[must_use]
+    pub fn view(self) -> Option<(GBufferTarget, ViewMode)> {
+        match self {
+            Self::Picture => None,
+            Self::Albedo => Some((GBufferTarget::Albedo, ViewMode::Albedo)),
+            Self::Normal => Some((GBufferTarget::Normal, ViewMode::Normal)),
+            Self::Depth => Some((GBufferTarget::Depth, ViewMode::Depth)),
+            Self::Material => Some((GBufferTarget::Material, ViewMode::Material)),
+        }
+    }
+
+    /// A mode from the name the command line says, or nothing when the
+    /// name is not one of the five.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "picture" => Some(Self::Picture),
+            "albedo" => Some(Self::Albedo),
+            "normal" => Some(Self::Normal),
+            "depth" => Some(Self::Depth),
+            "material" => Some(Self::Material),
+            _ => None,
+        }
+    }
+}
+
 /// The root of the repository, where the paths of the assets are
 /// relative to.
 ///
@@ -79,7 +161,7 @@ pub(crate) const WORLD_CELL: UVec2 = UVec2::new(6, 12);
 /// cargo, which knows where the sources are: so the paths work from
 /// wherever the tool is run, and a test reads the same files the run
 /// does.
-fn repository_root() -> PathBuf {
+pub(crate) fn repository_root() -> PathBuf {
     // The sandbox is two levels under the root: games/sandbox.
     let sandbox = Path::new(env!("CARGO_MANIFEST_DIR"));
     sandbox
@@ -132,6 +214,8 @@ pub struct SandboxPlugin {
     present: PresentPolicy,
     /// Where to write the picture of the window, when asked for.
     window_picture: Option<PathBuf>,
+    /// What the window starts by showing.
+    mode: Mode,
 }
 
 impl SandboxPlugin {
@@ -142,12 +226,14 @@ impl SandboxPlugin {
         world: Option<UVec2>,
         present: PresentPolicy,
         window_picture: Option<PathBuf>,
+        mode: Mode,
     ) -> Self {
         Self {
             gpu_config,
             world,
             present,
             window_picture,
+            mode,
         }
     }
 }
@@ -158,21 +244,29 @@ impl Plugin for SandboxPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        // The loaders of the three kinds of file the sandbox has. They
+        // The loaders of the four kinds of file the sandbox has. They
         // are all RON, and the loaders do not confuse each other: the
         // loader of a file that is not its own refuses it, and the next
         // one is tried.
         app.assets_mut().add_loader(Box::new(AtlasLoader));
         app.assets_mut().add_loader(Box::new(LookLoader));
         app.assets_mut().add_loader(Box::new(BindingsLoader));
+        app.assets_mut().add_loader(Box::new(TilesetLoader));
 
         let state = Rc::new(RefCell::new(State::new(self)));
 
-        // The atlas of the base cells, the colours and the bindings:
-        // the data of the picture. The GPU side waits for the window.
+        // The atlas of the base cells, the colours, the bindings and the
+        // tileset: the data of the picture and of the world. The GPU
+        // side waits for the window.
         load_atlas(app, &mut state.borrow_mut(), WORLD_CELL);
         load_look(app, &mut state.borrow_mut());
         load_bindings(app, &mut state.borrow_mut());
+        if let Some(tileset) = load_tileset(app, &mut state.borrow_mut()) {
+            // The demo scene: a camera, and the layers of tiles that
+            // name the tileset. It is spawned once, and it does not
+            // move.
+            scene::spawn(app, tileset);
+        }
 
         // The simulation: a counter of the ticks, which the reading of
         // the frame shows, so that the window proves the simulation
@@ -190,6 +284,13 @@ impl Plugin for SandboxPlugin {
         let picture_state = Rc::clone(&state);
         app.add_frame_system(FrameStage::PreRender, move |app| {
             build_picture(app, &picture_state);
+        });
+        // The extract: the state of the simulation becomes the state of
+        // the renderer (docs/architecture.md 8.10). It has sat empty
+        // since milestone 2, and the scene pass is what fills it.
+        let extract_state = Rc::clone(&state);
+        app.add_frame_system(FrameStage::Extract, move |app| {
+            run_extract(app, &extract_state);
         });
         let draw_state = Rc::clone(&state);
         app.add_frame_system(FrameStage::Render, move |app| draw(app, &draw_state));
@@ -226,6 +327,16 @@ struct State {
     bindings_handle: Option<Handle<Bindings>>,
     /// The names of the actions of the bindings, for the reading.
     action_names: Vec<String>,
+    /// The tileset of the map, by the identity of its asset.
+    tilesets: Tilesets,
+    /// The handle of the tileset, for the events of the assets.
+    tileset_handle: Option<Handle<TilesetAsset>>,
+    /// The projection the world is drawn with.
+    projection: Projection25,
+    /// What the extract handed over, for the Render stage.
+    render_world: Option<RenderWorld>,
+    /// What the window shows.
+    mode: Mode,
     /// The GPU side, made when the window first has a handle.
     gpu: Option<Gpu>,
     /// The picture the `PreRender` stage built, for the Render stage.
@@ -264,6 +375,11 @@ impl State {
             look_handle: None,
             bindings_handle: None,
             action_names: Vec::new(),
+            tilesets: Tilesets::new(),
+            tileset_handle: None,
+            projection: PROJECTION,
+            render_world: None,
+            mode: plugin.mode,
             gpu: None,
             picture: None,
             made: false,
@@ -290,6 +406,12 @@ struct Gpu {
     timer: FrameTimer,
     /// The pass that draws the cells.
     pass: PresentPass,
+    /// The pass that draws the world into the G-buffer.
+    scene: ScenePass,
+    /// The pass that shows one target of the G-buffer.
+    view: ViewPass,
+    /// The targets the scene pass draws into.
+    gbuffer: Option<GBuffer>,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: Option<AtlasTexture>,
     /// The cells of the layer, on the GPU.
@@ -299,10 +421,10 @@ struct Gpu {
 }
 
 impl Gpu {
-    /// Creates the context, the surface and the pass.
+    /// Creates the context, the surface and the passes.
     ///
-    /// The atlas texture and the layer wait for the atlas data, which
-    /// the Render stage makes when it has both.
+    /// The atlas texture, the layer and the G-buffer wait for the data
+    /// of theirs, which the Render stage makes when it has them.
     fn create(
         config: &GpuConfig,
         handle: gf_platform::window::NativeWindowHandle,
@@ -315,15 +437,21 @@ impl Gpu {
             present_mode = ?surface.present_mode(),
             "surface ready"
         );
-        // One measured part: the pass that draws the cells.
-        let timer = FrameTimer::new(&context, 1);
+        // Two measured parts: the scene pass, and the pass that draws
+        // the cells.
+        let timer = FrameTimer::new(&context, 2);
         tracing::info!(gpu_timestamps = timer.is_gpu(), "the frame is measured");
         let pass = PresentPass::new(&context)?;
+        let scene = ScenePass::new(&context)?;
+        let view = ViewPass::new(&context)?;
         Ok(Self {
             context,
             surface: Some(surface),
             timer,
             pass,
+            scene,
+            view,
+            gbuffer: None,
             atlas_texture: None,
             layer: None,
             grid: UVec2::ZERO,
@@ -413,6 +541,35 @@ fn load_bindings(app: &mut App, state: &mut State) {
     state.bindings_handle = Some(handle);
 }
 
+/// Reads the tileset of the map through the asset server.
+///
+/// The file of it is watched, so that the map changes while the game
+/// runs. The identity of the asset comes back, because that is what the
+/// layers of the world name the tileset by.
+fn load_tileset(app: &mut App, state: &mut State) -> Option<gf_core::ids::AssetId> {
+    let path = scene::tileset_path();
+    if let Err(error) = app
+        .assets_mut()
+        .watch(path.parent().unwrap_or(Path::new(".")))
+    {
+        tracing::error!(%error, "the tileset cannot be watched");
+    }
+    let handle = app.assets_mut().load::<TilesetAsset>(&path);
+    let Some(tileset) = app.assets().get(&handle).cloned() else {
+        tracing::warn!(
+            path = %path.display(),
+            "the tileset was not loaded; the world draws nothing"
+        );
+        state.tileset_handle = Some(handle);
+        return None;
+    };
+    let id = handle.id();
+    state.tilesets.insert(id, tileset);
+    state.tileset_handle = Some(handle);
+    tracing::info!(tiles = ?state.tilesets.get(id).map(|t| t.file.tiles.len()), "the tileset is loaded");
+    Some(id)
+}
+
 /// Puts a file of bindings into the app.
 ///
 /// The app starts with an empty map of actions, because only a game
@@ -438,6 +595,7 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut look_changed = false;
     let mut bindings_changed = false;
     let mut atlas_changed = false;
+    let mut tileset_changed = false;
     {
         let state = state.borrow_mut();
         for event in app.assets_mut().drain_events() {
@@ -452,6 +610,8 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
                         bindings_changed = true;
                     } else if state.atlas_handle.as_ref().is_some_and(|h| h.id() == id) {
                         atlas_changed = true;
+                    } else if state.tileset_handle.as_ref().is_some_and(|h| h.id() == id) {
+                        tileset_changed = true;
                     }
                 }
                 AssetEvent::Failed { path, message } => {
@@ -494,6 +654,16 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
             state.atlas_dirty = true;
         }
     }
+    if tileset_changed {
+        let mut state = state.borrow_mut();
+        if let Some(handle) = state.tileset_handle.clone()
+            && let Some(tileset) = app.assets().get::<TilesetAsset>(&handle).cloned()
+        {
+            tracing::info!("the tileset was loaded again");
+            let id = handle.id();
+            state.tilesets.insert(id, tileset);
+        }
+    }
 
     // The atlas follows the scale factor of the screen: a screen that
     // draws twice as many pixels needs the atlas of the bigger cells.
@@ -505,16 +675,32 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
 
 /// Builds the picture of the frame.
 ///
-/// This is the `PreRender` stage: the picture is the cells of the demo,
-/// the uniforms the layer is drawn with, and the reading of the frame
-/// at the top. The world is the whole buffer of cells; the visible
-/// part is the top left corner of it, which is what the window shows.
+/// This is the `PreRender` stage. What the picture is, the mode says:
+/// the picture of cells the sandbox has always drawn, or, when the
+/// window shows a target of the G-buffer, only the reading of the frame
+/// at the top, with the rest of the cells transparent, so that the view
+/// of the world shows through.
 fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     let window = *app.window_state();
     if window.width() == 0 || window.height() == 0 {
         // There is no window yet: the picture waits for one.
         return;
     }
+
+    // The key of the view: a press of it walks the five things the
+    // window shows. The press is an edge of this frame, and it is gone
+    // when the frame is over.
+    let pressed = app
+        .input()
+        .map()
+        .id_of("cycle_view")
+        .is_some_and(|id| app.input().frame().pressed.contains(&id));
+    if pressed {
+        let mut guard = state.borrow_mut();
+        guard.mode = guard.mode.next();
+        tracing::info!(mode = ?guard.mode, "the view changes");
+    }
+
     let mut guard = state.borrow_mut();
     let state = &mut *guard;
     let Some(atlas) = state.atlas.as_ref() else {
@@ -537,14 +723,20 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     };
 
     let reading = reading(app.world(), app.input(), state);
-    let buffer = demo(
-        atlas.table(),
-        &state.look,
-        world,
-        visible,
-        state.frame,
-        &reading,
-    );
+    let buffer = match state.mode {
+        Mode::Picture => demo(
+            atlas.table(),
+            &state.look,
+            world,
+            visible,
+            state.frame,
+            &reading,
+        ),
+        // The view of the world is behind the reading: the rest of the
+        // cells are empty, and an empty cell lets what is under it show
+        // through.
+        _ => reading_only(atlas.table(), &state.look, world, &reading),
+    };
     let uniforms = LayerUniforms::new(
         state.cell_px,
         world,
@@ -559,6 +751,27 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
         world,
         visible,
     });
+}
+
+/// Runs the extract: the state of the simulation becomes the state of
+/// the renderer.
+///
+/// This is the `Extract` stage (docs/architecture.md 8.10). The extract
+/// needs the projection the game draws with, how big the picture is,
+/// and how far the frame is into the tick; it hands back plain owned
+/// data that the Render stage draws with. A headless run extracts too:
+/// there is no picture to cull against, so nothing is left out.
+fn run_extract(app: &mut App, state: &Rc<RefCell<State>>) {
+    let window = *app.window_state();
+    let viewport =
+        (window.width() != 0 && window.height() != 0).then_some((window.width(), window.height()));
+    let ctx = gf_render::ExtractCtx {
+        projection: state.borrow().projection,
+        viewport_px: viewport,
+        alpha: app.clock().alpha(),
+    };
+    let rendered = gf_render::extract(app.world_mut(), &ctx);
+    state.borrow_mut().render_world = Some(rendered);
 }
 
 /// The reading of the frame: the time it took, the tick and the
@@ -623,6 +836,10 @@ fn held_text(action_names: &[String], input: &Actions) -> String {
 ///
 /// This is the Render stage. The GPU side is made the first time the
 /// window has a handle, and the surface is made again when it is lost.
+/// Draws the picture into the window.
+///
+/// This is the Render stage. The GPU side is made the first time the
+/// window has a handle, and the surface is made again when it is lost.
 fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let window = *app.window_state();
     // The state is a plain borrow of the guard, so that the fields of
@@ -631,28 +848,27 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut guard = state.borrow_mut();
     let state = &mut *guard;
 
-    // The GPU side is made the first time the window has a handle. A
-    // failure here is a failure of the stage: the app says so and
-    // stops, which is what the playground did before it was a plugin.
-    if state.gpu.is_none() {
-        let Some(handle) = app.window_handle().cloned() else {
-            return;
-        };
-        match Gpu::create(&state.gpu_config, handle, state.present) {
-            Ok(gpu) => state.gpu = Some(gpu),
-            Err(error) => {
-                app.fail_stage(
-                    FrameStage::Render,
-                    format!("the GPU could not start: {error}"),
-                );
-                return;
-            }
-        }
-    }
+    // What the window shows this frame, and the instances of the
+    // picture, from what the extract handed over. The store of the
+    // tilesets is a part of the state the GPU side does not hold, so
+    // the building happens before the GPU side is taken.
+    let window_px = UVec2::new(window.width(), window.height());
+    let showing_world = state.mode.view().is_some();
+    let frame = if showing_world {
+        let rendered = state.render_world.take().unwrap_or_default();
+        build_scene(
+            &rendered,
+            Some((window_px.x, window_px.y)),
+            &mut state.tilesets,
+        )
+    } else {
+        SceneFrame::default()
+    };
+
+    ensure_gpu(app, state);
     let Some(gpu) = state.gpu.as_mut() else {
         return;
     };
-
     gpu.timer.begin();
 
     // The surface is made again when it was lost.
@@ -705,32 +921,135 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
         tracing::error!(%error, "could not make the layer");
         return;
     }
-    let Some(layer) = gpu.layer.as_ref() else {
-        return;
-    };
-    layer.upload_cells(gpu.context.queue(), picture.buffer.as_bytes());
-    layer.upload_uniforms(gpu.context.queue(), &picture.uniforms);
+    {
+        let Some(layer) = gpu.layer.as_ref() else {
+            return;
+        };
+        layer.upload_cells(gpu.context.queue(), picture.buffer.as_bytes());
+        layer.upload_uniforms(gpu.context.queue(), &picture.uniforms);
+    }
 
     // The draw.
-    let Some(surface) = gpu.surface.as_mut() else {
-        return;
+    let outcome = if showing_world {
+        // The view of the world: the scene pass draws the extract into
+        // the G-buffer, the view puts one of its targets on the screen,
+        // and the reading of the frame sits over it.
+        let Some(format) = gpu.surface.as_ref().map(GpuSurface::format) else {
+            return;
+        };
+        draw_world_view(gpu, &frame, format, state.mode, window_px)
+    } else {
+        // The picture of cells, as it has always been drawn: one layer,
+        // drawn over a cleared window.
+        let Some(surface) = gpu.surface.as_mut() else {
+            return;
+        };
+        let Some(view) = surface.view() else {
+            return;
+        };
+        let Some(layer) = gpu.layer.as_ref() else {
+            return;
+        };
+        gpu.pass
+            .draw_layer(
+                &gpu.context,
+                view,
+                layer,
+                surface.format(),
+                Some(&gpu.timer),
+            )
+            .map_err(|error| format!("could not draw a frame: {error}"))
     };
-    let Some(view) = surface.view() else {
-        return;
-    };
-    let format = surface.format();
-    if let Err(error) = gpu
-        .pass
-        .draw_layer(&gpu.context, view, layer, format, Some(&gpu.timer))
-    {
-        tracing::error!(%error, "could not draw a frame");
-        return;
+    if let Err(message) = outcome {
+        tracing::error!(message);
     }
 
     // The picture of the window is taken when the layer was made, which
     // is when the window has a shape of its own: the picture then shows
     // the window as it is now, and not as it was.
     state.made = layer_made;
+}
+
+/// Makes the GPU side the first time the window has a handle.
+///
+/// A failure here is a failure of the stage: the app says so and stops,
+/// which is what the playground did before it was a plugin.
+fn ensure_gpu(app: &mut App, state: &mut State) {
+    if state.gpu.is_some() {
+        return;
+    }
+    let Some(handle) = app.window_handle().cloned() else {
+        return;
+    };
+    match Gpu::create(&state.gpu_config, handle, state.present) {
+        Ok(gpu) => state.gpu = Some(gpu),
+        Err(error) => app.fail_stage(
+            FrameStage::Render,
+            format!("the GPU could not start: {error}"),
+        ),
+    }
+}
+
+/// Draws the view of the world: the scene pass draws the extract into
+/// the G-buffer, the view puts one of its targets on the screen, and the
+/// reading of the frame sits over it.
+///
+/// The G-buffer is the size of the window, and it is made again when
+/// the window changes.
+fn draw_world_view(
+    gpu: &mut Gpu,
+    frame: &SceneFrame,
+    format: wgpu::TextureFormat,
+    mode: Mode,
+    window_px: UVec2,
+) -> Result<(), String> {
+    let Some(surface) = gpu.surface.as_mut() else {
+        return Ok(());
+    };
+    let Some(view) = surface.view() else {
+        return Ok(());
+    };
+    let Some(layer) = gpu.layer.as_ref() else {
+        return Ok(());
+    };
+
+    if gpu
+        .gbuffer
+        .as_ref()
+        .is_none_or(|gbuffer| gbuffer.size() != window_px)
+    {
+        gpu.gbuffer = Some(GBuffer::new(gpu.context.device(), window_px));
+    }
+    let Some(gbuffer) = gpu.gbuffer.as_mut() else {
+        return Ok(());
+    };
+    let Some((target, way)) = mode.view() else {
+        return Ok(());
+    };
+
+    if let Err(error) = gpu
+        .scene
+        .draw(&gpu.context, gbuffer, frame, Some(&gpu.timer), 0)
+    {
+        return Err(format!("could not draw the scene: {error}"));
+    }
+    if let Err(error) = gpu.view.draw(
+        &gpu.context,
+        view,
+        gbuffer.view(target),
+        way,
+        DEPTH_VIEW_SCALE,
+        format,
+    ) {
+        return Err(format!("could not draw the view: {error}"));
+    }
+    if let Err(error) =
+        gpu.pass
+            .draw_layer_over(&gpu.context, view, layer, format, Some(&gpu.timer), 1)
+    {
+        return Err(format!("could not draw the reading over the view: {error}"));
+    }
+    Ok(())
 }
 
 /// What became of the attempt to hold a frame of the window.
@@ -917,6 +1236,7 @@ mod tests {
             None,
             PresentPolicy::default(),
             None,
+            Mode::Albedo,
         )
     }
 
@@ -955,6 +1275,74 @@ mod tests {
         assert!(bindings.context(GAMEPLAY).is_some());
         assert!(bindings.actions.len() >= 4);
         assert!(bindings.contexts.iter().all(|c| !c.bindings.is_empty()));
+        // The key of the view is one of the actions, because the window
+        // walks the things it shows with it.
+        assert!(bindings.actions.iter().any(|a| a.name == "cycle_view"));
+    }
+
+    #[test]
+    fn the_shipped_tileset_has_the_tiles_the_scene_names() {
+        use gf_render::TilesetFile;
+
+        let text = std::fs::read_to_string(scene::tileset_path()).expect("the tileset is read");
+        let file: TilesetFile = ron::from_str(&text).expect("the tileset is read");
+
+        assert_eq!(file.version, 1);
+        // The tiles are numbered from one, and the map of the scene uses
+        // one to five.
+        assert!(file.tiles.len() >= 5);
+        let wall = file.tiles[5];
+        assert_eq!(wall.material, 5, "the wall is a material of its own");
+        assert_eq!(wall.height, 256, "the wall is a unit up");
+    }
+
+    #[test]
+    fn the_demo_scene_is_a_camera_and_two_layers() {
+        use gf_world::camera::Camera25;
+        use gf_world::components::TileLayer;
+
+        let mut app = App::new();
+        app.add_plugin(plugin());
+
+        let cameras = app
+            .world_mut()
+            .query::<&Camera25>()
+            .iter(app.world())
+            .count();
+        assert_eq!(cameras, 1, "the scene has one camera");
+
+        let layers = app
+            .world_mut()
+            .query::<&TileLayer>()
+            .iter(app.world())
+            .map(|layer| (layer.columns, layer.tiles.len(), layer.height))
+            .collect::<Vec<_>>();
+        assert_eq!(layers.len(), 2, "the ground and the platform");
+        assert_eq!(
+            layers[0],
+            (
+                scene::MAP.x,
+                usize::try_from(u64::from(scene::MAP.x) * u64::from(scene::MAP.y)).unwrap_or(0),
+                0
+            ),
+            "the ground is the whole map"
+        );
+        assert_eq!(
+            layers[1].0,
+            scene::PLATFORM.x,
+            "the platform is its own size"
+        );
+    }
+
+    #[test]
+    fn a_headless_run_extracts_the_world_without_a_picture() {
+        let mut app = App::new();
+        app.add_plugin(plugin());
+
+        // The extract runs without a window, and nothing is culled: the
+        // extract stage has sat empty since milestone 2, and this is
+        // what fills it.
+        app.run_headless(2).expect("the app runs");
     }
 
     #[test]

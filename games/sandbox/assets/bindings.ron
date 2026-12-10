@@ -13,6 +13,7 @@
         (name: "right", kind: Button, deadzone: 0.0),
         (name: "confirm", kind: Button, deadzone: 0.0),
         (name: "cancel", kind: Button, deadzone: 0.0),
+        (name: "cycle_view", kind: Button, deadzone: 0.0),
     ],
     contexts: [
         (
@@ -29,6 +30,7 @@
                 Key(action: "confirm", key: Named(Space)),
                 Key(action: "confirm", key: Named(Enter)),
                 Key(action: "cancel", key: Named(Escape)),
+                Key(action: "cycle_view", key: Character('v')),
             ],
             passes_through: false,
         ),

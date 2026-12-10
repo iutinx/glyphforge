@@ -382,6 +382,43 @@ impl PresentPass {
         Ok(())
     }
 
+    /// Draws a layer of cells over what a pass before left in the
+    /// target, and submits the work.
+    ///
+    /// The layer blends: the cells that are not there let what is under
+    /// them show through. This is how a line of reading sits over the
+    /// debug view of the world.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pipeline cannot be built.
+    pub fn draw_layer_over(
+        &mut self,
+        context: &GpuContext,
+        target: &TextureView,
+        layer: &Layer,
+        format: TextureFormat,
+        timer: Option<&FrameTimer>,
+        part: u32,
+    ) -> Result<(), RenderError> {
+        let pipeline = self.blended_pipeline(format)?;
+
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some(SHADER_NAME),
+                });
+        layer.draw_over(
+            pipeline,
+            &mut encoder,
+            target,
+            timer.and_then(|timer| timer.writes(part)),
+        );
+        context.queue().submit([encoder.finish()]);
+        Ok(())
+    }
+
     /// The resources of one layer.
     ///
     /// # Errors
@@ -514,16 +551,58 @@ impl Layer {
         target: &TextureView,
         timestamps: Option<RenderPassTimestampWrites<'_>>,
     ) {
+        self.draw_with(
+            pipeline,
+            encoder,
+            target,
+            wgpu::Operations {
+                load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+            timestamps,
+        );
+    }
+
+    /// Draws the layer over what a pass before left in the target.
+    ///
+    /// The layer does not clear, and it blends: the cells that are not
+    /// there let what is under them show through.
+    pub fn draw_over(
+        &self,
+        pipeline: &RenderPipeline,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        timestamps: Option<RenderPassTimestampWrites<'_>>,
+    ) {
+        self.draw_with(
+            pipeline,
+            encoder,
+            target,
+            wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            timestamps,
+        );
+    }
+
+    /// Draws the layer into a target, with what happens to what is
+    /// already there decided by the caller.
+    fn draw_with(
+        &self,
+        pipeline: &RenderPipeline,
+        encoder: &mut CommandEncoder,
+        target: &TextureView,
+        ops: wgpu::Operations<Color>,
+        timestamps: Option<RenderPassTimestampWrites<'_>>,
+    ) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some(SHADER_NAME),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
+                ops,
             })],
             depth_stencil_attachment: None,
             timestamp_writes: timestamps,

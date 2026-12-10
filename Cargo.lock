@@ -2521,6 +2521,7 @@ dependencies = [
  "ron",
  "serde",
  "tracing",
+ "wgpu",
 ]
 
 [[package]]
