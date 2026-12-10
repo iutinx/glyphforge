@@ -42,7 +42,7 @@ pub use components::{
 };
 pub use ecs::{sorted_by_identity, spawn};
 pub use hash::state_hash;
-pub use projection::{Projection25, ScreenBox, ScreenPoint};
+pub use projection::{Projection25, ScreenBox, ScreenPoint, WorldPoint};
 pub use schedule::WorldSchedule;
 
 pub use gf_core::fixed::Vec2Fx;

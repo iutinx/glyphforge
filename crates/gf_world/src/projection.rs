@@ -16,6 +16,11 @@
 //! origin: a thing that stands ahead of the camera is up the screen,
 //! which is the negative y of it, and the y of the screen grows down
 //! from the top of the picture.
+//!
+//! The projection has an inverse as well: the depth the G-buffer holds
+//! and the place of a pixel on the screen together say where in the
+//! world the pixel is, which is what the lighting reads
+//! (docs/architecture.md 8.3).
 
 use gf_core::fixed::{SUB, Vec2Fx};
 use serde::{Deserialize, Serialize};
@@ -39,6 +44,21 @@ pub struct ScreenPoint {
     /// How far away it is, for the order of the drawing. The larger it
     /// is, the further away the thing is.
     pub depth: f32,
+}
+
+/// A point of the world, in units.
+///
+/// The presentation works in sub-units, because the simulation is whole
+/// numbers; the lighting and the effects work in units, because the
+/// shaders do (docs/architecture.md 6.2, 7.1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldPoint {
+    /// How far to the right of the origin it is.
+    pub x: f32,
+    /// How far ahead of the origin it is.
+    pub y: f32,
+    /// How high above the ground it is.
+    pub z: f32,
 }
 
 /// The box of a thing on the screen.
@@ -196,6 +216,64 @@ impl Projection25 {
             ),
             depth: as_f32((dy * f64::from(self.depth_a) + dz * f64::from(self.depth_b)) / SUB_F64),
         }
+    }
+
+    /// Where a pixel of the picture is, in the world.
+    ///
+    /// The inverse of [`Projection25::project_at`], and the reason the
+    /// lighting can work in screen space at all: the depth the G-buffer
+    /// holds is `dy·depth_a + dz·depth_b`, and the place of the pixel on
+    /// the screen holds `dy·k_depth + dz·k_height`. The two of them say
+    /// how far ahead and how high the pixel is, and the place on the
+    /// screen says how far to the right (docs/architecture.md 7.1, 8.3).
+    ///
+    /// `None` when there is no inverse to have: the two equations are the
+    /// same one, as they are for a projection that has neither a depth
+    /// nor a height.
+    #[must_use]
+    pub fn unproject_at(
+        &self,
+        point: ScreenPoint,
+        camera_position: Vec2Fx,
+        camera_height: i32,
+        zoom: f32,
+    ) -> Option<WorldPoint> {
+        if !point.x.is_finite() || !point.y.is_finite() || !point.depth.is_finite() {
+            return None;
+        }
+        let scale = f64::from(self.pixels_per_unit) * f64::from(zoom);
+        if scale <= 0.0 {
+            return None;
+        }
+
+        // The two equations, in units. `a` is the height of the pixel on
+        // the screen turned the way up, and `d` is the depth; both are
+        // the halves of the world the screen point and the depth hold.
+        let a = -f64::from(point.y) / scale;
+        let d = f64::from(point.depth);
+        let determinant = f64::from(self.k_depth) * f64::from(self.depth_b)
+            - f64::from(self.k_height) * f64::from(self.depth_a);
+        if determinant.abs() < 1.0e-9 {
+            return None;
+        }
+        let ahead = (a * f64::from(self.depth_b) - f64::from(self.k_height) * d) / determinant;
+        let up = (f64::from(self.k_depth) * d - a * f64::from(self.depth_a)) / determinant;
+        let right = f64::from(point.x) / scale;
+
+        Some(WorldPoint {
+            x: as_f32(f64::from(camera_position.x) / SUB_F64 + right),
+            y: as_f32(f64::from(camera_position.y) / SUB_F64 + ahead),
+            z: as_f32(f64::from(camera_height) / SUB_F64 + up),
+        })
+    }
+
+    /// Where a pixel of the picture is, in the world, from a camera.
+    ///
+    /// This is [`Projection25::unproject_at`] with the parts of a camera,
+    /// for the caller that has one (docs/architecture.md 8.10).
+    #[must_use]
+    pub fn unproject(&self, point: ScreenPoint, camera: &Camera25) -> Option<WorldPoint> {
+        self.unproject_at(point, camera.position, camera.height, camera.zoom)
     }
 
     /// The box of a thing on the screen, from two of its corners.
@@ -522,5 +600,117 @@ mod tests {
         );
 
         assert_eq!(from_camera, from_parts);
+    }
+
+    /// The four presets, for the tests that walk all of them.
+    fn presets() -> [Projection25; 4] {
+        [
+            Projection25::oblique(),
+            Projection25::top_down(),
+            Projection25::side_on(),
+            Projection25::isometric_like(),
+        ]
+    }
+
+    /// A sub-unit count as the units of the world.
+    fn units(value: i32) -> f32 {
+        as_f32(f64::from(value) / SUB_F64)
+    }
+
+    #[test]
+    fn a_pixel_is_where_it_was_projected_to() {
+        for projection in presets() {
+            let camera = camera_at(256, 512);
+            for (x, y, height) in [
+                (0_i32, 0_i32, 0_i32),
+                (256, 256, 0),
+                (-512, 1024, 256),
+                (768, -256, 512),
+            ] {
+                let on_screen = projection.project(Vec2Fx::new(x, y), height, &camera);
+                let back = projection
+                    .unproject(on_screen, &camera)
+                    .expect("every preset has an inverse");
+
+                assert!(
+                    close(back.x, units(x)),
+                    "x of {x},{y},{height} is {}",
+                    back.x
+                );
+                assert!(
+                    close(back.y, units(y)),
+                    "y of {x},{y},{height} is {}",
+                    back.y
+                );
+                assert!(
+                    close(back.z, units(height)),
+                    "z of {x},{y},{height} is {}",
+                    back.z
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_inverse_follows_the_camera() {
+        let projection = Projection25::oblique();
+        let mut camera = camera_at(256, 512);
+        camera.height = 128;
+        camera.zoom = 2.0;
+
+        let on_screen = projection.project(Vec2Fx::new(512, 256), 384, &camera);
+        let back = projection
+            .unproject(on_screen, &camera)
+            .expect("the oblique view has an inverse");
+
+        assert!(close(back.x, 2.0), "x is {}", back.x);
+        assert!(close(back.y, 1.0), "y is {}", back.y);
+        assert!(close(back.z, 1.5), "z is {}", back.z);
+    }
+
+    #[test]
+    fn a_raised_tile_is_one_unit_up() {
+        // The G-buffer holds the depth, and the depth is what says how
+        // high a surface is: the lighting reads it back this way.
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let on_screen = projection.project(Vec2Fx::new(256, 0), SUB, &camera);
+        let back = projection
+            .unproject(on_screen, &camera)
+            .expect("the oblique view has an inverse");
+
+        assert!(close(back.z, 1.0), "z is {}", back.z);
+        assert!(close(back.y, 0.0), "y is {}", back.y);
+    }
+
+    #[test]
+    fn a_projection_with_no_vertical_information_has_no_inverse() {
+        // Neither a depth nor a height: the two equations are one, and
+        // there is nowhere to put the pixel.
+        let flat = Projection25 {
+            pixels_per_unit: 6.0,
+            k_depth: 0.0,
+            k_height: 0.0,
+            depth_a: 1.0,
+            depth_b: 0.25,
+        };
+        let point = ScreenPoint {
+            x: 0.0,
+            y: 0.0,
+            depth: 1.0,
+        };
+        assert!(flat.unproject(point, &Camera25::new()).is_none());
+    }
+
+    #[test]
+    fn a_pixel_that_is_not_a_number_has_no_place_in_the_world() {
+        let projection = Projection25::oblique();
+        let camera = Camera25::new();
+        let point = ScreenPoint {
+            x: f32::NAN,
+            y: 0.0,
+            depth: 1.0,
+        };
+        assert!(projection.unproject(point, &camera).is_none());
     }
 }
