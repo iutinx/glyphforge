@@ -88,7 +88,7 @@ is the two ADRs and their pictures, which were carried over by hand.
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
 cargo test --workspace                                 # 446 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 113 edges)"
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 114 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
