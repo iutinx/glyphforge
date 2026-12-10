@@ -5,6 +5,7 @@
 //! the simulation is the same on every machine (docs/architecture.md 6.2).
 
 use gf_assets::AssetId;
+use gf_cellgrid::color::Rgba8;
 use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
 use gf_sim::input::SimInput;
@@ -107,21 +108,34 @@ pub struct Material {
 }
 
 /// A light of the world.
+///
+/// The light says *what* it is: which kind, how far it reaches, how bright
+/// and what colour. *Where it is* is the transform of the entity, the way
+/// it is for everything else in the world, so a light that moves is drawn
+/// between the ticks like a sprite is (docs/architecture.md 7.4).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Light25 {
     /// The kind of light.
     pub kind: LightKind,
-    /// Where it is.
-    pub position: Vec2Fx,
-    /// How high it is above the ground.
-    pub height: i32,
     /// How far it reaches, in sub-units.
     pub radius: i32,
     /// How bright it is, out of 255.
     pub intensity: u8,
+    /// What colour it is, in sRGB. The alpha is not used: a light is not a
+    /// surface, and it has no coverage.
+    #[serde(default = "white_light")]
+    pub colour: Rgba8,
+}
+
+/// The colour a light has when the file does not say one: white.
+fn white_light() -> Rgba8 {
+    Rgba8::WHITE
 }
 
 /// The kinds of light.
+///
+/// The directional light of the document (the sun) is not here yet: it
+/// needs a direction, and the slice that wants one is the lighting pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LightKind {
     /// The light of the world itself: it has no place.

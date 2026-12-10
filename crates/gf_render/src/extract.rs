@@ -25,6 +25,7 @@
 //! effects (milestone 5), the layer of the UI (milestone 6).
 
 use gf_assets::AssetId;
+use gf_cellgrid::color::Rgba8;
 use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::ids::SimId;
 use gf_world::camera::Camera25;
@@ -150,14 +151,18 @@ pub struct ExtractedLight {
     pub identity: SimId,
     /// The kind of light.
     pub kind: LightKind,
-    /// Where it is. The ambient light has none that means anything.
+    /// Where it is, between the last two ticks. The ambient light has none
+    /// that means anything.
     pub position: Vec2Fx,
-    /// How high it is above the ground, in sub-units.
+    /// How high it is above the ground, between the last two ticks, in
+    /// sub-units.
     pub height: i32,
     /// How far it reaches, in sub-units.
     pub radius: i32,
     /// How bright it is, out of 255.
     pub intensity: u8,
+    /// What colour it is.
+    pub colour: Rgba8,
 }
 
 /// The state of the renderer, as the extract left it.
@@ -204,7 +209,7 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
     let mut tile_layers = the_tile_layers(world, alpha);
     tile_layers.sort_unstable_by_key(|layer| layer.identity);
 
-    let mut lights = the_lights(world, ctx, &camera, viewport);
+    let mut lights = the_lights(world, ctx, &camera, alpha, viewport);
     lights.sort_unstable_by_key(|light| light.identity);
 
     RenderWorld {
@@ -295,13 +300,21 @@ fn the_lights(
     world: &mut World,
     ctx: &ExtractCtx,
     camera: &Camera25,
+    alpha: u8,
     viewport: Option<(f32, f32)>,
 ) -> Vec<ExtractedLight> {
     let mut lights = Vec::new();
-    let mut state = world.query::<(&Identity, &Light25)>();
-    for (identity, light) in state.iter(world) {
+    let mut state = world.query::<(
+        &Identity,
+        &Transform25,
+        Option<&PreviousTransform>,
+        &Light25,
+    )>();
+    for (identity, transform, previous, light) in state.iter(world) {
+        let (position, height) =
+            interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
         if let (Some((width, height_px)), LightKind::Point) = (viewport, light.kind) {
-            let point = ctx.projection.project(light.position, light.height, camera);
+            let point = ctx.projection.project(position, height, camera);
             let radius = as_f32(i64::from(light.radius)) * ctx.projection.scale(camera.zoom)
                 / as_f32(i64::from(SUB));
             if clear_of_picture(point.x, point.y, radius, &the_picture(width, height_px)) {
@@ -311,10 +324,11 @@ fn the_lights(
         lights.push(ExtractedLight {
             identity: identity.0,
             kind: light.kind,
-            position: light.position,
-            height: light.height,
+            position,
+            height,
             radius: light.radius,
             intensity: light.intensity,
+            colour: light.colour,
         });
     }
     lights
@@ -414,9 +428,11 @@ fn between(previous: i32, current: i32, alpha: u8) -> i32 {
 mod tests {
     use super::*;
 
+    use gf_cellgrid::color::Rgba8;
     use gf_core::fixed::Vec2Fx;
     use gf_core::ids::SimId;
     use gf_world::components::{Identity, Light25, LightKind, Sprite, TileLayer, Transform25};
+    use gf_world::ecs::Entity;
 
     /// The context of a test: the oblique projection, a picture of 96 by
     /// 96 pixels, no fraction of a tick.
@@ -585,6 +601,23 @@ mod tests {
         assert_eq!(rendered.tile_layers[1].tiles, vec![7, 8]);
     }
 
+    /// A light that stands somewhere, the way the world holds one.
+    fn light_entity(world: &mut World, id: u64, kind: LightKind, x: i32, y: i32, height: i32) {
+        world.spawn((
+            Identity(SimId::new(id)),
+            Transform25 {
+                position: Vec2Fx::new(x, y),
+                height,
+            },
+            Light25 {
+                kind,
+                radius: 256,
+                intensity: 200,
+                colour: Rgba8::WHITE,
+            },
+        ));
+    }
+
     #[test]
     fn the_lights_come_in_the_order_of_their_identities() {
         let mut world = World::new();
@@ -593,16 +626,7 @@ mod tests {
             (1, LightKind::Ambient),
             (2, LightKind::Point),
         ] {
-            world.spawn((
-                Identity(SimId::new(id)),
-                Light25 {
-                    kind,
-                    position: Vec2Fx::new(256, 256),
-                    height: 128,
-                    radius: 256,
-                    intensity: 200,
-                },
-            ));
+            light_entity(&mut world, id, kind, 256, 256, 128);
         }
 
         let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
@@ -620,26 +644,8 @@ mod tests {
         let mut world = World::new();
         // One on the edge of the picture, and one far out of the reach
         // of its own light.
-        world.spawn((
-            Identity(SimId::new(1)),
-            Light25 {
-                kind: LightKind::Point,
-                position: Vec2Fx::new(0, 32 * 256),
-                height: 0,
-                radius: 256,
-                intensity: 200,
-            },
-        ));
-        world.spawn((
-            Identity(SimId::new(2)),
-            Light25 {
-                kind: LightKind::Point,
-                position: Vec2Fx::new(0, 60 * 256),
-                height: 0,
-                radius: 256,
-                intensity: 200,
-            },
-        ));
+        light_entity(&mut world, 1, LightKind::Point, 0, 32 * 256, 0);
+        light_entity(&mut world, 2, LightKind::Point, 0, 60 * 256, 0);
 
         let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
 
@@ -650,20 +656,64 @@ mod tests {
     #[test]
     fn an_ambient_light_is_never_left_out() {
         let mut world = World::new();
-        world.spawn((
-            Identity(SimId::new(1)),
-            Light25 {
-                kind: LightKind::Ambient,
-                position: Vec2Fx::new(60_000 * 256, 0),
-                height: 0,
-                radius: 0,
-                intensity: 255,
-            },
-        ));
+        light_entity(&mut world, 1, LightKind::Ambient, 60_000 * 256, 0, 0);
 
         let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
 
         assert_eq!(rendered.lights.len(), 1);
+    }
+
+    #[test]
+    fn the_light_is_extracted_where_it_stands_between_the_ticks() {
+        let mut world = World::new();
+        let entity = world
+            .spawn((
+                Identity(SimId::new(1)),
+                Transform25::at(Vec2Fx::new(512, 256)),
+                Light25 {
+                    kind: LightKind::Point,
+                    radius: 256,
+                    intensity: 200,
+                    colour: Rgba8::new(255, 200, 120, 255),
+                },
+            ))
+            .id();
+        gf_world::record_previous_transforms(&mut world);
+        world
+            .entity_mut(entity)
+            .insert(Transform25::at(Vec2Fx::new(0, 256)));
+
+        let halfway = extract(&mut world, &ctx(None, 0.5));
+        // The fraction of the tick is whole numbers: 0.5 is 128 of 255, so
+        // the light is 255 from where it started and not 256.
+        assert_eq!(halfway.lights[0].position.x, 255);
+        assert_eq!(halfway.lights[0].colour, Rgba8::new(255, 200, 120, 255));
+
+        // The light without a record stands where it is.
+        let mut world = World::new();
+        light_entity(&mut world, 1, LightKind::Point, 256, 0, 128);
+        let without = extract(&mut world, &ctx(None, 0.5));
+        assert_eq!(without.lights[0].position, Vec2Fx::new(256, 0));
+        assert_eq!(without.lights[0].height, 128);
+    }
+
+    #[test]
+    fn a_light_is_a_transform_so_the_world_hash_sees_it_move() {
+        // The light has no place of its own any more: where it is, is the
+        // transform, and the hash of the world is over the transforms.
+        let mut world = World::new();
+        light_entity(&mut world, 1, LightKind::Point, 0, 0, 0);
+        let before = gf_world::state_hash(&mut world);
+
+        let entity = {
+            let mut state = world.query::<(Entity, &Identity)>();
+            state.iter(&world).next().expect("there is one").0
+        };
+        world
+            .entity_mut(entity)
+            .insert(Transform25::at(Vec2Fx::new(256, 0)));
+
+        assert_ne!(before, gf_world::state_hash(&mut world));
     }
 
     #[test]

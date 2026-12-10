@@ -1185,6 +1185,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_ecs",
  "gf_assets",
+ "gf_cellgrid",
  "gf_core",
  "gf_sim",
  "proptest",
