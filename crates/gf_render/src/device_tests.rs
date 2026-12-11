@@ -1453,11 +1453,12 @@ fn the_lighting_pass_lights_what_the_shader_says() {
     assert!(empty[3].abs() < 1.0e-6, "nothing is there: {}", empty[3]);
 }
 
-/// A sheet of the tests: one frame of eight by eight, half of it red and
-/// half of it not there at all.
-fn test_sheets() -> (Sheets, gf_assets::AssetId, UVec2) {
-    let id = gf_assets::AssetId::new();
+/// The sheets of the sprite tests: a sheet of two frames of eight by
+/// eight, half of the first one red and half of it not there at all, and
+/// a smaller sheet of one frame, all of it green.
+fn test_sheets() -> (Sheets, gf_assets::AssetId, gf_assets::AssetId) {
     let mut store = Sheets::new();
+
     let mut image = Vec::with_capacity(16 * 8 * 4);
     for _y in 0..8 {
         for x in 0..16 {
@@ -1471,12 +1472,14 @@ fn test_sheets() -> (Sheets, gf_assets::AssetId, UVec2) {
             image.extend_from_slice(&[r, g, b, a]);
         }
     }
+    let red = gf_assets::AssetId::new();
     store.insert(
-        id,
+        red,
         SheetAsset {
+            columns: 2,
             file: SheetFile {
                 version: 1,
-                image: "sprites.png".to_owned(),
+                image: "red.png".to_owned(),
                 frame: UVec2::new(8, 8),
                 frames: 1,
                 material: 9,
@@ -1490,7 +1493,44 @@ fn test_sheets() -> (Sheets, gf_assets::AssetId, UVec2) {
             image,
         },
     );
-    (store, id, UVec2::new(8, 8))
+
+    // The smaller sheet: half the width of the first, so the texture is
+    // the size of the first and this one is padded into its layer. Its
+    // frame is four by four in the corner, and the rest of it is not
+    // there at all.
+    let mut small = Vec::with_capacity(8 * 8 * 4);
+    for y in 0..8 {
+        for x in 0..8 {
+            let (r, g, b, a) = if x < 4 && y < 4 {
+                (80, 180, 90, 255)
+            } else {
+                (0, 0, 0, 0)
+            };
+            small.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    let green = gf_assets::AssetId::new();
+    store.insert(
+        green,
+        SheetAsset {
+            columns: 2,
+            file: SheetFile {
+                version: 1,
+                image: "green.png".to_owned(),
+                frame: UVec2::new(4, 4),
+                frames: 4,
+                material: 8,
+                normal: crate::tileset::SurfaceNormal {
+                    x: 0.0,
+                    y: -1.0,
+                    z: 0.0,
+                },
+            },
+            width: 8,
+            image: small,
+        },
+    );
+    (store, red, green)
 }
 
 /// The sprite of the sprite tests: it stands at the origin, a unit wide
@@ -1518,7 +1558,7 @@ fn the_sprite_is_drawn_into_the_g_buffer() {
     let Some(context) = context() else {
         return;
     };
-    let (mut store, sheet, _frame) = test_sheets();
+    let (mut store, sheet, _green) = test_sheets();
     let texture = SheetTexture::new(context.device(), context.queue(), &store);
 
     let size = UVec2::new(24, 16);
@@ -1589,7 +1629,7 @@ fn a_raised_tile_in_front_of_a_sprite_holds_the_pixel() {
     let Some(context) = context() else {
         return;
     };
-    let (mut store, sheet, _frame) = test_sheets();
+    let (mut store, sheet, _green) = test_sheets();
     let (mut tilesets, tileset) = scene_tilesets();
     let texture = SheetTexture::new(context.device(), context.queue(), &store);
 
@@ -1645,6 +1685,70 @@ fn a_raised_tile_in_front_of_a_sprite_holds_the_pixel() {
         at(1, 5),
         [90, 70, 55, 255],
         "the raised tile holds the pixel, not the sprite behind it"
+    );
+}
+
+/// A sheet smaller than the largest draws its own frames.
+///
+/// The frame of a sheet is named in the pixels of its own image, and the
+/// shader divides by the size of the texture, which is the size of the
+/// largest sheet. So the sheet sits in the top left of its layer — the
+/// rest of the layer is nothing — and the whole of the sprite's quad is
+/// its frame, the right of it as much as the left.
+#[test]
+fn a_sheet_smaller_than_the_largest_draws_its_own_frames() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, _red, green) = test_sheets();
+    let texture = SheetTexture::new(context.device(), context.queue(), &store);
+    assert_eq!(
+        texture.size(),
+        UVec2::new(16, 8),
+        "the texture is the size of the largest sheet"
+    );
+
+    let size = UVec2::new(24, 16);
+    let mut sprite = test_sprite(green);
+    sprite.position = gf_core::fixed::Vec2Fx::new(2 * gf_core::fixed::SUB, 0);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: Vec::new(),
+        sprites: vec![sprite],
+        lights: Vec::new(),
+    };
+    let (mut tilesets, _) = scene_tilesets();
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut tilesets,
+        &mut store,
+        Some(&texture),
+    );
+    assert_eq!(frame.instances.len(), 1);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    scene
+        .draw(&context, &gbuffer, &frame, &texture, None, 0)
+        .expect("the scene is drawn");
+
+    let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
+        .expect("the albedo is read");
+    let at = |x: u64, y: u64| -> [u8; 4] {
+        let start = usize::try_from(y * u64::from(size.x) * 4 + x * 4).unwrap_or(0);
+        albedo[start..start + 4].try_into().expect("four bytes")
+    };
+    // The sprite stands two units to the right: the columns twelve to
+    // eighteen. The frame is the corner four by four of a sheet of eight
+    // by eight, so it is a quarter of the width of the texture — and the
+    // whole of the quad is the frame.
+    assert_eq!(at(13, 12), [80, 180, 90, 255], "the frame is green");
+    assert_eq!(
+        at(17, 12),
+        [80, 180, 90, 255],
+        "the right of the quad is the frame, not the padding"
     );
 }
 

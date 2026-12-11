@@ -995,6 +995,7 @@ mod tests {
         store.insert(
             id,
             SheetAsset {
+                columns: 2,
                 file: SheetFile {
                     version: 1,
                     image: "sprites.png".to_owned(),

@@ -86,23 +86,17 @@ impl SheetFile {
 pub struct SheetAsset {
     /// What the file says.
     pub file: SheetFile,
-    /// How wide the image is, in pixels. The file does not say it; the
-    /// loader reads it out of the image.
+    /// How many frames fit in a row of the image. The file does not say
+    /// it: it is the width of the image over the size of a frame, read
+    /// out of the image at the load.
+    pub columns: u32,
+    /// How wide the image is, in pixels.
     pub width: u32,
     /// The image, RGBA8, row by row.
     pub image: Vec<u8>,
 }
 
 impl SheetAsset {
-    /// How many frames fit in a row.
-    #[must_use]
-    pub fn columns(&self) -> u32 {
-        if self.file.frame.x == 0 || self.width == 0 {
-            return 0;
-        }
-        self.width / self.file.frame.x
-    }
-
     /// The size of the image, in pixels.
     #[must_use]
     pub fn size(&self) -> UVec2 {
@@ -122,13 +116,12 @@ impl SheetAsset {
     /// Where a frame is in the image, in pixels from the top left.
     #[must_use]
     pub fn frame_at(&self, frame: u32) -> Option<UVec2> {
-        let columns = self.columns();
-        if columns == 0 || frame >= self.file.frames {
+        if self.columns == 0 || frame >= self.file.frames {
             return None;
         }
         Some(UVec2::new(
-            (frame % columns) * self.file.frame.x,
-            (frame / columns) * self.file.frame.y,
+            (frame % self.columns) * self.file.frame.x,
+            (frame / self.columns) * self.file.frame.y,
         ))
     }
 }
@@ -188,7 +181,13 @@ impl AssetLoader for SheetLoader {
                 ),
             });
         }
-        Ok(Box::new(SheetAsset { file, width, image }))
+        let columns = width / file.frame.x;
+        Ok(Box::new(SheetAsset {
+            file,
+            columns,
+            width,
+            image,
+        }))
     }
 }
 
@@ -357,10 +356,29 @@ impl SheetTexture {
     }
 
     /// Puts one sheet in its layer.
+    ///
+    /// The sheet is padded to the size of the texture, which is the size
+    /// of the largest sheet: the frame of a sheet is named in the pixels
+    /// of its own image, and the shader divides by the size of the
+    /// texture, so a sheet that is smaller sits in the top left of its
+    /// layer and the rest of the layer is nothing.
     fn upload(&mut self, queue: &Queue, layer: usize, sheet: &SheetAsset) {
         let size = sheet.size();
         if size.x == 0 || size.y == 0 || size.x > self.size.x || size.y > self.size.y {
             return;
+        }
+        let mut padded = vec![0_u8; usize::try_from(self.size.x * self.size.y * 4).unwrap_or(0)];
+        for y in 0..size.y {
+            let from = usize::try_from(y * size.x * 4).unwrap_or(0);
+            let to = usize::try_from(y * self.size.x * 4).unwrap_or(0);
+            let width = usize::try_from(size.x * 4).unwrap_or(0);
+            let Some(source) = sheet.image.get(from..from + width) else {
+                break;
+            };
+            let Some(target) = padded.get_mut(to..to + width) else {
+                break;
+            };
+            target.copy_from_slice(source);
         }
         queue.write_texture(
             TexelCopyTextureInfo {
@@ -373,15 +391,15 @@ impl SheetTexture {
                 },
                 aspect: TextureAspect::All,
             },
-            &sheet.image,
+            &padded,
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(size.x * 4),
-                rows_per_image: Some(size.y),
+                bytes_per_row: Some(self.size.x * 4),
+                rows_per_image: Some(self.size.y),
             },
             Extent3d {
-                width: size.x,
-                height: size.y,
+                width: self.size.x,
+                height: self.size.y,
                 depth_or_array_layers: 1,
             },
         );
@@ -467,7 +485,7 @@ mod tests {
         let sheet = loaded();
         assert_eq!(sheet.width, 16);
         assert_eq!(sheet.rows(), 16);
-        assert_eq!(sheet.columns(), 2);
+        assert_eq!(sheet.columns, 2);
         assert_eq!(sheet.frame_at(0), Some(UVec2::new(0, 0)));
         assert_eq!(sheet.frame_at(1), Some(UVec2::new(8, 0)));
         assert_eq!(sheet.frame_at(2), Some(UVec2::new(0, 8)));
