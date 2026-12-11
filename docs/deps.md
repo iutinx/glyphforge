@@ -66,10 +66,6 @@ A version that was yanked upstream is a version to move away from: `serde`
 1.0.229 was yanked, and the pin is now 1.0.230. `cargo deny check` is what
 says so, and it runs in CI.
 
-A version that was yanked upstream is a version to move away from: `serde`
-1.0.229 was yanked, and the pin is now 1.0.230. `cargo deny check` is what
-says so, and it runs in CI.
-
 Conventions that constrain future additions (architecture.md 4.5):
 
 - Library crates use `thiserror`; `anyhow` is for binaries and tools only.
