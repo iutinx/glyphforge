@@ -54,6 +54,21 @@ fn context() -> Option<GpuContext> {
     }
 }
 
+/// A context whose device has timestamp queries, or nothing.
+///
+/// The adapter of a CI runner can lack them (the macOS runners do), and
+/// the frame timer falls back to the CPU clock there, which its own
+/// tests cover.
+fn timestamp_context() -> Option<GpuContext> {
+    let context = context()?;
+    if context.supports(wgpu::Features::TIMESTAMP_QUERY) {
+        Some(context)
+    } else {
+        tracing::info!("this device has no timestamp queries; the test is skipped");
+        None
+    }
+}
+
 /// The directory of the baked atlas, when it is there.
 fn atlas_directory() -> Option<PathBuf> {
     let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -572,7 +587,7 @@ fn pixel(pixels: &[u8], bytes_per_row: u64, x: u64, y: u64) -> Rgba8 {
 #[test]
 fn the_pass_is_measured() {
     let _guard = gpu_lock();
-    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+    let (Some(context), Some(directory)) = (timestamp_context(), atlas_directory()) else {
         return;
     };
     let atlas = load_atlas(&directory);
@@ -633,7 +648,7 @@ fn the_pass_is_measured() {
 #[test]
 fn the_timestamps_come_back_from_a_later_resolve() {
     let _guard = gpu_lock();
-    let (Some(context), Some(directory)) = (context(), atlas_directory()) else {
+    let (Some(context), Some(directory)) = (timestamp_context(), atlas_directory()) else {
         return;
     };
     let atlas = load_atlas(&directory);
