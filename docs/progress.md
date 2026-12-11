@@ -26,6 +26,14 @@ now a lamp walks the demo map and the world is lit by it. The sprites
 are the next slice of the milestone, and painted layers are deferred
 (by the author's decision, recorded in section 7).
 
+Updated a fifth time, the same day: the sprites are in. A sprite sheet
+is a file and an image, the sheets share one array texture, and the
+tiles and the sprites are painted in one far-first order. With that,
+the milestone's own list — the scene pass for the tile layers and the
+sprites, the G-buffer, the lighting, the camera and the projection
+presets, the depth sorting, the debug viewer — is done, and only the
+painted layers are left out of it.
+
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
 
@@ -47,7 +55,7 @@ installs itself.
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 | `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs — plus the close-out: `5a87816` (the test of the timestamps), `0b95eef` (the data of a file read from its bytes), `8b7fb2c` (the SimDriver stage and the errors of a stage), `5190e09` (the sandbox as a plugin) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. The sandbox is a plugin of the app now, and the bindings of it are a file. **Milestone 2, done.** |
-| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick), `c9d3213` (the G-buffer, and the scene pass that draws it), `23e3068` (the sandbox as a scene, and the key of the view), `a93313d` (the light as a transform), `1eb0a33` (the inverse of the projection), `b4b7b3d` (the lighting pass, and the lit view), `58c407a` (the lamp that walks) | `gf_world`: `Projection25` with the four presets of the document, `PreviousTransform`, which the app records at the boundary of every tick, and the **inverse** of the projection — the depth and the place of a pixel together say where in the world it is. `gf_render`: the extract (the camera, the layers, the sprites far-ones-first, the lights, interpolated between the ticks); the **G-buffer** (albedo, normal, depth as a colour attachment, material, each with its own clear); the **scene pass** (a tile is a parallelogram of forty-four bytes, far ones first, all four targets in one pass); the **tileset** (a versioned RON, watched, tile zero draws nothing); the **debug view**; and the **lighting pass** — one fullscreen draw over the albedo, the normal and the depth, into the `lit` target in `Rgba16Float`, with the ambient light and the point lights of a bounded list, Lambert against the normal, a smooth falloff to the radius. The sandbox: the demo scene, the extract stage running, the key of the view (six things: the cells, the four targets, the lit world), and the lamp that walks the map. **Milestone 3, four of its slices.** |
+| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick), `c9d3213` (the G-buffer, and the scene pass that draws it), `23e3068` (the sandbox as a scene, and the key of the view), `a93313d` (the light as a transform), `1eb0a33` (the inverse of the projection), `b4b7b3d` (the lighting pass, and the lit view), `58c407a` (the lamp that walks), `f66fb6a` (the sprite sheet), `4965ecd` (the sprites among the tiles), `724f5a6` (the wanderer) | `gf_world`: `Projection25` with the four presets of the document, `PreviousTransform`, which the app records at the boundary of every tick, and the **inverse** of the projection — the depth and the place of a pixel together say where in the world it is. `gf_render`: the extract (the camera, the layers, the sprites far-ones-first, the lights, interpolated between the ticks); the **G-buffer** (albedo, normal, depth as a colour attachment, material, each with its own clear); the **scene pass** (a tile is a parallelogram of forty-four bytes and a sprite of sixty-eight, far ones first, all four targets in one pass); the **tileset**; the **debug view**; the **lighting pass** — one fullscreen draw over the albedo, the normal and the depth, into the `lit` target in `Rgba16Float`, with the ambient light and the point lights of a bounded list; and the **sprite sheet** — a versioned RON and a PNG, whose sheets share one 2D array texture. The sandbox: the demo scene, the extract stage running, the key of the view (six things: the cells, the four targets, the lit world), the lamp that walks the map, and the wanderer, a sprite of two frames. **Milestone 3, five of its slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -93,15 +101,15 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 468 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 115 edges)"
+cargo test --workspace                                 # 483 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 116 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 63; `gf_assets` 30;
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 76; `gf_assets` 30;
 `gf_sim` 38; `gf_world` 46; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
-`sandbox` 21.
+`sandbox` 23.
 
 ## 2. Blocked on the author (still open)
 
@@ -798,6 +806,27 @@ three slices to get right. Everything here was measured on Metal.
 - **The `Rgba16Float` target binds as a float texture** with the same
   layout the other float targets use, filterable or not.
 
+### the sprite sheets, the facts
+
+- **A sheet is an asset of the renderer, like the tileset.** The data
+  and the loader are in `gf_render`, the image is a PNG, and the GPU
+  upload is the renderer's (docs/architecture.md 11.2).
+- **The frames of a sheet are a grid, and the columns are read out of
+  the image.** The file does not say how many frames fit in a row: the
+  loader divides the width of the image by the size of a frame, and the
+  asset carries the answer.
+- **The sheets share one 2D array texture**, one layer a sheet, so that
+  every sprite is in one draw call and the painter's order holds. The
+  texture is the size of the largest sheet; a smaller sheet sits in the
+  corner of its layer and the rest of the layer is transparent.
+- **The v of a frame runs against the v of the quad.** A texture's
+  first row is the top of the image, and a sprite stands from its feet
+  up, so the base of the sprite is the bottom of the frame — `1 - sy`.
+- **A sprite is cut out, not blended.** The pixels whose alpha is under
+  half are discarded, so a pixel of the picture belongs to one surface
+  and the depth, the normal and the material of the G-buffer stay
+  coherent.
+
 ### cargo-deny 0.22.3
 - `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
   `no-default-features`, `exclude-dev`, `exclude-unpublished` — there is no
@@ -1063,11 +1092,44 @@ three slices to get right. Everything here was measured on Metal.
       without it the world filled three fifths of the window on this
       Retina screen (§8.7).
 
-    The next slice of M3 is the sprites drawn into the G-buffer (the
-    extract already sorts them). Painted layers are **deferred**, by the
-    author's decision: they are in §7.3 and §17, but they are not in the
+    The sprites came next, and they are in now. What they settle:
+    - **A sprite sheet is a file and an image.** A versioned RON with
+      the size of a frame, how many frames, the material and the
+      normal, and a PNG of RGB or RGBA beside it. The frames are a grid,
+      the width of the image over the size of a frame, the way the
+      atlas is (appendix B).
+    - **All the sheets share one texture**, a 2D array with one layer a
+      sheet, in the order of their identities. That is not thrift: the
+      painter's order is the only depth there is, so every sprite has
+      to be in one draw call, and one draw call binds one texture. The
+      texture is the size of the largest sheet and a smaller one sits
+      in the corner of its layer, padded.
+    - **A sprite stands up.** Its near corner is where it stands, its
+      right edge is its width along x and its up edge is its height,
+      and its depth is the depth of where it stands. Its colour comes
+      from the frame; its normal (the camera's way) and its material
+      from the sheet.
+    - **Cut out, not blended.** The pixels the frame does not cover are
+      discarded, so a pixel of the picture belongs to one surface and
+      the G-buffer stays coherent.
+    - **The tiles and the sprites are one list, sorted far-first
+      together.** The device test holds a raised tile over the sprite
+      behind it: the tile wins the pixels they share. Two passes would
+      draw the sprite after every tile, and it would win where it
+      should not.
+    - **The v of the frame runs against the v of the quad.** The image
+      has its first row at the top and a sprite stands from its feet
+      up, so the base of the sprite is the bottom of the frame. The
+      wanderer was upside down before that was clear.
+
+    The milestone's own list is done: the scene pass for the tile layers
+    and the sprites, the G-buffer, the lighting, the camera and the
+    projection presets, the depth sorting, the debug viewer. **The
+    painted layers are the one thing left out of it, deferred** (the
+    author's decision): they are in §7.3 and §17, they are not in the
     acceptance sentence, and they need a texture-set pipeline and a
-    per-pixel depth of their own.
+    per-pixel depth of their own. The next milestone is **M4, the
+    glyphize** — the critical one.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
