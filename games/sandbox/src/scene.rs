@@ -24,7 +24,7 @@ use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::glam::UVec2;
 use gf_core::ids::AssetId;
 use gf_world::camera::Camera25;
-use gf_world::components::{Light25, LightKind, TileLayer, Transform25};
+use gf_world::components::{Light25, LightKind, Sprite, TileLayer, Transform25};
 
 use crate::plugin::repository_root;
 
@@ -34,9 +34,20 @@ use crate::plugin::repository_root;
 /// is watched, like the colours of the picture are.
 pub const TILESET_FILE: &str = "games/sandbox/assets/tileset.ron";
 
+/// The file of the sprite sheet, relative to the root of the repository.
+///
+/// Edit this file while the sandbox runs and the wanderer changes: the
+/// file is watched, like the tileset is.
+pub const SHEET_FILE: &str = "games/sandbox/assets/wanderer.ron";
+
 /// The file of the tileset.
 pub fn tileset_path() -> std::path::PathBuf {
     repository_root().join(TILESET_FILE)
+}
+
+/// The file of the sprite sheet.
+pub fn sheet_path() -> std::path::PathBuf {
+    repository_root().join(SHEET_FILE)
 }
 
 /// The size of the map, in tiles.
@@ -96,6 +107,31 @@ pub fn lamp_at(tick: u64) -> Vec2Fx {
         LAMP_MIDDLE.0 + dmath::cosf(angle) * LAMP_ORBIT,
         LAMP_MIDDLE.1 + dmath::sinf(angle) * LAMP_ORBIT,
     )
+}
+
+/// Where the wanderer stands, in units of the world.
+const WANDERER_AT: (i32, i32) = (3, 6);
+
+/// How big the wanderer is, in sub-units: a unit wide and two tall.
+const WANDERER_SIZE: (i32, i32) = (SUB, 2 * SUB);
+
+/// Spawns the wanderer: a sprite that names the sheet, standing on the
+/// grass beside the road.
+pub fn spawn_wanderer(app: &mut App, sheet: AssetId) {
+    app.spawn((
+        Transform25 {
+            position: Vec2Fx::new(
+                WANDERER_AT.0.saturating_mul(SUB),
+                WANDERER_AT.1.saturating_mul(SUB),
+            ),
+            height: 0,
+        },
+        Sprite {
+            sheet,
+            frame: 0,
+            size: Vec2Fx::new(WANDERER_SIZE.0, WANDERER_SIZE.1),
+        },
+    ));
 }
 
 /// Spawns the demo scene: the camera, the lights, and the two layers of

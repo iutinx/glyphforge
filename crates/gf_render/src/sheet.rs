@@ -321,12 +321,15 @@ impl SheetTexture {
                 UVec2::new(one.x.max(other.x), one.y.max(other.y))
             });
         let layers = u32::try_from(sheets.len()).unwrap_or(u32::MAX);
+        // The texture has at least one layer, even for an empty store:
+        // a texture of no layers is not a texture.
+        let layers = layers.max(1);
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("sprite sheets"),
             size: Extent3d {
                 width: size.x.max(1),
                 height: size.y.max(1),
-                depth_or_array_layers: layers.max(1),
+                depth_or_array_layers: layers,
             },
             mip_level_count: 1,
             sample_count: 1,

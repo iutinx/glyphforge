@@ -41,10 +41,10 @@ use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, Prese
 use gf_input::{Actions, Bindings, BindingsLoader};
 use gf_render::{
     AtlasTexture, GBuffer, GBufferTarget, Layer, LayerUniforms, LightingPass, LitTarget,
-    PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, TilesetAsset, TilesetLoader,
-    Tilesets, ViewMode, ViewPass, build_scene,
+    PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, SheetAsset, SheetLoader,
+    SheetTexture, Sheets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass, build_scene,
 };
-use gf_world::components::{Light25, LightKind, TickInput, Transform25};
+use gf_world::components::{Light25, LightKind, Sprite, TickInput, Transform25};
 use gf_world::ecs::{Query, Res, ResMut, Stored};
 use gf_world::projection::Projection25;
 
@@ -284,6 +284,7 @@ impl Plugin for SandboxPlugin {
         app.assets_mut().add_loader(Box::new(LookLoader));
         app.assets_mut().add_loader(Box::new(BindingsLoader));
         app.assets_mut().add_loader(Box::new(TilesetLoader));
+        app.assets_mut().add_loader(Box::new(SheetLoader));
 
         let state = Rc::new(RefCell::new(State::new(self)));
 
@@ -299,6 +300,10 @@ impl Plugin for SandboxPlugin {
             // move.
             scene::spawn(app, tileset);
         }
+        if let Some(sheet) = load_sheet(app, &mut state.borrow_mut()) {
+            // The wanderer stands on the grass, and he walks.
+            scene::spawn_wanderer(app, sheet);
+        }
 
         // The simulation: a counter of the ticks, which the reading of
         // the frame shows, so that the window proves the simulation
@@ -306,6 +311,7 @@ impl Plugin for SandboxPlugin {
         app.insert_resource(Stored(TickCounter::default()));
         app.add_sim_system(gf_app::SimStage::Update, tick_count);
         app.add_sim_system(gf_app::SimStage::Update, walk_light);
+        app.add_sim_system(gf_app::SimStage::Update, walk_wanderer);
 
         // The stages of the frame. The state is shared by the systems
         // of the plugin: it is the plugin's own parts, not a resource
@@ -360,6 +366,21 @@ fn walk_light(mut lamps: Query<(&mut Transform25, &Light25)>, tick: Res<TickInpu
     }
 }
 
+/// The system of the simulation that walks the wanderer.
+///
+/// The frame of the sprite is a pure function of the tick: the two
+/// frames of the sheet, one with the feet apart and one with them
+/// together, and a step every twenty ticks
+/// (docs/architecture.md 6.2).
+#[allow(clippy::needless_pass_by_value)]
+fn walk_wanderer(mut sprites: Query<&mut Sprite>, tick: Res<TickInput>) {
+    let step = tick.0.tick.as_u64() / 20;
+    let frame = u32::try_from(step % 2).unwrap_or(0);
+    for mut sprite in &mut sprites {
+        sprite.frame = frame;
+    }
+}
+
 /// Everything the plugin owns.
 struct State {
     /// The atlas of the glyphs, on the CPU.
@@ -381,6 +402,13 @@ struct State {
     tilesets: Tilesets,
     /// The handle of the tileset, for the events of the assets.
     tileset_handle: Option<Handle<TilesetAsset>>,
+    /// The sprite sheets, by the identity of their asset.
+    sheets: Sheets,
+    /// The handle of the sheet of the wanderer, for the events.
+    sheet_handle: Option<Handle<SheetAsset>>,
+    /// Whether the sheets changed on disk, or are new: the texture of
+    /// them has to be made again.
+    sheets_dirty: bool,
     /// The projection the world is drawn with.
     projection: Projection25,
     /// What the extract handed over, for the Render stage.
@@ -427,6 +455,9 @@ impl State {
             action_names: Vec::new(),
             tilesets: Tilesets::new(),
             tileset_handle: None,
+            sheets: Sheets::new(),
+            sheet_handle: None,
+            sheets_dirty: false,
             projection: PROJECTION,
             render_world: None,
             mode: plugin.mode,
@@ -466,6 +497,8 @@ struct Gpu {
     gbuffer: Option<GBuffer>,
     /// The lit world, what the lighting pass leaves.
     lit: Option<LitTarget>,
+    /// The sprite sheets on the GPU, one layer a sheet.
+    sheets: SheetTexture,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: Option<AtlasTexture>,
     /// The cells of the layer, on the GPU.
@@ -499,6 +532,9 @@ impl Gpu {
         let scene = ScenePass::new(&context)?;
         let lighting = LightingPass::new(&context)?;
         let view = ViewPass::new(&context)?;
+        // The sheets start empty: one layer of one transparent pixel,
+        // which is what an empty store builds.
+        let sheets = SheetTexture::new(context.device(), context.queue(), &Sheets::new());
         Ok(Self {
             context,
             surface: Some(surface),
@@ -509,6 +545,7 @@ impl Gpu {
             view,
             gbuffer: None,
             lit: None,
+            sheets,
             atlas_texture: None,
             layer: None,
             grid: UVec2::ZERO,
@@ -627,6 +664,35 @@ fn load_tileset(app: &mut App, state: &mut State) -> Option<gf_core::ids::AssetI
     Some(id)
 }
 
+/// Loads the sprite sheet of the wanderer, and puts it in the store.
+///
+/// The store is the CPU side; the texture of it is built by the Render
+/// stage, when the sheets have changed.
+fn load_sheet(app: &mut App, state: &mut State) -> Option<gf_core::ids::AssetId> {
+    let path = scene::sheet_path();
+    if let Err(error) = app
+        .assets_mut()
+        .watch(path.parent().unwrap_or(Path::new(".")))
+    {
+        tracing::error!(%error, "the sprite sheet cannot be watched");
+    }
+    let handle = app.assets_mut().load::<SheetAsset>(&path);
+    let Some(sheet) = app.assets().get(&handle).cloned() else {
+        tracing::warn!(
+            path = %path.display(),
+            "the sprite sheet was not loaded; the wanderer is not there"
+        );
+        state.sheet_handle = Some(handle);
+        return None;
+    };
+    let id = handle.id();
+    state.sheets.insert(id, sheet);
+    state.sheet_handle = Some(handle);
+    state.sheets_dirty = true;
+    tracing::info!(frames = ?state.sheets.get(id).map(|s| s.file.frames), "the sprite sheet is loaded");
+    Some(id)
+}
+
 /// Puts a file of bindings into the app.
 ///
 /// The app starts with an empty map of actions, because only a game
@@ -653,6 +719,7 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut bindings_changed = false;
     let mut atlas_changed = false;
     let mut tileset_changed = false;
+    let mut sheet_changed = false;
     {
         let state = state.borrow_mut();
         for event in app.assets_mut().drain_events() {
@@ -669,6 +736,8 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
                         atlas_changed = true;
                     } else if state.tileset_handle.as_ref().is_some_and(|h| h.id() == id) {
                         tileset_changed = true;
+                    } else if state.sheet_handle.as_ref().is_some_and(|h| h.id() == id) {
+                        sheet_changed = true;
                     }
                 }
                 AssetEvent::Failed { path, message } => {
@@ -719,6 +788,17 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
             tracing::info!("the tileset was loaded again");
             let id = handle.id();
             state.tilesets.insert(id, tileset);
+        }
+    }
+    if sheet_changed {
+        let mut state = state.borrow_mut();
+        if let Some(handle) = state.sheet_handle.clone()
+            && let Some(sheet) = app.assets().get::<SheetAsset>(&handle).cloned()
+        {
+            tracing::info!("the sprite sheet was loaded again");
+            let id = handle.id();
+            state.sheets.insert(id, sheet);
+            state.sheets_dirty = true;
         }
     }
 
@@ -898,10 +978,25 @@ fn held_text(action_names: &[String], input: &Actions) -> String {
     }
 }
 
-/// Draws the picture into the window.
+/// Makes the layer of the cells of the picture, when the grid changed, and
+/// uploads the cells and the uniforms of it.
 ///
-/// This is the Render stage. The GPU side is made the first time the
-/// window has a handle, and the surface is made again when it is lost.
+/// Returns whether the layer was made, which is when the picture of the
+/// window is taken.
+fn upload_cells(gpu: &mut Gpu, cell_px: UVec2, picture: &Picture) -> bool {
+    let made = gpu.layer.is_none() || gpu.grid != picture.world;
+    if made && let Err(error) = make_layer(gpu, cell_px, picture) {
+        tracing::error!(%error, "could not make the layer");
+        return false;
+    }
+    let Some(layer) = gpu.layer.as_ref() else {
+        return false;
+    };
+    layer.upload_cells(gpu.context.queue(), picture.buffer.as_bytes());
+    layer.upload_uniforms(gpu.context.queue(), &picture.uniforms);
+    made
+}
+
 /// Draws the picture into the window.
 ///
 /// This is the Render stage. The GPU side is made the first time the
@@ -914,11 +1009,8 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut guard = state.borrow_mut();
     let state = &mut *guard;
 
-    // What the window shows this frame, and the instances of the
-    // picture, from what the extract handed over. The store of the
-    // tilesets is a part of the state the GPU side does not hold, so
-    // the building happens before the GPU side is taken. The extract
-    // stays with the frame: the lighting reads its lights.
+    // What the window shows this frame, and the extract of the world,
+    // which the lighting reads its lights from.
     let window_px = UVec2::new(window.width(), window.height());
     let showing_world = state.mode.view().is_some();
     let rendered = if showing_world {
@@ -926,21 +1018,34 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     } else {
         RenderWorld::default()
     };
-    let frame = if showing_world {
-        build_scene(
-            &rendered,
-            Some((window_px.x, window_px.y)),
-            &mut state.tilesets,
-        )
-    } else {
-        SceneFrame::default()
-    };
 
     ensure_gpu(app, state);
     let Some(gpu) = state.gpu.as_mut() else {
         return;
     };
     gpu.timer.begin();
+
+    // The sheets that changed on disk, or are new, are uploaded again,
+    // and the instances of the picture are built with them.
+    if state.sheets_dirty {
+        gpu.sheets = SheetTexture::new(gpu.context.device(), gpu.context.queue(), &state.sheets);
+        state.sheets_dirty = false;
+        tracing::info!(
+            sheets = state.sheets.len(),
+            "the sprite sheets are uploaded"
+        );
+    }
+    let frame = if showing_world {
+        build_scene(
+            &rendered,
+            Some((window_px.x, window_px.y)),
+            &mut state.tilesets,
+            &mut state.sheets,
+            Some(&gpu.sheets),
+        )
+    } else {
+        SceneFrame::default()
+    };
 
     // The surface is made again when it was lost.
     if gpu.surface.is_none() {
@@ -984,21 +1089,7 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let Some(picture) = state.picture.take() else {
         return;
     };
-
-    // The cells live in a buffer of their own, so the layer is made
-    // again when the grid changes.
-    let layer_made = gpu.layer.is_none() || gpu.grid != picture.world;
-    if layer_made && let Err(error) = make_layer(gpu, state.cell_px, &picture) {
-        tracing::error!(%error, "could not make the layer");
-        return;
-    }
-    {
-        let Some(layer) = gpu.layer.as_ref() else {
-            return;
-        };
-        layer.upload_cells(gpu.context.queue(), picture.buffer.as_bytes());
-        layer.upload_uniforms(gpu.context.queue(), &picture.uniforms);
-    }
+    let layer_made = upload_cells(gpu, state.cell_px, &picture);
 
     // The draw.
     let outcome = if showing_world {
@@ -1107,10 +1198,14 @@ fn draw_world_view(
         return Ok(());
     };
 
-    if let Err(error) = gpu
-        .scene
-        .draw(&gpu.context, gbuffer, frame, Some(&gpu.timer), 0)
-    {
+    if let Err(error) = gpu.scene.draw(
+        &gpu.context,
+        gbuffer,
+        frame,
+        &gpu.sheets,
+        Some(&gpu.timer),
+        0,
+    ) {
         return Err(format!("could not draw the scene: {error}"));
     }
     let camera = render.camera.unwrap_or_default();
@@ -1448,6 +1543,44 @@ mod tests {
             scene::PLATFORM.x,
             "the platform is its own size"
         );
+    }
+
+    #[test]
+    fn the_wanderer_is_a_sprite_and_walks() {
+        use gf_world::components::Sprite;
+
+        let mut app = App::new();
+        app.add_plugin(plugin());
+
+        let sprite = |app: &mut App| {
+            app.world_mut()
+                .query::<&Sprite>()
+                .iter(app.world())
+                .map(|sprite| (sprite.sheet, sprite.frame))
+                .next()
+                .expect("the wanderer is there")
+        };
+        let (sheet, frame) = sprite(&mut app);
+        assert!(!sheet.is_nil(), "the wanderer names a sheet");
+        assert_eq!(frame, 0, "the walk starts at the first frame");
+
+        // Twenty ticks are one step of the walk, and the sheet has two
+        // frames: the wanderer has the other one after the first step.
+        app.run_headless(21).expect("the app runs");
+        let (walked_sheet, walked_frame) = sprite(&mut app);
+        assert_eq!(walked_sheet, sheet, "the sheet does not change");
+        assert_eq!(walked_frame, 1, "the wanderer walks");
+    }
+
+    #[test]
+    fn the_shipped_sheet_has_the_frames_the_wanderer_walks() {
+        // The sheet that ships is the one the scene names, and its frames
+        // are the ones the walk goes through.
+        let path = scene::sheet_path();
+        let text = std::fs::read_to_string(&path).expect("the sheet is there");
+        assert!(text.contains("frames: 2"), "the walk has two frames");
+        let png = path.with_file_name("wanderer.png");
+        assert!(png.is_file(), "the image of the sheet is there");
     }
 
     #[test]
