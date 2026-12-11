@@ -75,6 +75,7 @@ mod tests {
         }
 
         assert!(config.is_absolute());
+        assert!(cache.is_absolute());
     }
 
     #[test]
