@@ -86,6 +86,21 @@ pub(crate) const WORLD_CELL: UVec2 = UVec2::new(6, 12);
 /// one the presets offer (docs/architecture.md 7.1).
 const PROJECTION: Projection25 = Projection25::oblique();
 
+/// The projection at the scale factor of the screen.
+///
+/// The projection is in pixels per unit, and the picture is in physical
+/// pixels: a screen that draws twice as many of them draws a unit of the
+/// world with twice as many, which is what the same world looks like on
+/// the glass (docs/architecture.md 8.7).
+fn projection_at(scale_factor: f64) -> Projection25 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    let pixels_per_unit = PROJECTION.pixels_per_unit * scale_factor as f32;
+    Projection25 {
+        pixels_per_unit,
+        ..PROJECTION
+    }
+}
+
 /// How deep the depth view reads as white, in units of the world.
 ///
 /// The world ahead of the camera of the demo reaches about forty units,
@@ -709,9 +724,18 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
 
     // The atlas follows the scale factor of the screen: a screen that
     // draws twice as many pixels needs the atlas of the bigger cells.
-    let cell_px = cell_px_for(app.window_state().scale_factor);
+    let scale_factor = app.window_state().scale_factor;
+    let cell_px = cell_px_for(scale_factor);
     if cell_px != state.borrow().cell_px {
         load_atlas(app, &mut state.borrow_mut(), cell_px);
+    }
+    // The world follows the scale factor too: the picture is in physical
+    // pixels, so a screen that draws twice as many of them draws a unit
+    // of the world with twice as many (docs/architecture.md 8.7).
+    let projection = projection_at(scale_factor);
+    if projection != state.borrow().projection {
+        tracing::info!(?projection, "the world follows the screen");
+        state.borrow_mut().projection = projection;
     }
 }
 
@@ -1488,5 +1512,22 @@ mod tests {
         assert_eq!(cell_px_for(2.0), UVec2::new(12, 24));
         assert_eq!(cell_px_for(1.5), UVec2::new(12, 24));
         assert_eq!(cell_px_for(3.0), UVec2::new(12, 24));
+    }
+
+    #[test]
+    fn the_world_is_drawn_in_the_physical_pixels_of_the_screen() {
+        // The picture is in physical pixels, so a screen that draws twice
+        // as many of them draws a unit of the world with twice as many:
+        // the same world on the glass (docs/architecture.md 8.7).
+        assert_eq!(projection_at(1.0).pixels_per_unit, 6.0);
+        assert_eq!(projection_at(2.0).pixels_per_unit, 12.0);
+        assert_eq!(projection_at(1.5).pixels_per_unit, 9.0);
+
+        // The rest of the projection is the one the game picked.
+        let at_two = projection_at(2.0);
+        assert_eq!(at_two.k_depth, PROJECTION.k_depth);
+        assert_eq!(at_two.k_height, PROJECTION.k_height);
+        assert_eq!(at_two.depth_a, PROJECTION.depth_a);
+        assert_eq!(at_two.depth_b, PROJECTION.depth_b);
     }
 }
