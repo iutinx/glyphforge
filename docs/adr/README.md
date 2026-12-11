@@ -12,6 +12,19 @@ per decision: `NNNN-short-title.md`.
 | [0002](0002-reserved-crate-layers.md) | Layer assignment for reserved crates | Accepted |
 | [0003](0003-fonts-and-bitmap-atlas.md) | The fonts, and the bitmap atlas | Accepted |
 
+## Spikes
+
+The verdicts of the risk spikes of architecture.md §18. A spike takes no
+number: its file is `spike-<id>.md`, and what survives of the spike is the
+verdict. The code is throwaway and lives on a branch of its own.
+
+| Spike | Question | Verdict |
+|-------|----------|---------|
+| [S1](spike-s1.md) | Does the glyphize look good from 2.5D layers? | Done — shape matching and edges together; the edge overlay is a switch of its own; the normal is `Rgba8Unorm`; supersample one |
+| [S2](spike-s2.md) | Does the glyphize fit its budget? | Done — not as it stood; the block is read every third texel |
+| [S3](spike-s3.md) | Does the UI text stay readable over a busy world? | Done — only with a backplate of about three quarters |
+| [S8](spike-s8.md) | The camera against the shimmer | Done — a quarter-of-a-cell snap and a hysteresis of 0.15 |
+
 ## Template
 
 ```markdown

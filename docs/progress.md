@@ -113,13 +113,21 @@ Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
 
 ## 2. Blocked on the author (still open)
 
-CI has **never run** (0 workflow runs). The workflow triggers on pushes to
-`main` and on pull requests, and `main` does not exist.
+CI has **never run** (0 workflow runs, checked against the API on
+2026-12-11). The reason is not `main`: the workflow file has been on the
+default branch since the first commit (`3f9c4c2`), and `on: pull_request:`
+has **no branch filter**, so a pull request into any base branch runs the
+jobs. What has never happened is that a pull request was opened. Only the
+`push` trigger needs `main`.
 
-1. Settings → Branches → rename the default branch `m0-workspace-skeleton`
-   to `main`.
-2. Open the PR: `https://github.com/iutinx/glyphforge/compare/main...m0-gf-core?expand=1`
-3. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`.
+1. Open the PR `m0-workspace-skeleton...m0-gf-core`:
+   `https://github.com/iutinx/glyphforge/compare/m0-workspace-skeleton...m0-gf-core?expand=1`
+   and watch the jobs. That is the whole unblock.
+2. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`, and
+   the rest of the stack the same way.
+3. Settings → Branches → rename the default branch `m0-workspace-skeleton`
+   to `main`, so the `push` trigger fires and the repository has a normal
+   default. This is wanted, but it is **not** a precondition for CI.
 
 Watch the jobs through the public API (no `gh` installed):
 
@@ -916,6 +924,12 @@ three slices to get right. Everything here was measured on Metal.
 
 ## 7. First steps for the next session
 
+> **The forward look is `docs/next-steps.md` now.** It holds the slices of
+> milestone 4, the decisions they settle and the loose ends. This section
+> stays as the record of how the project got here, and the branch table,
+> the test counts and the acceptance tables above are the parts to keep
+> current.
+
 1. Ask the author whether the default branch has been renamed and the PRs
    opened; watch CI on all three operating systems. Nothing else should be
    assumed green until that has happened. **The acceptance of milestone 1
@@ -1155,10 +1169,16 @@ three slices to get right. Everything here was measured on Metal.
      shaders finally need it. Hot reload from disk is `gf_assets`' job in
      M2; today the sources are embedded with `include_str!`.
    - **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
-     blocks of characters the bake draws. When the asset layer arrives, that
-     list becomes a file, and the baker reads it.
-6. **The atlas loader is temporary.** `gf_render::atlas` reads the three
-   files of an atlas by hand, because the renderer owns the upload of the
-   atlases (architecture.md 4.2). The asset layer of M2 (`gf_assets`)
-   replaces it; the file format itself — `gf_cellgrid::AtlasFile`, with
-   its version — is the part that stays.
+     blocks of characters the bake draws. The asset layer of M2 arrived and
+     the list did not move with it, because the glyph set is a file of the
+     glyphize, not of the asset layer: it is the first slice of M4
+     (`docs/next-steps.md` M4a) that turns it into a versioned file the
+     baker reads.
+6. **The atlas loader is temporary.** *Superseded: this was done in M2, and
+   the note is kept for the record.* `gf_render::atlas` used to read the
+   three files of an atlas by hand, because the renderer owns the upload of
+   the atlases (architecture.md 4.2). The asset layer of M2 replaced it:
+   the loader is `gf_cellgrid::atlas::AtlasLoader` now, and `gf_render` has
+   no `atlas` module at all — it keeps the GPU upload. The file format
+   itself — `gf_cellgrid::AtlasFile`, with its version — is the part that
+   stayed.
