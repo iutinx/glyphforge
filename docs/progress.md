@@ -37,6 +37,16 @@ painted layers are left out of it.
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
 
+Updated a sixth time, 2026-12-11, in a session that worked in the documents.
+The forward look is `docs/next-steps.md` now, and section 7 lost two notes
+that M2 and M3 had overtaken. The CI blocker of section 2 was re-read and is
+smaller than it was: the workflow file has been on the default branch since
+the first commit, and `on: pull_request:` has no branch filter, so a pull
+request into **any** base branch runs the jobs — `main` is only the `push`
+trigger's. With that, the branches were pushed: `m3-scene` (the two commits
+of the documents) and `m2-app-sim` (the five commits of the close-out that
+its remote was missing). The first pull request is the step that remains.
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
@@ -128,6 +138,11 @@ jobs. What has never happened is that a pull request was opened. Only the
 3. Settings → Branches → rename the default branch `m0-workspace-skeleton`
    to `main`, so the `push` trigger fires and the repository has a normal
    default. This is wanted, but it is **not** a precondition for CI.
+
+The branches are pushed (2026-12-11): `m3-scene` and `m2-app-sim` are in sync
+with their remotes, and the remote of `m2-app-sim` carries the five
+close-out commits it was missing — so a pull request for it shows the branch
+as it is, not the branch as the remote had left it.
 
 Watch the jobs through the public API (no `gh` installed):
 

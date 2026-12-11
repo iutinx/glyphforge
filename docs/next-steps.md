@@ -25,9 +25,10 @@ updated: 2026-12-11
 
 ## 1. Where the project stands
 
-Branch `m3-scene`, commit `a3ce8e5`. The 483 tests of [[progress]] §1 are
-green on macOS; nothing should be called green anywhere else until CI has
-run.
+Branch `m3-scene`, pushed. The last code commit is `a3ce8e5` — the sprites,
+which closed M3 — and the commits after it are the documents; the newest of
+them is the top row of §8. The 483 tests of [[progress]] §1 are green on
+macOS; nothing should be called green anywhere else until CI has run.
 
 | Milestone | State | Where |
 |---|---|---|
@@ -365,6 +366,7 @@ first.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-11 | — | The branches pushed: `m3-scene` (this note) and `m2-app-sim` (the five close-out commits its remote was missing). The pull request is the step that makes the jobs run. | 483 |
 | 2026-12-11 | — | The first slice given its files (§3.3, in the format §19.2 asks for), and the first decision given its second way: the tileset and the sheets are also precedents, so the rule is stated under the examples. | 483 |
 | 2026-12-11 | — | This note extended: the CI blocker re-read (a pull request runs the jobs on any base), the branch of M4 named, the ADR index completed. | 483 |
 | 2026-12-11 | — | M3 closed: the sprites are in, and the milestone's own list is done. The painted layers are deferred. This note written. | 483 |
