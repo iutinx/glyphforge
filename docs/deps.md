@@ -14,11 +14,29 @@ rather than trusting this table.
 |-------|---------|---------|---------|-----|-------------------------|
 | `cargo_metadata` | 0.23.1 | MIT OR Apache-2.0 | `tools/gf_cli` | Reads the workspace dependency graph (names, kinds, renames) so the layer rules can be enforced mechanically (architecture.md 4.4) | Hand-parsing `Cargo.toml` (misses renames and dependency kinds); scraping `cargo tree` text (brittle) |
 | `anyhow` | 1.0.105 | MIT OR Apache-2.0 | `tools/gf_cli` (binary only) | Ergonomic error handling in binaries and tools, per the convention in architecture.md 4.5 | `thiserror` for a CLI (unnecessary ceremony) |
+| `glam` | 0.34.3 | MIT OR Apache-2.0 | `gf_core` | Vector and matrix types, re-exported through `gf_core` (architecture.md 4.2). The `libm` feature is enabled so its transcendental functions prefer the pure-Rust library over std, which keeps them deterministic | `nalgebra` (much heavier); hand-rolled vector types (wasted effort) |
+| `libm` | 0.2.16 | MIT | `gf_core` | Pure-Rust transcendental functions, reached only through `gf_core::dmath`, so sim results agree across platforms (architecture.md 6.2) | Platform libm via `f64::sin` and friends (not portable); fixed-point everywhere (too restrictive for 2.5D math) |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | `gf_core` | Derives on ID, tick and RNG types so they can appear in RON assets, saves and replays | Hand-written impls for each type |
+| `thiserror` | 2.0.21 | MIT OR Apache-2.0 | `gf_core` | The engine's base error type (architecture.md 4.5: `thiserror` in libraries) | Manual `Display` and `Error` impls |
+| `tracing` | 0.1.44 | MIT | `gf_core` | Logging facade used across the engine (architecture.md 4.5) | `log` (no spans, which the frame and pass profiling needs) |
+| `tracing-subscriber` | 0.3.23 | MIT | `gf_core` | Installs the global subscriber in `gf_core::logging` | Rolling our own formatter |
+| `uuid` | 1.29.3 | Apache-2.0 OR MIT | `gf_core` | Backs `AssetId`, so asset references survive renames and moves (architecture.md 11.1) | 128-bit integers without formatting (no standard textual form) |
+| `proptest` | 1.12.0 | MIT OR Apache-2.0 | `gf_core` (dev only) | Property tests for RNG streams, tick arithmetic and range invariants | `quickcheck` (less expressive); example-based tests only |
+
+A version that was yanked upstream is a version to move away from: `serde`
+1.0.229 was yanked, and the pin is now 1.0.230. `cargo deny check` is what
+says so, and it runs in CI.
 
 Conventions that constrain future additions (architecture.md 4.5):
 
 - Library crates use `thiserror`; `anyhow` is for binaries and tools only.
 - Versions live in `[workspace.dependencies]` in the root `Cargo.toml`.
+
+## Deliberately not taken
+
+| Area | Candidate | Decision |
+|------|-----------|----------|
+| RNG | `rand_xoshiro`, `rand_pcg` | **Implemented in-tree** as `gf_core::random`: xoshiro256\*\* seeded through SplitMix64. The algorithm is small, and the simulation's determinism should not depend on a third-party crate's release cadence or on `rand_core`'s API churn. Correctness is pinned by golden vectors generated from the reference implementations, not from our own code. |
 
 ## Planned, not yet added
 
@@ -28,9 +46,6 @@ the architecture document.
 
 | Area | Crate(s) | Notes |
 |------|----------|-------|
-| Math | `glam` | `libm` feature for deterministic paths |
-| Deterministic math | `libm` | sim code reaches it only through `gf_core::dmath` |
-| RNG | `rand_xoshiro` or `rand_pcg` | stable, versioned algorithm |
 | Ordered maps | `indexmap` | deterministic iteration in sim code |
 | ECS | `bevy_ecs` (standalone) | pinned; `hecs` is the alternative (open question O4) |
 | Reflection | `bevy_reflect` | behind a `gf_world` facade (open question O6) |
@@ -38,7 +53,7 @@ the architecture document.
 | GPU | `wgpu`, `naga` | pinned together with the editor crates |
 | Pod casting | `bytemuck` | GPU struct casting |
 | Editor UI | `egui`, `eframe`, `egui_wgpu`, `egui_dock` | version-locked with `wgpu` |
-| Serialization | `serde`, `ron`, one binary format | choose `postcard` / `bincode` / `rkyv` at M2 |
+| Serialization | `ron`, one binary format | choose `postcard` / `bincode` / `rkyv` at M2 |
 | Compression | `zstd` | optional, for packed assets |
 | File watching | `notify` | hot reload, debounced |
 | Font baking | `fontdue` or `ab_glyph`, `etagere` | offline tooling only |
@@ -46,9 +61,7 @@ the architecture document.
 | UI layout | `taffy` | decision D14, resolved by spike S4 |
 | Audio | `kira` (on `cpal`) | |
 | Dirs | `directories` | user paths, never next to the executable |
-| Logging | `tracing`, `tracing-subscriber` | |
-| Errors | `thiserror` | library crates |
-| Testing | `insta`, `proptest`, `criterion` | |
+| Testing | `insta`, `criterion` | snapshots and benchmarks |
 | Tooling | `cargo-deny`, `cargo-packager` or `cargo-bundle` | |
 | Steam (optional) | `steamworks` | feature-gated |
 
