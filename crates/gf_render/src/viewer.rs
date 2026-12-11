@@ -44,6 +44,8 @@ pub enum ViewMode {
     Depth,
     /// Which material the surfaces are: one colour per material.
     Material,
+    /// The world lit, the way the lighting pass left it.
+    Lit,
 }
 
 impl ViewMode {
@@ -55,6 +57,7 @@ impl ViewMode {
             Self::Normal => 1,
             Self::Depth => 2,
             Self::Material => 3,
+            Self::Lit => 4,
         }
     }
 
@@ -74,8 +77,10 @@ pub struct ViewUniforms {
     pub mode: u32,
     /// The depth that reads as white.
     pub depth_scale: f32,
+    /// How bright the lit target is before the tone map.
+    pub exposure: f32,
     /// Padding, so that the struct is a whole number of sixteen bytes.
-    pub padding: [f32; 2],
+    pub padding: f32,
 }
 
 /// The layouts of the pass: the uniforms, and the two shapes of target.
@@ -229,11 +234,13 @@ impl ViewPass {
     /// Shows one target of the G-buffer in a target of the window.
     ///
     /// The `depth_scale` is the depth that reads as white in the depth
-    /// view; the other views do not use it.
+    /// view; the `exposure` is how bright the lit target is before the
+    /// tone map. The other views use neither.
     ///
     /// # Errors
     ///
     /// Returns an error when the pipeline cannot be built.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         context: &GpuContext,
@@ -241,6 +248,7 @@ impl ViewPass {
         source: &TextureView,
         mode: ViewMode,
         depth_scale: f32,
+        exposure: f32,
         format: TextureFormat,
     ) -> Result<(), RenderError> {
         let pipeline = Self::pipeline(
@@ -259,7 +267,12 @@ impl ViewPass {
             } else {
                 1.0
             },
-            padding: [0.0; 2],
+            exposure: if exposure.is_finite() && exposure > 0.0 {
+                exposure
+            } else {
+                1.0
+            },
+            padding: 0.0,
         };
         context
             .queue()

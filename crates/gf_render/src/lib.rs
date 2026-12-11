@@ -9,6 +9,9 @@
 //! - the **scene pass**: the tile layers of the extract drawn into the
 //!   G-buffer, the four targets the lighting and the glyphize read
 //!   (architecture.md 8.1, 8.3),
+//! - the **lighting pass**: the G-buffer lit in one fullscreen draw, with
+//!   the ambient light and the point lights, into the HDR `lit` target
+//!   (architecture.md 8.1, 8.3),
 //! - the **present pass**: one layer of cells, drawn over the whole
 //!   window in a single draw (architecture.md 8.6),
 //! - the **debug view**: one target of the G-buffer, put on the screen
@@ -26,6 +29,7 @@
 pub mod error;
 pub mod extract;
 pub mod gbuffer;
+pub mod lighting;
 pub mod offscreen;
 pub mod present;
 pub mod scene;
@@ -43,6 +47,10 @@ pub use extract::{
     extract,
 };
 pub use gbuffer::{GBuffer, GBufferTarget};
+pub use lighting::{
+    FrameLights, GpuLight, LIT_FORMAT, LightingPass, LightingUniforms, LitTarget, MAX_LIGHTS,
+    gpu_lights, shade,
+};
 pub use offscreen::Offscreen;
 pub use present::{Layer, PresentPass};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};

@@ -18,13 +18,18 @@ use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::GpuContext;
 use gf_gpu::config::GpuConfig;
 
-use crate::extract::{ExtractedCamera, ExtractedTileLayer, RenderWorld};
+use crate::extract::{ExtractedCamera, ExtractedLight, ExtractedTileLayer, RenderWorld};
 use crate::gbuffer::{GBuffer, GBufferTarget};
+use crate::lighting::{LightingPass, LitTarget, gpu_lights, shade};
 use crate::offscreen::{Offscreen, read_texture_block};
 use crate::present::{Layer, PresentPass};
 use crate::scene::{SceneFrame, ScenePass, build_scene};
 use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
+use gf_core::fixed::Vec2Fx;
+use gf_core::ids::SimId;
+use gf_world::LightKind;
+use gf_world::projection::ScreenPoint;
 
 /// The difference the two are allowed to have in a channel.
 ///
@@ -1035,16 +1040,12 @@ fn the_near_tile_holds_the_pixel() {
     assert_eq!(at(3, 5), 3, "the raised tile is the nearer one");
 }
 
-/// The debug view of the G-buffer shows the targets as they are.
-#[test]
-fn the_debug_view_shows_the_targets() {
-    let _guard = gpu_lock();
-    let Some(context) = context() else {
-        return;
-    };
+/// The scene of the tests, drawn into a G-buffer.
+///
+/// A camera at the origin, and two by two tiles on the ground: grass, a
+/// raised tile of brown and the stone of the second row.
+fn drawn_scene(context: &GpuContext, size: UVec2) -> (SceneFrame, GBuffer) {
     let (mut store, tileset) = scene_tilesets();
-
-    let size = UVec2::new(24, 16);
     let render = RenderWorld {
         camera: Some(scene_camera()),
         tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
@@ -1052,12 +1053,23 @@ fn the_debug_view_shows_the_targets() {
         lights: Vec::new(),
     };
     let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
-
     let gbuffer = GBuffer::new(context.device(), size);
-    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    let mut scene = ScenePass::new(context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, None, 0)
+        .draw(context, &gbuffer, &frame, None, 0)
         .expect("the scene is drawn");
+    (frame, gbuffer)
+}
+
+/// The debug view of the G-buffer shows the targets as they are.
+#[test]
+fn the_debug_view_shows_the_targets() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(24, 16);
+    let (_frame, gbuffer) = drawn_scene(&context, size);
 
     let mut view = crate::viewer::ViewPass::new(&context).expect("the view shader validates");
     let window = crate::offscreen::Offscreen::new(context.device(), size);
@@ -1068,6 +1080,7 @@ fn the_debug_view_shows_the_targets() {
         window.view(),
         gbuffer.view(GBufferTarget::Albedo),
         crate::viewer::ViewMode::Albedo,
+        1.0,
         1.0,
         window.format(),
     )
@@ -1088,6 +1101,7 @@ fn the_debug_view_shows_the_targets() {
         window.view(),
         gbuffer.view(GBufferTarget::Material),
         crate::viewer::ViewMode::Material,
+        1.0,
         1.0,
         window.format(),
     )
@@ -1112,6 +1126,7 @@ fn the_debug_view_shows_the_targets() {
         gbuffer.view(GBufferTarget::Depth),
         crate::viewer::ViewMode::Depth,
         2.0,
+        1.0,
         window.format(),
     )
     .expect("the view is drawn");
@@ -1129,5 +1144,278 @@ fn the_debug_view_shows_the_targets() {
         (u16::from(drawn.r)).abs_diff(u16::from(expected)) <= 3,
         "the depth is shown as a grey of its value: {} against {expected}",
         drawn.r
+    );
+}
+
+/// The debug view shows the lit world, brought down from HDR by a tone map.
+#[test]
+fn the_debug_view_shows_the_lit_world() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(24, 16);
+    let (_frame, gbuffer) = drawn_scene(&context, size);
+    let camera = scene_camera();
+
+    let lit = LitTarget::new(context.device(), size);
+    let mut lighting = LightingPass::new(&context).expect("the lighting shader validates");
+    lighting
+        .draw(
+            &context,
+            &gbuffer,
+            &lit,
+            &camera,
+            &lighting_lights(),
+            None,
+            0,
+        )
+        .expect("the lighting is drawn");
+
+    let mut view = crate::viewer::ViewPass::new(&context).expect("the view shader validates");
+    let window = crate::offscreen::Offscreen::new(context.device(), size);
+    view.draw(
+        &context,
+        window.view(),
+        lit.view(),
+        crate::viewer::ViewMode::Lit,
+        1.0,
+        1.0,
+        window.format(),
+    )
+    .expect("the view is drawn");
+
+    let shown = window.read(&context).expect("the view is read");
+    let bytes_per_row = u64::from(size.x) * 4;
+    let lit_surface = pixel(&shown, bytes_per_row, 3, 15);
+    assert!(
+        u16::from(lit_surface.r) + u16::from(lit_surface.g) + u16::from(lit_surface.b) > 0,
+        "the world is lit where a surface is"
+    );
+    let lit_empty = pixel(&shown, bytes_per_row, 12, 3);
+    assert_eq!(
+        u16::from(lit_empty.r) + u16::from(lit_empty.g) + u16::from(lit_empty.b),
+        0,
+        "nothing is lit where nothing is drawn"
+    );
+}
+
+/// A float of the wider kind, as the float of the picture.
+fn as_f32(value: f64) -> f32 {
+    #[allow(clippy::cast_possible_truncation)]
+    {
+        value as f32
+    }
+}
+
+/// A half float, as the float of the picture.
+///
+/// The lit target is `Rgba16Float`, so what comes back is two bytes a
+/// channel, and the test has to read them.
+fn half(bits: u16) -> f32 {
+    let sign = (bits >> 15) & 1;
+    let exponent = i32::from((bits >> 10) & 0x1F);
+    let fraction = f32::from(bits & 0x03FF);
+    let magnitude = if exponent == 0 {
+        fraction * 2.0_f32.powi(-24)
+    } else if exponent == 0x1F {
+        if fraction == 0.0 {
+            f32::INFINITY
+        } else {
+            f32::NAN
+        }
+    } else {
+        (1.0 + fraction / 1024.0) * 2.0_f32.powi(exponent - 15)
+    };
+    if sign == 1 { -magnitude } else { magnitude }
+}
+
+/// The lit colour of a pixel of the picture.
+fn lit_at(bytes: &[u8], bytes_per_row: u64, x: u64, y: u64) -> [f32; 4] {
+    let start = usize::try_from(y * bytes_per_row + x * 8).unwrap_or(0);
+    let mut out = [0.0_f32; 4];
+    for (channel, value) in out.iter_mut().enumerate() {
+        let at = start + channel * 2;
+        let bits = u16::from_le_bytes(bytes[at..at + 2].try_into().expect("two bytes"));
+        *value = half(bits);
+    }
+    out
+}
+
+/// The lights of the lighting test: a lamp over the near tile, and the
+/// light of the world.
+fn lighting_lights() -> Vec<ExtractedLight> {
+    vec![
+        ExtractedLight {
+            identity: SimId::new(1),
+            kind: LightKind::Point,
+            position: Vec2Fx::new(128, 128),
+            height: 128,
+            radius: 1024,
+            intensity: 255,
+            colour: Rgba8::WHITE,
+        },
+        ExtractedLight {
+            identity: SimId::new(2),
+            kind: LightKind::Ambient,
+            position: Vec2Fx::ZERO,
+            height: 0,
+            radius: 0,
+            intensity: 64,
+            colour: Rgba8::WHITE,
+        },
+    ]
+}
+
+/// The lighting pass lights what the shader says.
+///
+/// The scene is drawn into the G-buffer, the lights are handed over, and
+/// the lit target is read back: a pixel of a tile is lit the way the CPU
+/// side of the shader says, from the inverse of the projection, the
+/// normal the G-buffer holds and the lights as the pass hands them to
+/// the GPU.
+#[test]
+fn the_lighting_pass_lights_what_the_shader_says() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, tileset) = scene_tilesets();
+
+    let size = UVec2::new(24, 16);
+    let camera = scene_camera();
+    let lights = lighting_lights();
+    let render = RenderWorld {
+        camera: Some(camera),
+        tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
+        sprites: Vec::new(),
+        lights: Vec::new(),
+    };
+    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    scene
+        .draw(&context, &gbuffer, &frame, None, 0)
+        .expect("the scene is drawn");
+
+    let lit = LitTarget::new(context.device(), size);
+    let mut lighting = LightingPass::new(&context).expect("the lighting shader validates");
+    lighting
+        .draw(
+            &context,
+            &gbuffer,
+            &lit,
+            render.camera.as_ref().expect("there is a camera"),
+            &lights,
+            None,
+            0,
+        )
+        .expect("the lighting is drawn");
+
+    let bytes = read_texture_block(&context, lit.texture(), size, 8).expect("the lit is read");
+    let bytes_per_row = u64::from(size.x) * 8;
+
+    // The pixel in the middle of the near tile: a tile is there, and the
+    // lamp is over it.
+    let (px, py) = (3.5_f64, 15.5_f64);
+    let (index, _, along) = covering(&frame, f64::from(size.y), px, py).expect("a tile is there");
+    let instance = frame.instances[index];
+    let depth = f64::from(instance.depth) + f64::from(instance.depth_v) * along;
+
+    let world = camera
+        .projection
+        .unproject_at(
+            ScreenPoint {
+                x: as_f32(px),
+                y: as_f32(py - f64::from(size.y)),
+                depth: as_f32(depth),
+            },
+            camera.position,
+            camera.height,
+            camera.zoom,
+        )
+        .expect("the oblique view has an inverse");
+
+    let surface = Rgba8::unpack(instance.albedo);
+    let albedo = surface.to_linear();
+    let facing = Rgba8::unpack(instance.normal);
+    let normal = [
+        f32::from(facing.r) / 255.0 * 2.0 - 1.0,
+        f32::from(facing.g) / 255.0 * 2.0 - 1.0,
+        f32::from(facing.b) / 255.0 * 2.0 - 1.0,
+    ];
+
+    let handed = gpu_lights(&lights);
+    let ambient = [handed.ambient[0], handed.ambient[1], handed.ambient[2]];
+    let expected = shade(
+        [as_f32(albedo[0]), as_f32(albedo[1]), as_f32(albedo[2])],
+        normal,
+        [world.x, world.y, world.z],
+        ambient,
+        &handed.lights,
+    );
+
+    let drawn = lit_at(&bytes, bytes_per_row, 3, 15);
+    for (channel, value) in expected.iter().enumerate() {
+        assert!(
+            (drawn[channel] - value).abs() < 0.03,
+            "the channel {channel} is {} and the shader says {value}",
+            drawn[channel]
+        );
+    }
+    // The alpha of the lit target is the coverage of the surface.
+    assert!(drawn[3] > 0.99, "a surface is there: {}", drawn[3]);
+
+    // Where nothing is drawn, nothing is lit.
+    let empty = lit_at(&bytes, bytes_per_row, 12, 3);
+    assert!(empty[0].abs() < 1.0e-6, "nothing is lit: {}", empty[0]);
+    assert!(empty[3].abs() < 1.0e-6, "nothing is there: {}", empty[3]);
+}
+
+/// A frame without lights is not lit.
+#[test]
+fn a_frame_without_lights_is_not_lit() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, tileset) = scene_tilesets();
+
+    let size = UVec2::new(24, 16);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
+        sprites: Vec::new(),
+        lights: Vec::new(),
+    };
+    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    scene
+        .draw(&context, &gbuffer, &frame, None, 0)
+        .expect("the scene is drawn");
+
+    let lit = LitTarget::new(context.device(), size);
+    let mut lighting = LightingPass::new(&context).expect("the lighting shader validates");
+    lighting
+        .draw(
+            &context,
+            &gbuffer,
+            &lit,
+            render.camera.as_ref().expect("there is a camera"),
+            &[],
+            None,
+            0,
+        )
+        .expect("the lighting is drawn");
+
+    let bytes = read_texture_block(&context, lit.texture(), size, 8).expect("the lit is read");
+    let bytes_per_row = u64::from(size.x) * 8;
+    let drawn = lit_at(&bytes, bytes_per_row, 3, 15);
+    assert!(
+        drawn[0].abs() < 1.0e-6 && drawn[3] > 0.99,
+        "a surface with no light is dark, and it is still there: {drawn:?}"
     );
 }

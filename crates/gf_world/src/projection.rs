@@ -251,8 +251,7 @@ impl Projection25 {
         // the halves of the world the screen point and the depth hold.
         let a = -f64::from(point.y) / scale;
         let d = f64::from(point.depth);
-        let determinant = f64::from(self.k_depth) * f64::from(self.depth_b)
-            - f64::from(self.k_height) * f64::from(self.depth_a);
+        let determinant = self.determinant();
         if determinant.abs() < 1.0e-9 {
             return None;
         }
@@ -265,6 +264,23 @@ impl Projection25 {
             y: as_f32(f64::from(camera_position.y) / SUB_F64 + ahead),
             z: as_f32(f64::from(camera_height) / SUB_F64 + up),
         })
+    }
+
+    /// Whether the projection has an inverse.
+    ///
+    /// The inverse is what the lighting reads the place of a pixel in the
+    /// world from (docs/architecture.md 8.3). A projection with neither a
+    /// depth nor a height has none: the two equations are one.
+    #[must_use]
+    pub fn is_invertible(&self) -> bool {
+        self.determinant().abs() >= 1.0e-9
+    }
+
+    /// The determinant of the inverse: how much the screen and the depth
+    /// disagree about where a pixel is.
+    fn determinant(&self) -> f64 {
+        f64::from(self.k_depth) * f64::from(self.depth_b)
+            - f64::from(self.k_height) * f64::from(self.depth_a)
     }
 
     /// Where a pixel of the picture is, in the world, from a camera.

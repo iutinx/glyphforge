@@ -13,11 +13,13 @@
 
 struct ViewUniforms {
     // Which way the target is shown: 0 the colour, 1 the normal, 2 the
-    // depth. The material is the other fragment stage.
+    // depth, 3 the material (the other fragment stage), 4 the lit world.
     mode: u32,
     // The depth that reads as white.
     scale: f32,
-    padding: vec2<f32>,
+    // How bright the lit world is before the tone map.
+    exposure: f32,
+    padding: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: ViewUniforms;
@@ -70,6 +72,13 @@ fn material_colour(id: u32) -> vec3<f32> {
 @fragment
 fn fs_float(v: Varying) -> @location(0) vec4<f32> {
     let raw = textureSample(source_f, source_samp, v.uv);
+    if (u.mode == 4u) {
+        // The lit world: HDR, so it is brought down to the screen with a
+        // tone map. The target is linear light and the window is sRGB, so
+        // what goes into the surface is encoded on the way out.
+        let hdr = max(raw.rgb * u.exposure, vec3<f32>(0.0));
+        return vec4<f32>(vec3<f32>(1.0) - exp(-hdr), raw.a);
+    }
     if (u.mode == 2u) {
         // The depth: near is dark, far is light.
         let depth = clamp(raw.x / u.scale, 0.0, 1.0);
