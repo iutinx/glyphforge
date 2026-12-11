@@ -73,10 +73,10 @@ const LAMP_COLOUR: Rgba8 = Rgba8::new(255, 214, 150, 255);
 const LAMP_TICKS: u64 = 360;
 
 /// The light of the world: the sky before the dawn.
-const SKY: Rgba8 = Rgba8::new(120, 150, 200, 255);
+const SKY: Rgba8 = Rgba8::new(190, 205, 225, 255);
 
 /// How bright the sky is, out of 255.
-const SKY_INTENSITY: u8 = 70;
+const SKY_INTENSITY: u8 = 150;
 
 /// Where the lamp stands at a tick.
 ///
