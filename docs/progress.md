@@ -20,6 +20,12 @@ and the window shows a view of the G-buffer on a key (the branch
 viewer's key are what is left of the milestone — the viewer's key came
 with this slice.
 
+Updated a fourth time, the next day: the lighting pass is in, and the
+milestone's acceptance is met — the four views were already there, and
+now a lamp walks the demo map and the world is lit by it. The sprites
+are the next slice of the milestone, and painted layers are deferred
+(by the author's decision, recorded in section 7).
+
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
 
@@ -41,7 +47,7 @@ installs itself.
 | `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 | `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs — plus the close-out: `5a87816` (the test of the timestamps), `0b95eef` (the data of a file read from its bytes), `8b7fb2c` (the SimDriver stage and the errors of a stage), `5190e09` (the sandbox as a plugin) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. The sandbox is a plugin of the app now, and the bindings of it are a file. **Milestone 2, done.** |
-| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick), `c9d3213` (the G-buffer, and the scene pass that draws it), `23e3068` (the sandbox as a scene, and the key of the view) | `gf_world`: `Projection25` with the four presets of the document, and `PreviousTransform`, which the app records at the boundary of every tick; the projection projects from the parts of a camera now, and the presets are constants. `gf_render`: the extract — the camera with the projection, the layers of tiles in the order of their identities, the sprites sorted far-ones-first with the ties by identity, the lights — with the things that are off the picture left out, and the transforms interpolated between the ticks, in whole sub-units; the **G-buffer** — the albedo in `Rgba8UnormSrgb`, the normal in `Rgba8Unorm`, the depth in `R32Float` as a colour attachment (the painter's order rules, and there is no hardware depth buffer), the material in `R16Uint` — with the clear of each target a value of its own, and the **scene pass** — a tile is a parallelogram of forty-four bytes, the far ones drawn first, all four targets written in one pass; the **tileset** — a versioned RON through the asset layer, watched like the rest, where tile zero draws nothing; the **debug view** — one target of the G-buffer put on the screen as it is stored. The sandbox: the demo scene (a camera, sixty-four by eighty tiles of ground, a platform a unit up), the extract stage of the app running for the first time, and a key that walks what the window shows — the picture of cells, and the four views of the G-buffer. **Milestone 3, two of its slices.** |
+| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick), `c9d3213` (the G-buffer, and the scene pass that draws it), `23e3068` (the sandbox as a scene, and the key of the view), `a93313d` (the light as a transform), `1eb0a33` (the inverse of the projection), `b4b7b3d` (the lighting pass, and the lit view), `58c407a` (the lamp that walks) | `gf_world`: `Projection25` with the four presets of the document, `PreviousTransform`, which the app records at the boundary of every tick, and the **inverse** of the projection — the depth and the place of a pixel together say where in the world it is. `gf_render`: the extract (the camera, the layers, the sprites far-ones-first, the lights, interpolated between the ticks); the **G-buffer** (albedo, normal, depth as a colour attachment, material, each with its own clear); the **scene pass** (a tile is a parallelogram of forty-four bytes, far ones first, all four targets in one pass); the **tileset** (a versioned RON, watched, tile zero draws nothing); the **debug view**; and the **lighting pass** — one fullscreen draw over the albedo, the normal and the depth, into the `lit` target in `Rgba16Float`, with the ambient light and the point lights of a bounded list, Lambert against the normal, a smooth falloff to the radius. The sandbox: the demo scene, the extract stage running, the key of the view (six things: the cells, the four targets, the lit world), and the lamp that walks the map. **Milestone 3, four of its slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -87,15 +93,15 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 446 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 114 edges)"
+cargo test --workspace                                 # 468 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 115 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 50; `gf_assets` 30;
-`gf_sim` 38; `gf_world` 41; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
-`sandbox` 17.
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 63; `gf_assets` 30;
+`gf_sim` 38; `gf_world` 46; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
+`sandbox` 21.
 
 ## 2. Blocked on the author (still open)
 
@@ -769,8 +775,30 @@ three slices to get right. Everything here was measured on Metal.
 - **The world has an entity of its own** — the one of the resources —
   and a query for the entity itself finds that one as well.
 
-### cargo-deny 0.22.3
+### the lighting pass, the facts
 
+- **The position of a fragment is in pixels, not in clip space.**
+  `@builtin(position)` means the clip position in the vertex stage and
+  the window position in the fragment stage: the origin is the top left
+  and the y grows down, so the texel of a fragment is its own position.
+  The lighting shader spent an afternoon reading the wrong texel before
+  this was clear.
+- **The world position of a pixel comes from the inverse of the
+  projection.** The depth is `dy·depth_a + dz·depth_b` and the screen
+  place is `dy·k_depth + dz·k_height`; the 2×2 solve is exact for all
+  four presets (the determinants are −0.875, 0.25, −1 and −0.85575).
+  A projection with neither a depth nor a height has no inverse.
+- **A `vec4` in a uniform or a storage struct sits on a sixteen byte
+  edge**, so a Rust struct that mirrors a WGSL one has to be laid out
+  with the `vec4`s first and the scalars after, and the offsets are
+  pinned by a test rather than trusted.
+- **The lit target is `Rgba16Float` and comes back as two bytes a
+  channel**; a readback of it needs a half-float decode, which the
+  device test carries.
+- **The `Rgba16Float` target binds as a float texture** with the same
+  layout the other float targets use, filterable or not.
+
+### cargo-deny 0.22.3
 - `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
   `no-default-features`, `exclude-dev`, `exclude-unpublished` — there is no
   `all-targets`.
@@ -831,6 +859,21 @@ three slices to get right. Everything here was measured on Metal.
     dependency the engine does not own.
   - **The camera snaps to a quarter of a cell** and the hysteresis is
     0.15 (S8), and both are in `gf_world` now.
+  - **The light is a transform.** The light keeps what it is — the kind,
+    the reach, the brightness, the colour — and stands where its
+    `Transform25` says, the way a sprite and a layer do. The reasons are
+    the interpolation between the ticks and the hash of the world, which
+    is over the transforms: a light that could not move smoothly and
+    that the hash could not see was a light the simulation did not own.
+  - **The emissive target is not in the G-buffer yet.** §8.3 lists it and
+    §9.1 has the glyphize read it, but the scene pass writes four
+    targets and the only consumer is the glyphize. It arrives with the
+    glyphize, and the lighting adds no emissive of its own.
+  - **Painted layers are deferred** (the author's decision, 2026-12-11).
+    §7.3 and §17 name three kinds of source layer — tiles, sprites and
+    painted layers — and the acceptance of M3 names only the views and
+    the lighting. A painted layer needs a texture-set asset and a
+    per-pixel depth of its own, so it is not in this milestone.
 - **Deviation (flagged for the author):** the layer rules now apply to
   **dev-dependencies** too, which is stricter than the document's wording. It
   means a lower-layer crate tested through `gf_testing` will need an ADR and
@@ -982,9 +1025,49 @@ three slices to get right. Everything here was measured on Metal.
       targets of a small scene, exact but for the encoding of the
       colour, which is held to two.
 
+    The lighting pass came next, and it is what the acceptance of the
+    milestone names. It settles this:
+    - **The light is a transform.** A light had its own place in the
+      component, and nothing else in the world does; now the light keeps
+      what it is (the kind, the reach, the brightness, the colour) and
+      stands where its `Transform25` says, so it interpolates between
+      the ticks and the hash of the world sees it move.
+    - **The inverse of the projection is what the lighting reads.** The
+      depth the G-buffer holds is `dy·depth_a + dz·depth_b`, and the
+      place of the pixel holds `dy·k_depth + dz·k_height`: two equations
+      in the two things the depth cannot say alone. The solve is in
+      `gf_world`, tested with no GPU, and a projection with neither a
+      depth nor a height says `None` rather than lighting with a place
+      that is not a place.
+    - **The shading is Lambert + ambient + point, in one fullscreen
+      draw**, over the albedo, the normal and the depth, into the `lit`
+      target in `Rgba16Float` (§8.3). No PBR and no shadows, both
+      deferred by §7.4. The lights are a bounded list of two `vec4`s in
+      a storage buffer, in the order of their identities; the ambient
+      lights are summed into one term.
+    - **The fragment position is in pixels, not clip space.** The texel
+      of a fragment is its own position; the projection-space place of
+      the pixel is the texel plus half a pixel, with the y turned down
+      from the top of the picture. This cost the slice an afternoon.
+    - **The debug view has six things to show**, and the last is the lit
+      world, brought down from HDR by a tone map (the view carries an
+      exposure).
+    - **The lamp walks the demo map**, a pure function of the tick the
+      `TickInput` carries. It reads that resource and not the reading's
+      own counter: two systems that read and write the same resource are
+      ambiguous in the ECS, and the order of an ambiguous pair is not a
+      promise.
+    - **The world is drawn in physical pixels.** The projection is in
+      pixels per unit and the picture is in physical pixels, so the
+      sandbox scales the projection by the scale factor of the screen —
+      without it the world filled three fifths of the window on this
+      Retina screen (§8.7).
+
     The next slice of M3 is the sprites drawn into the G-buffer (the
-    extract already sorts them), and after that the lighting pass,
-    with its moving point light — the acceptance of the milestone.
+    extract already sorts them). Painted layers are **deferred**, by the
+    author's decision: they are in §7.3 and §17, but they are not in the
+    acceptance sentence, and they need a texture-set pipeline and a
+    per-pixel depth of their own.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
