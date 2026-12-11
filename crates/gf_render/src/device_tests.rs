@@ -24,6 +24,7 @@ use crate::lighting::{LightingPass, LitTarget, gpu_lights, shade};
 use crate::offscreen::{Offscreen, read_texture_block};
 use crate::present::{Layer, PresentPass};
 use crate::scene::{SceneFrame, ScenePass, build_scene};
+use crate::sheet::{SheetAsset, SheetFile, SheetTexture, Sheets};
 use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
 use gf_core::fixed::Vec2Fx;
@@ -881,6 +882,78 @@ fn covering(
     None
 }
 
+/// The four targets of the G-buffer, read back, as the tests read them.
+struct Targets {
+    size: UVec2,
+    albedo: Vec<u8>,
+    normal: Vec<u8>,
+    depth: Vec<u8>,
+    material: Vec<u8>,
+}
+
+impl Targets {
+    /// Reads the four targets of a G-buffer back.
+    fn read(context: &GpuContext, gbuffer: &GBuffer) -> Self {
+        let size = gbuffer.size();
+        Self {
+            albedo: read_texture_block(context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
+                .expect("the albedo is read"),
+            normal: read_texture_block(context, gbuffer.texture(GBufferTarget::Normal), size, 4)
+                .expect("the normal is read"),
+            depth: read_texture_block(context, gbuffer.texture(GBufferTarget::Depth), size, 4)
+                .expect("the depth is read"),
+            material: read_texture_block(
+                context,
+                gbuffer.texture(GBufferTarget::Material),
+                size,
+                2,
+            )
+            .expect("the material is read"),
+            size,
+        }
+    }
+
+    /// The bytes of a pixel of a target, so many to a pixel.
+    fn at<'a>(&self, bytes: &'a [u8], x: u64, y: u64, per_pixel: u64) -> &'a [u8] {
+        let start =
+            usize::try_from(y * u64::from(self.size.x) * per_pixel + x * per_pixel).unwrap_or(0);
+        let width = usize::try_from(per_pixel).unwrap_or(0);
+        bytes.get(start..start + width).unwrap_or(&[])
+    }
+
+    /// The albedo of a pixel, as the four bytes it is stored as.
+    fn albedo_at(&self, x: u64, y: u64) -> [u8; 4] {
+        self.at(&self.albedo, x, y, 4)
+            .try_into()
+            .expect("four bytes")
+    }
+
+    /// The normal of a pixel, as the four bytes it is stored as.
+    fn normal_at(&self, x: u64, y: u64) -> [u8; 4] {
+        self.at(&self.normal, x, y, 4)
+            .try_into()
+            .expect("four bytes")
+    }
+
+    /// The depth of a pixel.
+    fn depth_at(&self, x: u64, y: u64) -> f32 {
+        f32::from_le_bytes(
+            self.at(&self.depth, x, y, 4)
+                .try_into()
+                .expect("four bytes"),
+        )
+    }
+
+    /// The material of a pixel.
+    fn material_at(&self, x: u64, y: u64) -> u16 {
+        u16::from_le_bytes(
+            self.at(&self.material, x, y, 2)
+                .try_into()
+                .expect("two bytes"),
+        )
+    }
+}
+
 /// The scene pass writes the four targets of the G-buffer.
 #[test]
 fn the_scene_pass_writes_the_g_buffer() {
@@ -900,22 +973,21 @@ fn the_scene_pass_writes_the_g_buffer() {
         sprites: Vec::new(),
         lights: Vec::new(),
     };
-    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+    );
     assert_eq!(frame.instances.len(), 4);
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut pass = ScenePass::new(&context).expect("the shader validates");
-    pass.draw(&context, &gbuffer, &frame, None, 0)
+    pass.draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
         .expect("the scene is drawn");
 
-    let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
-        .expect("the albedo is read");
-    let normal = read_texture_block(&context, gbuffer.texture(GBufferTarget::Normal), size, 4)
-        .expect("the normal is read");
-    let depth = read_texture_block(&context, gbuffer.texture(GBufferTarget::Depth), size, 4)
-        .expect("the depth is read");
-    let material = read_texture_block(&context, gbuffer.texture(GBufferTarget::Material), size, 2)
-        .expect("the material is read");
+    let targets = Targets::read(&context, &gbuffer);
 
     // The clear of each target, where the world does not draw.
     let clear_normal = [0x80_u8, 0x80, 0xFF, 0x00];
@@ -931,57 +1003,41 @@ fn the_scene_pass_writes_the_g_buffer() {
                 f64::from(u32::try_from(y).unwrap_or(0)) + 0.5,
             );
             let found = covering(&frame, f64::from(size.y), centre.0, centre.1);
-            let albedo_at = |offset: u64| -> [u8; 4] {
-                let start = usize::try_from(y * u64::from(size.x) * 4 + offset * 4).unwrap_or(0);
-                albedo[start..start + 4].try_into().expect("four bytes")
-            };
-            let normal_at = |offset: u64| -> [u8; 4] {
-                let start = usize::try_from(y * u64::from(size.x) * 4 + offset * 4).unwrap_or(0);
-                normal[start..start + 4].try_into().expect("four bytes")
-            };
-            let depth_at = |offset: u64| -> f32 {
-                let start = usize::try_from(y * u64::from(size.x) * 4 + offset * 4).unwrap_or(0);
-                f32::from_le_bytes(depth[start..start + 4].try_into().expect("four bytes"))
-            };
-            let material_at = |offset: u64| -> u16 {
-                let start = usize::try_from(y * u64::from(size.x) * 2 + offset * 2).unwrap_or(0);
-                u16::from_le_bytes(material[start..start + 2].try_into().expect("two bytes"))
-            };
 
             let Some((index, _, sy)) = found else {
                 // What the world does not draw: the clear of each
                 // target.
-                for (channel, expected) in albedo_at(x).iter().enumerate() {
+                for (channel, expected) in targets.albedo_at(x, y).iter().enumerate() {
                     albedo_off = albedo_off.max(expected.abs_diff([0_u8, 0, 0, 0][channel]));
                 }
-                if normal_at(x) != clear_normal {
+                if targets.normal_at(x, y) != clear_normal {
                     normal_wrong += 1;
                 }
-                if depth_at(x).abs() > 1.0e-6 {
+                if targets.depth_at(x, y).abs() > 1.0e-6 {
                     depth_off += 1;
                 }
-                if material_at(x) != 0 {
+                if targets.material_at(x, y) != 0 {
                     material_wrong += 1;
                 }
                 continue;
             };
 
             let instance = frame.instances[index];
-            let drawn = albedo_at(x);
+            let drawn = targets.albedo_at(x, y);
             let packed = instance.albedo.to_le_bytes();
             for channel in 0..3 {
                 albedo_off = albedo_off.max(drawn[channel].abs_diff(packed[channel]));
             }
             albedo_off = albedo_off.max(drawn[3].abs_diff(packed[3]));
 
-            if normal_at(x) != instance.normal.to_le_bytes() {
+            if targets.normal_at(x, y) != instance.normal.to_le_bytes() {
                 normal_wrong += 1;
             }
             let expected_depth = f64::from(instance.depth) + f64::from(instance.depth_v) * sy;
-            if (f64::from(depth_at(x)) - expected_depth).abs() > 1.0e-3 {
+            if (f64::from(targets.depth_at(x, y)) - expected_depth).abs() > 1.0e-3 {
                 depth_off += 1;
             }
-            if material_at(x) != u16::try_from(instance.material).unwrap_or(u16::MAX) {
+            if targets.material_at(x, y) != u16::try_from(instance.material).unwrap_or(u16::MAX) {
                 material_wrong += 1;
             }
         }
@@ -1021,11 +1077,17 @@ fn the_near_tile_holds_the_pixel() {
         sprites: Vec::new(),
         lights: Vec::new(),
     };
-    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+    );
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut pass = ScenePass::new(&context).expect("the shader validates");
-    pass.draw(&context, &gbuffer, &frame, None, 0)
+    pass.draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
         .expect("the scene is drawn");
 
     let material = read_texture_block(&context, gbuffer.texture(GBufferTarget::Material), size, 2)
@@ -1040,6 +1102,12 @@ fn the_near_tile_holds_the_pixel() {
     assert_eq!(at(3, 5), 3, "the raised tile is the nearer one");
 }
 
+/// The texture of the sheets for a scene that has none: one layer of
+/// one transparent pixel, which is what an empty store builds.
+fn no_sheets(context: &GpuContext) -> SheetTexture {
+    SheetTexture::new(context.device(), context.queue(), &Sheets::new())
+}
+
 /// The scene of the tests, drawn into a G-buffer.
 ///
 /// A camera at the origin, and two by two tiles on the ground: grass, a
@@ -1052,11 +1120,17 @@ fn drawn_scene(context: &GpuContext, size: UVec2) -> (SceneFrame, GBuffer) {
         sprites: Vec::new(),
         lights: Vec::new(),
     };
-    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+    );
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(context).expect("the scene shader validates");
     scene
-        .draw(context, &gbuffer, &frame, None, 0)
+        .draw(context, &gbuffer, &frame, &no_sheets(context), None, 0)
         .expect("the scene is drawn");
     (frame, gbuffer)
 }
@@ -1291,12 +1365,18 @@ fn the_lighting_pass_lights_what_the_shader_says() {
         sprites: Vec::new(),
         lights: Vec::new(),
     };
-    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+    );
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, None, 0)
+        .draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
         .expect("the scene is drawn");
 
     let lit = LitTarget::new(context.device(), size);
@@ -1373,6 +1453,201 @@ fn the_lighting_pass_lights_what_the_shader_says() {
     assert!(empty[3].abs() < 1.0e-6, "nothing is there: {}", empty[3]);
 }
 
+/// A sheet of the tests: one frame of eight by eight, half of it red and
+/// half of it not there at all.
+fn test_sheets() -> (Sheets, gf_assets::AssetId, UVec2) {
+    let id = gf_assets::AssetId::new();
+    let mut store = Sheets::new();
+    let mut image = Vec::with_capacity(16 * 8 * 4);
+    for _y in 0..8 {
+        for x in 0..16 {
+            // The first frame is the left half of the row: red where
+            // there is something, transparent where there is not.
+            let (r, g, b, a) = if x < 4 {
+                (220, 60, 60, 255)
+            } else {
+                (0, 0, 0, 0)
+            };
+            image.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    store.insert(
+        id,
+        SheetAsset {
+            file: SheetFile {
+                version: 1,
+                image: "sprites.png".to_owned(),
+                frame: UVec2::new(8, 8),
+                frames: 1,
+                material: 9,
+                normal: crate::tileset::SurfaceNormal {
+                    x: 0.0,
+                    y: -1.0,
+                    z: 0.0,
+                },
+            },
+            width: 16,
+            image,
+        },
+    );
+    (store, id, UVec2::new(8, 8))
+}
+
+/// The sprite of the sprite tests: it stands at the origin, a unit wide
+/// and two tall, and names the first frame of the sheet.
+fn test_sprite(sheet: gf_assets::AssetId) -> crate::extract::ExtractedSprite {
+    use gf_core::fixed::Vec2Fx;
+    use gf_core::ids::SimId;
+
+    crate::extract::ExtractedSprite {
+        identity: SimId::new(1),
+        position: Vec2Fx::new(128, 0),
+        height: 0,
+        depth: 0.0,
+        sheet,
+        frame: 0,
+        size: Vec2Fx::new(gf_core::fixed::SUB, 2 * gf_core::fixed::SUB),
+    }
+}
+
+/// A sprite is drawn into the G-buffer, and the pixels it does not cover
+/// are cut out.
+#[test]
+fn the_sprite_is_drawn_into_the_g_buffer() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, sheet, _frame) = test_sheets();
+    let texture = SheetTexture::new(context.device(), context.queue(), &store);
+
+    let size = UVec2::new(24, 16);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: Vec::new(),
+        sprites: vec![test_sprite(sheet)],
+        lights: Vec::new(),
+    };
+    let (mut tilesets, _) = scene_tilesets();
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut tilesets,
+        &mut store,
+        Some(&texture),
+    );
+    assert_eq!(frame.instances.len(), 1, "the sprite is one instance");
+    assert_eq!(frame.instances[0].kind, 1);
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    scene
+        .draw(&context, &gbuffer, &frame, &texture, None, 0)
+        .expect("the scene is drawn");
+
+    let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
+        .expect("the albedo is read");
+    let material = read_texture_block(&context, gbuffer.texture(GBufferTarget::Material), size, 2)
+        .expect("the material is read");
+    let bytes_per_row = u64::from(size.x);
+    let at = |pixels: &[u8], x: u64, y: u64| -> [u8; 4] {
+        let start = usize::try_from(y * bytes_per_row * 4 + x * 4).unwrap_or(0);
+        pixels[start..start + 4].try_into().expect("four bytes")
+    };
+
+    // The sprite stands a unit wide and two tall at half a unit to the
+    // right of the camera: its quad is the columns three to nine and the
+    // rows ten to sixteen. The left half of the frame is red.
+    let inside = at(&albedo, 4, 13);
+    assert_eq!(inside, [220, 60, 60, 255], "the frame is red");
+    let cut = at(&albedo, 8, 13);
+    assert_eq!(
+        cut,
+        [0, 0, 0, 0],
+        "the half the frame does not cover is not drawn"
+    );
+    let outside = at(&albedo, 2, 13);
+    assert_eq!(outside, [0, 0, 0, 0], "the sprite does not reach there");
+
+    let material_at = |x: u64, y: u64| -> u16 {
+        let start = usize::try_from(y * bytes_per_row * 2 + x * 2).unwrap_or(0);
+        u16::from_le_bytes(material[start..start + 2].try_into().expect("two bytes"))
+    };
+    assert_eq!(material_at(4, 13), 9, "the material is the sheet's");
+    assert_eq!(material_at(8, 13), 0, "the cut half has no material");
+}
+
+/// The near thing holds the pixel: a raised tile in front of a sprite.
+///
+/// The tiles and the sprites are in one list, sorted far-first together,
+/// so a sprite that stands behind a raised tile is drawn before it and
+/// the tile wins the pixels they share. Drawn in two passes the sprite
+/// would win, because it would be drawn after every tile.
+#[test]
+fn a_raised_tile_in_front_of_a_sprite_holds_the_pixel() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let (mut store, sheet, _frame) = test_sheets();
+    let (mut tilesets, tileset) = scene_tilesets();
+    let texture = SheetTexture::new(context.device(), context.queue(), &store);
+
+    let size = UVec2::new(24, 16);
+    // The sprite stands two units ahead of the camera, and the raised
+    // tile stands one unit ahead: the tile is the nearer of the two.
+    let mut sprite = test_sprite(sheet);
+    sprite.position = gf_core::fixed::Vec2Fx::new(0, 2 * gf_core::fixed::SUB);
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: vec![scene_layer(
+            1,
+            tileset,
+            0,
+            gf_core::fixed::SUB,
+            0,
+            1,
+            vec![3],
+        )],
+        sprites: vec![sprite],
+        lights: Vec::new(),
+    };
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut tilesets,
+        &mut store,
+        Some(&texture),
+    );
+    assert_eq!(frame.instances.len(), 2, "a tile and a sprite");
+    // The sprite is the farther one, so it is built first and drawn
+    // first: the tile is the last of the two.
+    assert_eq!(frame.instances[0].kind, 1, "the sprite is drawn first");
+    assert_eq!(frame.instances[1].kind, 0, "the tile is drawn after it");
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    scene
+        .draw(&context, &gbuffer, &frame, &texture, None, 0)
+        .expect("the scene is drawn");
+
+    let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
+        .expect("the albedo is read");
+    let bytes_per_row = u64::from(size.x);
+    let at = |x: u64, y: u64| -> [u8; 4] {
+        let start = usize::try_from(y * bytes_per_row * 4 + x * 4).unwrap_or(0);
+        albedo[start..start + 4].try_into().expect("four bytes")
+    };
+    // A pixel the two hold: the tile is the nearer one, and it is brown.
+    // The tile covers the rows four to seven and the sprite the rows
+    // zero to ten, so the fifth row is theirs together.
+    assert_eq!(
+        at(1, 5),
+        [90, 70, 55, 255],
+        "the raised tile holds the pixel, not the sprite behind it"
+    );
+}
+
 /// A frame without lights is not lit.
 #[test]
 fn a_frame_without_lights_is_not_lit() {
@@ -1389,12 +1664,18 @@ fn a_frame_without_lights_is_not_lit() {
         sprites: Vec::new(),
         lights: Vec::new(),
     };
-    let frame = build_scene(&render, Some((size.x, size.y)), &mut store);
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+    );
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, None, 0)
+        .draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
         .expect("the scene is drawn");
 
     let lit = LitTarget::new(context.device(), size);

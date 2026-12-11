@@ -35,13 +35,16 @@ use wgpu::{
     BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
     ColorTargetState, Device, FragmentState, LoadOp, MultisampleState, PipelineCompilationOptions,
     PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
-    RenderPipelineDescriptor, ShaderModuleDescriptor, ShaderStages, StoreOp, VertexBufferLayout,
-    VertexFormat, VertexState, VertexStepMode,
+    RenderPipelineDescriptor, SamplerBindingType, ShaderModuleDescriptor, ShaderStages, StoreOp,
+    TextureViewDimension, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
 };
 
 use crate::error::RenderError;
-use crate::extract::{ExtractedCamera, ExtractedTileLayer, RenderWorld, the_picture};
+use crate::extract::{
+    ExtractedCamera, ExtractedSprite, ExtractedTileLayer, RenderWorld, the_picture,
+};
 use crate::gbuffer::GBuffer;
+use crate::sheet::{SheetAsset, SheetTexture, Sheets};
 use crate::tileset::{TileDef, Tilesets};
 
 /// The name the scene shader is known by.
@@ -51,7 +54,7 @@ pub const SCENE_SHADER_NAME: &str = "scene";
 const PASS_BODY: &str = include_str!("shaders/scene.wgsl");
 
 /// The size of one instance, in bytes.
-pub const INSTANCE_SIZE: u64 = 44;
+pub const INSTANCE_SIZE: u64 = 68;
 
 /// Where the fields of an instance are, in bytes.
 const ORIGIN_OFFSET: u64 = 0;
@@ -59,11 +62,15 @@ const EDGE_X_OFFSET: u64 = 8;
 const EDGE_Y_OFFSET: u64 = 16;
 const DEPTH_OFFSET: u64 = 24;
 const DEPTH_V_OFFSET: u64 = 28;
-const ALBEDO_OFFSET: u64 = 32;
-const NORMAL_OFFSET: u64 = 36;
-const MATERIAL_OFFSET: u64 = 40;
+const KIND_OFFSET: u64 = 32;
+const ALBEDO_OFFSET: u64 = 36;
+const NORMAL_OFFSET: u64 = 40;
+const MATERIAL_OFFSET: u64 = 44;
+const FRAME_AT_OFFSET: u64 = 48;
+const FRAME_SIZE_OFFSET: u64 = 52;
+const LAYER_OFFSET: u64 = 56;
 
-/// One tile of the picture, as the GPU draws it.
+/// One thing of the picture, as the GPU draws it: a tile or a sprite.
 ///
 /// The quad is a parallelogram: where it starts, and the two edges of it,
 /// in the space of the projection — the camera's own ground point is the
@@ -72,27 +79,48 @@ const MATERIAL_OFFSET: u64 = 40;
 /// of that space lands in the picture is the shader's business, from the
 /// size of the picture in the uniforms. The depth is the one of the
 /// starting corner, and `depth_v` is how much deeper the far edge of it
-/// is, which the GPU interpolates over the tile. The colours are packed
-/// the way the cells are: red in the low byte.
+/// is, which the GPU interpolates over the quad.
+///
+/// A **tile** (kind zero) lies on the ground: its two edges are the right
+/// and the forward edge of its ground square, and it takes its colour,
+/// normal and material from the tileset. A **sprite** (kind one) stands
+/// up: its two edges are the right and the up edge, and it takes its
+/// colour from a frame of a sheet, its normal and material from the
+/// sheet, and the frame is named by where it is and how big it is in the
+/// image. The two kinds are in one list, sorted far-first together,
+/// because the painter's order is the only depth there is and a sprite
+/// in front of a raised tile has to be drawn after it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TileInstance {
-    /// Where the near corner of the tile lands, in the projection.
+    /// Where the near corner of the quad lands, in the projection.
     pub origin: [f32; 2],
-    /// Where the tile's right edge goes.
+    /// Where the quad's right edge goes.
     pub edge_x: [f32; 2],
-    /// Where the tile's forward edge goes.
+    /// Where the quad's forward edge goes (a tile) or its up edge (a
+    /// sprite).
     pub edge_y: [f32; 2],
     /// How far away the near corner is.
     pub depth: f32,
     /// How much deeper the far edge is.
     pub depth_v: f32,
-    /// The colour of the surface, packed sRGB.
+    /// Which kind the instance is: zero a tile, one a sprite.
+    pub kind: u32,
+    /// The colour of the surface, packed sRGB (a tile).
     pub albedo: u32,
     /// The normal of the surface, encoded.
     pub normal: u32,
     /// Which material the surface is.
     pub material: u32,
+    /// Where the frame is in the image of the sheet, in pixels from the
+    /// top left (a sprite).
+    pub frame_at: [u16; 2],
+    /// How big the frame is, in pixels (a sprite).
+    pub frame_size: [u16; 2],
+    /// Which layer of the sheet texture the sprite's sheet is.
+    pub layer: u16,
+    /// Padding, so that the instance is a whole number of sixteen bytes.
+    pub padding: [u16; 5],
 }
 
 /// The uniforms of the pass: how big the picture is.
@@ -138,6 +166,8 @@ pub fn build_scene(
     render: &RenderWorld,
     viewport: Option<(u32, u32)>,
     tilesets: &mut Tilesets,
+    sheets: &mut Sheets,
+    texture: Option<&SheetTexture>,
 ) -> SceneFrame {
     let camera = render.camera.unwrap_or_default();
     let projection = camera.projection;
@@ -196,10 +226,39 @@ pub fn build_scene(
         }
     }
 
+    // The sprites, in the order of the extract, which is far-ones-first
+    // with the ties by identity. The sort below puts them among the
+    // tiles, so the order they are built in only decides the ties.
+    let mut sprites: Vec<gf_assets::AssetId> = Vec::new();
+    for sprite in &render.sprites {
+        let Some(sheet) = sheets.get(sprite.sheet) else {
+            sprites.push(sprite.sheet);
+            continue;
+        };
+        let Some(layer) = sheets.layer(sprite.sheet) else {
+            sprites.push(sprite.sheet);
+            continue;
+        };
+        // A sheet that is not one of the layers of the texture yet is not
+        // drawn: the texture is built when the sheets change, and a
+        // sprite of a sheet that came after it would have no layer.
+        if texture.is_none_or(|texture| layer >= texture.layers()) {
+            sprites.push(sprite.sheet);
+            continue;
+        }
+        if let Some(instance) = sprite_instance(&camera, sprite, sheet, layer) {
+            instances.push(instance);
+        }
+    }
+
     // The far ones are drawn first, so that the near ones overwrite
-    // them. Ties keep the order they were built in: the layers in the
-    // order of their identities, the tiles of a layer row by row — which
-    // is the same on every machine. A stable sort keeps it that way.
+    // them. Tiles and sprites are in one list, sorted together: a sprite
+    // that stands in front of a raised tile has to be drawn after it,
+    // and the painter's order is the only depth there is. Ties keep the
+    // order they were built in — the layers in the order of their
+    // identities, the tiles of a layer row by row, the sprites far-first
+    // — which is the same on every machine. A stable sort keeps it that
+    // way.
     instances.sort_by(|one, other| other.depth.total_cmp(&one.depth));
 
     for id in missing {
@@ -207,6 +266,9 @@ pub fn build_scene(
     }
     for (id, tile) in unknown {
         tilesets.warn_tile(id, tile);
+    }
+    for id in sprites {
+        sheets.warn_missing(id);
     }
 
     SceneFrame { instances }
@@ -267,10 +329,79 @@ fn instance_of(
         edge_y: [p2.x - p0.x, p2.y - p0.y],
         depth: p0.depth,
         depth_v: p2.depth - p0.depth,
+        kind: 0,
         albedo: def.albedo.pack(),
         normal: def.normal.encode(),
         material: u32::from(def.material),
+        frame_at: [0; 2],
+        frame_size: [0; 2],
+        layer: 0,
+        padding: [0; 5],
     }
+}
+
+/// The instance of one sprite.
+///
+/// The sprite stands up in the world: the near corner is where it
+/// stands, the right edge is its width along x, and the up edge is its
+/// height above the ground. Its colour comes from the frame of the sheet
+/// it names, and its normal and material from the sheet. `None` when the
+/// sheet has no such frame, or the frame is too large for the instance,
+/// or the sheet is not one of the layers of the texture.
+fn sprite_instance(
+    camera: &ExtractedCamera,
+    sprite: &ExtractedSprite,
+    sheet: &SheetAsset,
+    layer: u32,
+) -> Option<TileInstance> {
+    let projection = projection_of(camera);
+    let at = sheet.frame_at(sprite.frame)?;
+    let frame = sheet.file.frame;
+    let frame_at = [u16::try_from(at.x).ok()?, u16::try_from(at.y).ok()?];
+    let frame_size = [u16::try_from(frame.x).ok()?, u16::try_from(frame.y).ok()?];
+    let layer = u16::try_from(layer).ok()?;
+
+    let base = projection.project_at(
+        sprite.position,
+        sprite.height,
+        camera.position,
+        camera.height,
+        camera.zoom,
+    );
+    let right = Vec2Fx::new(
+        sprite.position.x.saturating_add(sprite.size.x),
+        sprite.position.y,
+    );
+    let top = projection.project_at(
+        sprite.position,
+        sprite.height.saturating_add(sprite.size.y),
+        camera.position,
+        camera.height,
+        camera.zoom,
+    );
+    let side = projection.project_at(
+        right,
+        sprite.height,
+        camera.position,
+        camera.height,
+        camera.zoom,
+    );
+
+    Some(TileInstance {
+        origin: [base.x, base.y],
+        edge_x: [side.x - base.x, side.y - base.y],
+        edge_y: [top.x - base.x, top.y - base.y],
+        depth: base.depth,
+        depth_v: top.depth - base.depth,
+        kind: 1,
+        albedo: 0,
+        normal: sheet.file.normal.encode(),
+        material: u32::from(sheet.file.material),
+        frame_at,
+        frame_size,
+        layer,
+        padding: [0; 5],
+    })
 }
 
 /// The source of the scene shader.
@@ -288,7 +419,8 @@ struct SceneKey {
     material: String,
 }
 
-/// The pass that draws the tiles of the world into the G-buffer.
+/// The pass that draws the tiles and the sprites of the world into the
+/// G-buffer.
 ///
 /// The shader is validated when the pass is made, and the pipeline is
 /// built the first time it draws and kept for the next time
@@ -302,6 +434,8 @@ pub struct ScenePass {
     uniforms: Buffer,
     instances: Buffer,
     instance_capacity: u64,
+    sheet_layout: BindGroupLayout,
+    sampler: wgpu::Sampler,
 }
 
 impl ScenePass {
@@ -348,6 +482,39 @@ impl ScenePass {
             }],
         });
         let instances = Self::empty_instances(&device);
+        let sheet_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene sheets"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+            ],
+        });
+        // The coverage of a glyph is a picture and it must not be
+        // smoothed; the picture of a sprite is the same.
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("scene sheets"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
 
         Ok(Self {
             device,
@@ -357,7 +524,32 @@ impl ScenePass {
             bind_group,
             uniforms,
             instances,
+            sheet_layout,
+            sampler,
             instance_capacity: 0,
+        })
+    }
+
+    /// The bind group of the sheets: the array texture and its sampler.
+    fn sheet_group(
+        device: &Device,
+        layout: &BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        sheets: &SheetTexture,
+    ) -> BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene sheets"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(sheets.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
         })
     }
 
@@ -385,6 +577,7 @@ impl ScenePass {
         device: &Device,
         library: &ShaderLibrary,
         layout: &BindGroupLayout,
+        sheet_layout: &BindGroupLayout,
         cache: &'p mut PipelineCache<SceneKey, RenderPipeline>,
     ) -> Result<&'p RenderPipeline, RenderError> {
         let source = library
@@ -401,7 +594,7 @@ impl ScenePass {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(SCENE_SHADER_NAME),
-            bind_group_layouts: &[Some(layout)],
+            bind_group_layouts: &[Some(layout), Some(sheet_layout)],
             immediate_size: 0,
         });
 
@@ -460,10 +653,17 @@ impl ScenePass {
         context: &GpuContext,
         gbuffer: &GBuffer,
         frame: &SceneFrame,
+        sheets: &SheetTexture,
         timer: Option<&FrameTimer>,
         part: u32,
     ) -> Result<(), RenderError> {
-        let pipeline = Self::pipeline(&self.device, &self.library, &self.layout, &mut self.cache)?;
+        let pipeline = Self::pipeline(
+            &self.device,
+            &self.library,
+            &self.layout,
+            &self.sheet_layout,
+            &mut self.cache,
+        )?;
 
         let uniforms = SceneUniforms::new(gbuffer.size());
         context
@@ -478,6 +678,9 @@ impl ScenePass {
             context.queue(),
             bytes,
         );
+
+        let sheet_group =
+            Self::sheet_group(&self.device, &self.sheet_layout, &self.sampler, sheets);
 
         let count = u32::try_from(frame.instances.len()).unwrap_or(u32::MAX);
         let mut encoder = self
@@ -551,6 +754,7 @@ impl ScenePass {
 
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &sheet_group, &[]);
             if !frame.instances.is_empty() {
                 pass.set_vertex_buffer(0, self.instances.slice(..));
             }
@@ -644,6 +848,26 @@ fn instance_layout() -> VertexBufferLayout<'static> {
                 offset: MATERIAL_OFFSET,
                 shader_location: 7,
             },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint32,
+                offset: KIND_OFFSET,
+                shader_location: 8,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint16,
+                offset: FRAME_AT_OFFSET,
+                shader_location: 9,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint16x2,
+                offset: FRAME_SIZE_OFFSET,
+                shader_location: 10,
+            },
+            wgpu::VertexAttribute {
+                format: VertexFormat::Uint16,
+                offset: LAYER_OFFSET,
+                shader_location: 11,
+            },
         ],
     }
 }
@@ -683,7 +907,8 @@ mod tests {
     use gf_core::ids::SimId;
     use gf_world::projection::Projection25;
 
-    use crate::extract::{ExtractedTileLayer, RenderWorld};
+    use crate::extract::{ExtractedSprite, ExtractedTileLayer, RenderWorld};
+    use crate::sheet::{SheetAsset, SheetFile};
     use crate::tileset::{TileDef, TilesetAsset, TilesetFile};
 
     /// A camera at the origin, on the ground, not zoomed, with the
@@ -762,6 +987,89 @@ mod tests {
         }
     }
 
+    /// A store with one sheet of two frames of eight by eight pixels, and
+    /// the identity it is under.
+    fn sheets() -> (Sheets, AssetId) {
+        let id = AssetId::new();
+        let mut store = Sheets::new();
+        store.insert(
+            id,
+            SheetAsset {
+                file: SheetFile {
+                    version: 1,
+                    image: "sprites.png".to_owned(),
+                    frame: UVec2::new(8, 8),
+                    frames: 2,
+                    material: 4,
+                    normal: crate::tileset::SurfaceNormal {
+                        x: 0.0,
+                        y: -1.0,
+                        z: 0.0,
+                    },
+                },
+                width: 16,
+                image: vec![0_u8; 16 * 8 * 4],
+            },
+        );
+        (store, id)
+    }
+
+    /// A sprite that stands at a place, a unit wide and two tall.
+    fn sprite(sheet: AssetId, frame: u32) -> ExtractedSprite {
+        ExtractedSprite {
+            identity: SimId::new(7),
+            position: Vec2Fx::new(256, 0),
+            height: 0,
+            depth: 0.0,
+            sheet,
+            frame,
+            size: Vec2Fx::new(SUB, 2 * SUB),
+        }
+    }
+
+    #[test]
+    fn a_sprite_becomes_an_instance_that_stands_up() {
+        let camera = camera();
+        let (store, id) = sheets();
+        let sheet = store.get(id).expect("the sheet is there");
+        let instance =
+            sprite_instance(&camera, &sprite(id, 1), sheet, 0).expect("the sprite is drawn");
+
+        assert_eq!(instance.kind, 1);
+        assert_eq!(
+            instance.frame_at,
+            [8, 0],
+            "the second frame is to the right"
+        );
+        assert_eq!(instance.frame_size, [8, 8]);
+        assert_eq!(instance.layer, 0);
+        assert_eq!(instance.material, 4, "the material is the sheet's");
+        assert_eq!(
+            instance.normal,
+            crate::tileset::SurfaceNormal {
+                x: 0.0,
+                y: -1.0,
+                z: 0.0
+            }
+            .encode(),
+            "a sprite faces the camera"
+        );
+
+        // The sprite stands up: its right edge is along the ground, and
+        // its up edge is straight up the screen.
+        assert!(instance.edge_x[1].abs() < 1.0e-6, "the right edge is flat");
+        assert!(instance.edge_y[0].abs() < 1.0e-6, "the up edge is vertical");
+        assert!(instance.edge_y[1] < 0.0, "the up edge goes up the screen");
+    }
+
+    #[test]
+    fn a_sprite_of_a_frame_the_sheet_does_not_have_is_not_drawn() {
+        let camera = camera();
+        let (store, id) = sheets();
+        let sheet = store.get(id).expect("the sheet is there");
+        assert!(sprite_instance(&camera, &sprite(id, 2), sheet, 0).is_none());
+    }
+
     #[test]
     fn an_instance_is_the_size_the_shader_expects() {
         use std::mem::offset_of;
@@ -776,15 +1084,22 @@ mod tests {
         assert_eq!(offset_of!(TileInstance, edge_y) as u64, EDGE_Y_OFFSET);
         assert_eq!(offset_of!(TileInstance, depth) as u64, DEPTH_OFFSET);
         assert_eq!(offset_of!(TileInstance, depth_v) as u64, DEPTH_V_OFFSET);
+        assert_eq!(offset_of!(TileInstance, kind) as u64, KIND_OFFSET);
         assert_eq!(offset_of!(TileInstance, albedo) as u64, ALBEDO_OFFSET);
         assert_eq!(offset_of!(TileInstance, normal) as u64, NORMAL_OFFSET);
         assert_eq!(offset_of!(TileInstance, material) as u64, MATERIAL_OFFSET);
+        assert_eq!(offset_of!(TileInstance, frame_at) as u64, FRAME_AT_OFFSET);
+        assert_eq!(
+            offset_of!(TileInstance, frame_size) as u64,
+            FRAME_SIZE_OFFSET
+        );
+        assert_eq!(offset_of!(TileInstance, layer) as u64, LAYER_OFFSET);
     }
 
     #[test]
     fn the_source_has_the_bindings_the_layout_expects() {
         let source = shader_source();
-        for location in 0..8 {
+        for location in 0..12 {
             assert!(
                 source.contains(&format!("@location({location})")),
                 "the vertex location {location} is missing"
@@ -795,6 +1110,14 @@ mod tests {
         assert!(
             source.contains("fn srgb_to_linear"),
             "the colour is decoded to linear light before it is written"
+        );
+        assert!(
+            source.contains("texture_2d_array<f32>"),
+            "the sheets are one array texture"
+        );
+        assert!(
+            source.contains("discard"),
+            "a sprite is cut out: the pixels it does not cover are not drawn"
         );
     }
 
@@ -808,7 +1131,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 1);
         let instance = frame.instances[0];
@@ -843,7 +1166,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         let instance = frame.instances[0];
         // A unit ahead: three pixels up the screen, which is negative y
@@ -862,7 +1185,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         let instance = frame.instances[0];
         // The tileset says the tile is a unit up: six pixels up the
@@ -886,7 +1209,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         let instance = frame.instances[0];
         assert!((instance.origin[1] + 6.0).abs() < 1.0e-4);
@@ -907,7 +1230,13 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, Some((96, 96)), &mut store);
+        let frame = build_scene(
+            &render,
+            Some((96, 96)),
+            &mut store,
+            &mut Sheets::new(),
+            None,
+        );
 
         assert_eq!(frame.instances.len(), 17);
     }
@@ -930,7 +1259,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 9);
     }
@@ -950,7 +1279,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 2);
         assert!(
@@ -972,7 +1301,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances[0].origin[0], 0.0);
         assert_eq!(frame.instances[1].origin[0], 6.0);
@@ -988,7 +1317,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 1);
         assert_eq!(
@@ -1007,7 +1336,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 1);
     }
@@ -1022,7 +1351,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 0);
     }
@@ -1037,7 +1366,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances.len(), 0);
     }
@@ -1054,7 +1383,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert!((frame.instances[0].origin[0] + 12.0).abs() < 1.0e-4);
     }
@@ -1069,7 +1398,7 @@ mod tests {
             lights: Vec::new(),
         };
 
-        let frame = build_scene(&render, None, &mut store);
+        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
 
         assert_eq!(frame.instances[0].edge_x, [12.0, 0.0]);
         assert!((frame.instances[0].edge_y[1] + 6.0).abs() < 1.0e-4);

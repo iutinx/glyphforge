@@ -1,11 +1,18 @@
-// The scene pass: the tiles of the world drawn into the G-buffer.
+// The scene pass: the tiles and the sprites of the world drawn into the
+// G-buffer.
 //
-// One instance is one tile: a parallelogram in the space of the
-// projection, where the camera's own ground point is the origin and the
-// world ahead of it is up the screen, which is the negative y
-// (docs/architecture.md 7.1). The fragment stage writes the four
-// targets of the G-buffer: the colour, the normal, the depth and the
-// material of the tile (docs/architecture.md 8.3).
+// One instance is one thing: a tile or a sprite. Both are a parallelogram
+// in the space of the projection, where the camera's own ground point is
+// the origin and the world ahead of it is up the screen, which is the
+// negative y (docs/architecture.md 7.1). The fragment stage writes the
+// four targets of the G-buffer: the colour, the normal, the depth and the
+// material of the surface (docs/architecture.md 8.3).
+//
+// A tile lies on the ground and takes its colour from the tileset. A
+// sprite stands up and takes its colour from a frame of a sheet, which is
+// one layer of a 2D array texture; the pixels the frame does not cover
+// are cut out, so a pixel of the picture belongs to one surface and the
+// G-buffer stays coherent.
 //
 // The struct of an instance is not in this file: its layout is the one
 // the Rust side defines (`gf_render::scene::TileInstance`), and the
@@ -19,15 +26,24 @@ struct Viewport {
 };
 
 @group(0) @binding(0) var<uniform> viewport: Viewport;
+@group(1) @binding(0) var sheets: texture_2d_array<f32>;
+@group(1) @binding(1) var sheets_samp: sampler;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
-    // The depth of the tile, interpolated over it: it is linear in the
-    // forward axis, and the GPU carries it across the quad.
+    // The depth of the surface, interpolated over it: it is linear in the
+    // forward axis for a tile and in the up axis for a sprite, and the GPU
+    // carries it across the quad.
     @location(0) depth: f32,
     @location(1) @interpolate(flat) albedo: u32,
     @location(2) @interpolate(flat) normal: u32,
     @location(3) @interpolate(flat) material: u32,
+    @location(4) @interpolate(flat) kind: u32,
+    @location(5) @interpolate(flat) frame_at: vec2<u32>,
+    @location(6) @interpolate(flat) frame_size: vec2<u32>,
+    @location(7) @interpolate(flat) layer: u32,
+    // Where the fragment is on the quad, from zero to one each way.
+    @location(8) uv: vec2<f32>,
 };
 
 @vertex
@@ -41,10 +57,14 @@ fn vs_main(
     @location(5) albedo: u32,
     @location(6) normal: u32,
     @location(7) material: u32,
+    @location(8) kind: u32,
+    @location(9) frame_at: vec2<u32>,
+    @location(10) frame_size: vec2<u32>,
+    @location(11) layer: u32,
 ) -> Varying {
-    // The corner of the tile this vertex is: two triangles cover the
+    // The corner of the quad this vertex is: two triangles cover the
     // parallelogram, six vertices, and the first of them is the near
-    // corner, where the two edges of the tile meet.
+    // corner, where the two edges meet.
     let sx = select(0.0, 1.0, vertex == 1u || vertex == 3u || vertex == 4u);
     let sy = select(0.0, 1.0, vertex == 2u || vertex == 4u || vertex == 5u);
     let pixel = origin + edge_x * sx + edge_y * sy;
@@ -64,6 +84,14 @@ fn vs_main(
     out.albedo = albedo;
     out.normal = normal;
     out.material = material;
+    out.kind = kind;
+    out.frame_at = frame_at;
+    out.frame_size = frame_size;
+    out.layer = layer;
+    // The image of a sheet has its first row at the top, and the sprite
+    // stands from its feet up, so the base of the sprite is the bottom of
+    // the frame: the v of the texture runs against the v of the quad.
+    out.uv = vec2<f32>(sx, 1.0 - sy);
     return out;
 }
 
@@ -98,16 +126,29 @@ struct FragmentOut {
 };
 
 @fragment
-fn fs_main(tile: Varying) -> FragmentOut {
+fn fs_main(surface: Varying) -> FragmentOut {
     var out: FragmentOut;
-    // The colour: the tileset holds it in sRGB, the lighting reads it as
-    // linear light, and the sRGB target stores it back the way the
-    // tileset wrote it.
-    let srgb = unpack_rgba8(tile.albedo);
-    out.albedo = vec4<f32>(srgb_to_linear(srgb.rgb), srgb.a);
-    // The normal: already encoded, the way the G-buffer stores it.
-    out.normal = unpack_rgba8(tile.normal);
-    out.depth = tile.depth;
-    out.material = tile.material;
+    if (surface.kind == 1u) {
+        // The sprite: the frame of the sheet, and the pixels it does not
+        // cover are cut out.
+        let size = vec2<f32>(textureDimensions(sheets));
+        let place = (vec2<f32>(surface.frame_at) + surface.uv * vec2<f32>(surface.frame_size)) / size;
+        let colour = textureSample(sheets, sheets_samp, place, surface.layer);
+        if (colour.a < 0.5) {
+            discard;
+        }
+        // The sheet is an sRGB texture, so what comes back of it is
+        // already linear light; the albedo target is sRGB, and the driver
+        // encodes on the way out.
+        out.albedo = vec4<f32>(colour.rgb, 1.0);
+    } else {
+        // The tile: the tileset holds its colour in sRGB, and the target
+        // stores it back the way the tileset wrote it.
+        let srgb = unpack_rgba8(surface.albedo);
+        out.albedo = vec4<f32>(srgb_to_linear(srgb.rgb), srgb.a);
+    }
+    out.normal = unpack_rgba8(surface.normal);
+    out.depth = surface.depth;
+    out.material = surface.material;
     return out;
 }
