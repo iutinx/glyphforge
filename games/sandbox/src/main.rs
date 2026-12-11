@@ -247,11 +247,13 @@ impl SandboxOptions {
                     world = Some(parse_size(&value)?);
                 }
                 "--view" => {
-                    let value = args
-                        .next()
-                        .ok_or("--view needs a name: picture, albedo, normal, depth or material")?;
+                    let value = args.next().ok_or(
+                        "--view needs a name: picture, albedo, normal, depth, material or lit",
+                    )?;
                     view = Some(Mode::named(&value).ok_or_else(|| {
-                        format!("{value} is not a view: picture, albedo, normal, depth or material")
+                        format!(
+                            "{value} is not a view: picture, albedo, normal, depth, material or lit"
+                        )
                     })?);
                 }
                 "--no-vsync" => no_vsync = true,
@@ -356,16 +358,16 @@ mod tests {
 
         let options =
             SandboxOptions::parse(["--view", "shiny"].into_iter().map(ToString::to_string));
-        assert!(options.is_err(), "a view that is not one of the five");
+        assert!(options.is_err(), "a view that is not one of the six");
 
-        // The five walk round in a ring.
+        // The six walk round in a ring.
         let mut mode = Mode::Picture;
         let walked = std::iter::from_fn(|| {
             let current = mode;
             mode = mode.next();
             Some(current)
         })
-        .take(6)
+        .take(7)
         .collect::<Vec<_>>();
         assert_eq!(
             walked,
@@ -375,6 +377,7 @@ mod tests {
                 Mode::Normal,
                 Mode::Depth,
                 Mode::Material,
+                Mode::Lit,
                 Mode::Picture,
             ]
         );

@@ -40,11 +40,12 @@ use gf_gpu::config::GpuConfig;
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
 use gf_input::{Actions, Bindings, BindingsLoader};
 use gf_render::{
-    AtlasTexture, GBuffer, GBufferTarget, Layer, LayerUniforms, PresentPass, RenderError,
-    RenderWorld, SceneFrame, ScenePass, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass,
-    build_scene,
+    AtlasTexture, GBuffer, GBufferTarget, Layer, LayerUniforms, LightingPass, LitTarget,
+    PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, TilesetAsset, TilesetLoader,
+    Tilesets, ViewMode, ViewPass, build_scene,
 };
-use gf_world::ecs::{ResMut, Stored};
+use gf_world::components::{Light25, LightKind, TickInput, Transform25};
+use gf_world::ecs::{Query, Res, ResMut, Stored};
 use gf_world::projection::Projection25;
 
 use crate::demo::{demo, reading_only};
@@ -91,12 +92,15 @@ const PROJECTION: Projection25 = Projection25::oblique();
 /// so a depth of this much is the brightest the view shows.
 const DEPTH_VIEW_SCALE: f32 = 48.0;
 
+/// How bright the lit world is before the view brings it down from HDR.
+const LIT_EXPOSURE: f32 = 1.0;
+
 /// What the window shows.
 ///
-/// The picture of cells the sandbox has always drawn, or one target of
-/// the G-buffer the scene pass draws the world into. The key of the
-/// view (the `cycle_view` action of the bindings) walks the five of
-/// them in this order.
+/// The picture of cells the sandbox has always drawn, or one of the
+/// views of the world: the four targets of the G-buffer, and the lit
+/// world. The key of the view (the `cycle_view` action of the bindings)
+/// walks the six of them in this order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     /// The picture of cells, as it has always been.
@@ -110,10 +114,21 @@ pub enum Mode {
     Depth,
     /// Which material the surfaces are: one colour per material.
     Material,
+    /// The world lit, the way the lighting pass left it.
+    Lit,
+}
+
+/// Which picture a view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// One target of the G-buffer.
+    Target(GBufferTarget),
+    /// The lit world, which is not a target of the G-buffer.
+    Lit,
 }
 
 impl Mode {
-    /// The one that comes after this one, round the five of them.
+    /// The one that comes after this one, round the six of them.
     #[must_use]
     pub fn next(self) -> Self {
         match self {
@@ -121,26 +136,27 @@ impl Mode {
             Self::Albedo => Self::Normal,
             Self::Normal => Self::Depth,
             Self::Depth => Self::Material,
-            Self::Material => Self::Picture,
+            Self::Material => Self::Lit,
+            Self::Lit => Self::Picture,
         }
     }
 
-    /// The target of the G-buffer the mode shows, and the way the view
-    /// shows it. The picture of cells is not a target of the G-buffer,
-    /// and it has none.
+    /// The picture the mode shows, and the way the view shows it. The
+    /// picture of cells is not a view of the world, and it has none.
     #[must_use]
-    pub fn view(self) -> Option<(GBufferTarget, ViewMode)> {
+    pub fn view(self) -> Option<(Source, ViewMode)> {
         match self {
             Self::Picture => None,
-            Self::Albedo => Some((GBufferTarget::Albedo, ViewMode::Albedo)),
-            Self::Normal => Some((GBufferTarget::Normal, ViewMode::Normal)),
-            Self::Depth => Some((GBufferTarget::Depth, ViewMode::Depth)),
-            Self::Material => Some((GBufferTarget::Material, ViewMode::Material)),
+            Self::Albedo => Some((Source::Target(GBufferTarget::Albedo), ViewMode::Albedo)),
+            Self::Normal => Some((Source::Target(GBufferTarget::Normal), ViewMode::Normal)),
+            Self::Depth => Some((Source::Target(GBufferTarget::Depth), ViewMode::Depth)),
+            Self::Material => Some((Source::Target(GBufferTarget::Material), ViewMode::Material)),
+            Self::Lit => Some((Source::Lit, ViewMode::Lit)),
         }
     }
 
     /// A mode from the name the command line says, or nothing when the
-    /// name is not one of the five.
+    /// name is not one of the six.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         match name {
@@ -149,6 +165,7 @@ impl Mode {
             "normal" => Some(Self::Normal),
             "depth" => Some(Self::Depth),
             "material" => Some(Self::Material),
+            "lit" => Some(Self::Lit),
             _ => None,
         }
     }
@@ -273,6 +290,7 @@ impl Plugin for SandboxPlugin {
         // runs.
         app.insert_resource(Stored(TickCounter::default()));
         app.add_sim_system(gf_app::SimStage::Update, tick_count);
+        app.add_sim_system(gf_app::SimStage::Update, walk_light);
 
         // The stages of the frame. The state is shared by the systems
         // of the plugin: it is the plugin's own parts, not a resource
@@ -308,6 +326,23 @@ pub struct TickCounter(u64);
 /// The system of the simulation: one tick is one more.
 fn tick_count(mut counter: ResMut<Stored<TickCounter>>) {
     counter.0.0 += 1;
+}
+
+/// The system of the simulation that walks the lamp.
+///
+/// The lamp is a light of the scene, and where it stands is a pure
+/// function of the tick of the simulation, so the picture is the same on
+/// every machine (docs/architecture.md 6.2). The tick is the one the
+/// `TickInput` resource carries, which is the same for every system of
+/// the tick. Only the point lights walk: the ambient light has no place.
+#[allow(clippy::needless_pass_by_value)]
+fn walk_light(mut lamps: Query<(&mut Transform25, &Light25)>, tick: Res<TickInput>) {
+    let tick = tick.0.tick.as_u64();
+    for (mut transform, light) in &mut lamps {
+        if light.kind == LightKind::Point {
+            transform.position = scene::lamp_at(tick);
+        }
+    }
 }
 
 /// Everything the plugin owns.
@@ -408,10 +443,14 @@ struct Gpu {
     pass: PresentPass,
     /// The pass that draws the world into the G-buffer.
     scene: ScenePass,
+    /// The pass that lights the G-buffer.
+    lighting: LightingPass,
     /// The pass that shows one target of the G-buffer.
     view: ViewPass,
     /// The targets the scene pass draws into.
     gbuffer: Option<GBuffer>,
+    /// The lit world, what the lighting pass leaves.
+    lit: Option<LitTarget>,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: Option<AtlasTexture>,
     /// The cells of the layer, on the GPU.
@@ -437,12 +476,13 @@ impl Gpu {
             present_mode = ?surface.present_mode(),
             "surface ready"
         );
-        // Two measured parts: the scene pass, and the pass that draws
-        // the cells.
-        let timer = FrameTimer::new(&context, 2);
+        // Three measured parts: the scene pass, the lighting pass, and
+        // the pass that draws the cells.
+        let timer = FrameTimer::new(&context, 3);
         tracing::info!(gpu_timestamps = timer.is_gpu(), "the frame is measured");
         let pass = PresentPass::new(&context)?;
         let scene = ScenePass::new(&context)?;
+        let lighting = LightingPass::new(&context)?;
         let view = ViewPass::new(&context)?;
         Ok(Self {
             context,
@@ -450,8 +490,10 @@ impl Gpu {
             timer,
             pass,
             scene,
+            lighting,
             view,
             gbuffer: None,
+            lit: None,
             atlas_texture: None,
             layer: None,
             grid: UVec2::ZERO,
@@ -687,7 +729,7 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
         return;
     }
 
-    // The key of the view: a press of it walks the five things the
+    // The key of the view: a press of it walks the six things the
     // window shows. The press is an edge of this frame, and it is gone
     // when the frame is over.
     let pressed = app
@@ -851,11 +893,16 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     // What the window shows this frame, and the instances of the
     // picture, from what the extract handed over. The store of the
     // tilesets is a part of the state the GPU side does not hold, so
-    // the building happens before the GPU side is taken.
+    // the building happens before the GPU side is taken. The extract
+    // stays with the frame: the lighting reads its lights.
     let window_px = UVec2::new(window.width(), window.height());
     let showing_world = state.mode.view().is_some();
+    let rendered = if showing_world {
+        state.render_world.take().unwrap_or_default()
+    } else {
+        RenderWorld::default()
+    };
     let frame = if showing_world {
-        let rendered = state.render_world.take().unwrap_or_default();
         build_scene(
             &rendered,
             Some((window_px.x, window_px.y)),
@@ -932,12 +979,13 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     // The draw.
     let outcome = if showing_world {
         // The view of the world: the scene pass draws the extract into
-        // the G-buffer, the view puts one of its targets on the screen,
-        // and the reading of the frame sits over it.
+        // the G-buffer, the lighting pass lights it, the view puts one
+        // of the two on the screen, and the reading of the frame sits
+        // over it.
         let Some(format) = gpu.surface.as_ref().map(GpuSurface::format) else {
             return;
         };
-        draw_world_view(gpu, &frame, format, state.mode, window_px)
+        draw_world_view(gpu, &frame, &rendered, format, state.mode, window_px)
     } else {
         // The picture of cells, as it has always been drawn: one layer,
         // drawn over a cleared window.
@@ -991,14 +1039,16 @@ fn ensure_gpu(app: &mut App, state: &mut State) {
 }
 
 /// Draws the view of the world: the scene pass draws the extract into
-/// the G-buffer, the view puts one of its targets on the screen, and the
-/// reading of the frame sits over it.
+/// the G-buffer, the lighting pass lights it, the view puts the target or
+/// the lit world on the screen, and the reading of the frame sits over
+/// it.
 ///
-/// The G-buffer is the size of the window, and it is made again when
-/// the window changes.
+/// The G-buffer and the lit target are the size of the window, and they
+/// are made again when the window changes.
 fn draw_world_view(
     gpu: &mut Gpu,
     frame: &SceneFrame,
+    render: &RenderWorld,
     format: wgpu::TextureFormat,
     mode: Mode,
     window_px: UVec2,
@@ -1023,7 +1073,13 @@ fn draw_world_view(
     let Some(gbuffer) = gpu.gbuffer.as_mut() else {
         return Ok(());
     };
-    let Some((target, way)) = mode.view() else {
+    if gpu.lit.as_ref().is_none_or(|lit| lit.size() != window_px) {
+        gpu.lit = Some(LitTarget::new(gpu.context.device(), window_px));
+    }
+    let Some(lit) = gpu.lit.as_mut() else {
+        return Ok(());
+    };
+    let Some((source, way)) = mode.view() else {
         return Ok(());
     };
 
@@ -1033,19 +1089,36 @@ fn draw_world_view(
     {
         return Err(format!("could not draw the scene: {error}"));
     }
+    let camera = render.camera.unwrap_or_default();
+    if let Err(error) = gpu.lighting.draw(
+        &gpu.context,
+        gbuffer,
+        lit,
+        &camera,
+        &render.lights,
+        Some(&gpu.timer),
+        1,
+    ) {
+        return Err(format!("could not draw the lighting: {error}"));
+    }
+    let shown = match source {
+        Source::Target(target) => gbuffer.view(target),
+        Source::Lit => lit.view(),
+    };
     if let Err(error) = gpu.view.draw(
         &gpu.context,
         view,
-        gbuffer.view(target),
+        shown,
         way,
         DEPTH_VIEW_SCALE,
+        LIT_EXPOSURE,
         format,
     ) {
         return Err(format!("could not draw the view: {error}"));
     }
     if let Err(error) =
         gpu.pass
-            .draw_layer_over(&gpu.context, view, layer, format, Some(&gpu.timer), 1)
+            .draw_layer_over(&gpu.context, view, layer, format, Some(&gpu.timer), 2)
     {
         return Err(format!("could not draw the reading over the view: {error}"));
     }
@@ -1297,9 +1370,9 @@ mod tests {
     }
 
     #[test]
-    fn the_demo_scene_is_a_camera_and_two_layers() {
+    fn the_demo_scene_is_a_camera_two_layers_and_two_lights() {
         use gf_world::camera::Camera25;
-        use gf_world::components::TileLayer;
+        use gf_world::components::{Light25, LightKind, TileLayer, Transform25};
 
         let mut app = App::new();
         app.add_plugin(plugin());
@@ -1310,6 +1383,25 @@ mod tests {
             .iter(app.world())
             .count();
         assert_eq!(cameras, 1, "the scene has one camera");
+
+        let lights = app
+            .world_mut()
+            .query::<(&Light25, &Transform25)>()
+            .iter(app.world())
+            .map(|(light, transform)| (light.kind, light.intensity, transform.position))
+            .collect::<Vec<_>>();
+        assert_eq!(lights.len(), 2, "the sky and the lamp");
+        assert!(
+            lights
+                .iter()
+                .any(|(kind, _, _)| *kind == LightKind::Ambient),
+            "the light of the world"
+        );
+        let lamp = lights
+            .iter()
+            .find(|(kind, _, _)| *kind == LightKind::Point)
+            .expect("the lamp is there");
+        assert_eq!(lamp.2, scene::lamp_at(0), "the lamp starts at the walk");
 
         let layers = app
             .world_mut()
@@ -1335,6 +1427,27 @@ mod tests {
     }
 
     #[test]
+    fn the_lamp_walks_one_step_a_tick() {
+        use gf_world::components::{Light25, LightKind, Transform25};
+
+        let mut app = App::new();
+        app.add_plugin(plugin());
+        // The first tick is the tick of zero, so two ticks leave the lamp
+        // one step into the walk.
+        app.run_headless(2).expect("the app runs");
+
+        let lamp = app
+            .world_mut()
+            .query::<(&Light25, &Transform25)>()
+            .iter(app.world())
+            .find(|(light, _)| light.kind == LightKind::Point)
+            .expect("the lamp is there")
+            .1
+            .position;
+        assert_eq!(lamp, scene::lamp_at(1), "one tick is one step of the walk");
+    }
+
+    #[test]
     fn a_headless_run_extracts_the_world_without_a_picture() {
         let mut app = App::new();
         app.add_plugin(plugin());
@@ -1342,7 +1455,7 @@ mod tests {
         // The extract runs without a window, and nothing is culled: the
         // extract stage has sat empty since milestone 2, and this is
         // what fills it.
-        app.run_headless(2).expect("the app runs");
+        app.run_headless(1).expect("the app runs");
     }
 
     #[test]

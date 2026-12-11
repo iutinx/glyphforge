@@ -18,11 +18,13 @@
 //! before anything is drawn.
 
 use gf_app::App;
+use gf_cellgrid::color::Rgba8;
+use gf_core::dmath;
 use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::glam::UVec2;
 use gf_core::ids::AssetId;
 use gf_world::camera::Camera25;
-use gf_world::components::{TileLayer, Transform25};
+use gf_world::components::{Light25, LightKind, TileLayer, Transform25};
 
 use crate::plugin::repository_root;
 
@@ -49,11 +51,84 @@ const PLATFORM_AT: (i32, i32) = (16, 14);
 /// How high the platform layer is, in sub-units.
 const PLATFORM_HEIGHT: i32 = SUB;
 
-/// Spawns the demo scene: the camera, and the two layers of the map.
+/// The middle of the lamp's walk, in units of the world.
+const LAMP_MIDDLE: (f32, f32) = (24.0, 24.0);
+
+/// How far the lamp walks from the middle, in units.
+const LAMP_ORBIT: f32 = 7.0;
+
+/// How high the lamp is, in sub-units.
+const LAMP_HEIGHT: i32 = SUB;
+
+/// How far the lamp reaches, in sub-units.
+const LAMP_REACH: i32 = 6 * SUB;
+
+/// How bright the lamp is, out of 255.
+const LAMP_INTENSITY: u8 = 255;
+
+/// The colour of the lamp: a warm one.
+const LAMP_COLOUR: Rgba8 = Rgba8::new(255, 214, 150, 255);
+
+/// How many ticks a walk round takes.
+const LAMP_TICKS: u64 = 360;
+
+/// The light of the world: the sky before the dawn.
+const SKY: Rgba8 = Rgba8::new(120, 150, 200, 255);
+
+/// How bright the sky is, out of 255.
+const SKY_INTENSITY: u8 = 70;
+
+/// Where the lamp stands at a tick.
+///
+/// A pure function of the tick: the lamp goes round the platform, and the
+/// numbers are the ones of `libm`, so the picture is the same on every
+/// machine (docs/architecture.md 6.2).
+#[must_use]
+pub fn lamp_at(tick: u64) -> Vec2Fx {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let turn = (tick % LAMP_TICKS) as f32 / LAMP_TICKS as f32;
+    let angle = turn * std::f32::consts::TAU;
+    Vec2Fx::from_units(
+        LAMP_MIDDLE.0 + dmath::cosf(angle) * LAMP_ORBIT,
+        LAMP_MIDDLE.1 + dmath::sinf(angle) * LAMP_ORBIT,
+    )
+}
+
+/// Spawns the demo scene: the camera, the lights, and the two layers of
+/// the map.
 pub fn spawn(app: &mut App, tileset: AssetId) {
     let mut camera = Camera25::new();
     camera.zoom = 4.0;
     app.spawn((Transform25::at(Vec2Fx::new(0, 0)), camera));
+
+    // The light of the world, and the lamp that walks it. The lamp is
+    // where the walk says at the first tick, until the simulation moves
+    // it.
+    app.spawn((
+        Transform25::at(Vec2Fx::ZERO),
+        Light25 {
+            kind: LightKind::Ambient,
+            radius: 0,
+            intensity: SKY_INTENSITY,
+            colour: SKY,
+        },
+    ));
+    app.spawn((
+        Transform25 {
+            position: lamp_at(0),
+            height: LAMP_HEIGHT,
+        },
+        Light25 {
+            kind: LightKind::Point,
+            radius: LAMP_REACH,
+            intensity: LAMP_INTENSITY,
+            colour: LAMP_COLOUR,
+        },
+    ));
 
     app.spawn((
         Transform25::at(Vec2Fx::new(0, 0)),
@@ -171,5 +246,40 @@ mod tests {
         assert_eq!(tiles[0], 5, "the corner of the rim is raised");
         let inside = usize::try_from(u64::from(PLATFORM.x) + 1).unwrap_or(0);
         assert_eq!(tiles[inside], 2, "the stone of the platform is not");
+    }
+
+    #[test]
+    fn the_lamp_walks_round_the_platform() {
+        let start = lamp_at(0);
+        let expected = Vec2Fx::from_units(LAMP_MIDDLE.0 + LAMP_ORBIT, LAMP_MIDDLE.1);
+        assert_eq!(
+            start, expected,
+            "the walk starts at the right of the middle"
+        );
+
+        let quarter = lamp_at(LAMP_TICKS / 4).to_units();
+        assert!(
+            (quarter.0 - LAMP_MIDDLE.0).abs() < 0.01,
+            "x is {}",
+            quarter.0
+        );
+        assert!(
+            (quarter.1 - LAMP_MIDDLE.1 - LAMP_ORBIT).abs() < 0.01,
+            "y is {}",
+            quarter.1
+        );
+
+        // A walk round comes back to where it started.
+        assert_eq!(lamp_at(LAMP_TICKS), start);
+    }
+
+    #[test]
+    fn the_lamp_stands_still_between_two_ticks_only_when_the_tick_is() {
+        // The place is a pure function of the tick: the same tick gives
+        // the same place, and the half of the walk is the other side.
+        for tick in 0..LAMP_TICKS {
+            assert_eq!(lamp_at(tick), lamp_at(tick));
+        }
+        assert_ne!(lamp_at(0), lamp_at(LAMP_TICKS / 2));
     }
 }
