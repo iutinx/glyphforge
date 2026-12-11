@@ -1136,6 +1136,7 @@ dependencies = [
  "gf_core",
  "gf_gpu",
  "gf_world",
+ "png",
  "ron",
  "serde",
  "thiserror 2.0.21",

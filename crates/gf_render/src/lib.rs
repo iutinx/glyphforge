@@ -33,6 +33,7 @@ pub mod lighting;
 pub mod offscreen;
 pub mod present;
 pub mod scene;
+pub mod sheet;
 pub mod tileset;
 pub mod uniforms;
 pub mod upload;
@@ -54,6 +55,7 @@ pub use lighting::{
 pub use offscreen::Offscreen;
 pub use present::{Layer, PresentPass};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};
+pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
 pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoader, Tilesets};
 pub use uniforms::LayerUniforms;
 pub use upload::AtlasTexture;

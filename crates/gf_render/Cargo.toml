@@ -17,6 +17,8 @@ gf_cellgrid.workspace = true
 gf_core.workspace = true
 gf_gpu.workspace = true
 gf_world.workspace = true
+# The image of a sprite sheet: PNG in.
+png.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
