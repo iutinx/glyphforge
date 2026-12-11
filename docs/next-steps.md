@@ -133,9 +133,51 @@ checklist of [[architecture]] §19.4.
 The branch of M4 is `m4-glyphize`, off `m3-scene`, and the stack is linear:
 `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` → `m2-app-sim` →
 `m3-scene` → `m4-glyphize`. A slice is verified by a pull request into
-`m3-scene`, which runs the jobs today (§2) — it does not wait for `main`.
+`m3-scene`, which runs the jobs today (§2) — it does not wait for `main`:
 
-### 3.3 The decisions M4 settles
+```sh
+git switch -c m4-glyphize m3-scene
+```
+
+### 3.3 The first slice in files
+
+The format of a milestone session is [[architecture]] §19.2: *first produce a
+plan listing files to create/change and tests to add; wait for confirmation.*
+This is that plan for **M4a**, the first slice of M4. M4b and the rest get
+theirs when they are next.
+
+| | File | What |
+|---|---|---|
+| create | `crates/gf_cellgrid/src/material.rs` | `GlyphMaterialFile` (the versioned RON), `GlyphMaterialAsset`, `GlyphMaterialLoader`, the modes, the colour rules, the weights — the pattern of `crates/gf_cellgrid/src/atlas.rs` |
+| create | `crates/gf_cellgrid/tests/data/material_v1.ron` | the sample of version 1, for the migration test |
+| create | `docs/formats/glyph_material.md` | the format page, beside [[formats/versioned_ron]] |
+| create | `docs/formats/glyph_set.md` | the format page of the glyph set |
+| create | `assets/fonts/glyph_sets/default.glyphset.ron` | the list, out of the baker |
+| create | `docs/adr/0004-glyph-material.md` | the ADR of the first decision of §3.4 |
+| change | `crates/gf_cellgrid/src/lib.rs` | the module and the exports |
+| change | `crates/gf_cellgrid/src/glyph_set.rs` | the set is read from a file, not handed a list |
+| change | `tools/gf_fontbake/src/manifest.rs` | `BLOCKS` goes; the file replaces it |
+| change | `tools/gf_fontbake/src/bake.rs` | the bake takes the set from the file |
+| change | `tools/gf_fontbake/src/main.rs` | the path of the set, as a flag |
+| change | `docs/architecture.md` §11.2 | the loader crate of a glyph material — the ADR's decision |
+
+The tests, in the order they are written:
+
+1. the file round-trips through `read_versioned`, and a file of a version the
+   engine does not know is refused before its data is read;
+2. a field the engine does not know is a warning in development and an error
+   in strict mode — the fields are those of a default value of the type;
+3. the migration chain is **empty** at version 1, and the first change of the
+   shape adds the step (the atlas is the example);
+4. the candidates are authored as **characters** and resolved to atlas indices
+   through the glyph table; a character the atlas does not have is a warning
+   and the fallback glyph;
+5. **the bake does not move a byte.** The atlases under `assets/fonts/bake/`
+   are golden today, and the bake is deterministic, so lifting the list of
+   characters into a file must leave every one of those files what it is.
+   That is the proof the move was a move and not a change.
+
+### 3.4 The decisions M4 settles
 
 Each of these changes something the architecture left open, so each wants an
 ADR before or with the slice that lands it. The house rule: a numbered ADR is
@@ -144,12 +186,23 @@ ADR before or with the slice that lands it. The house rule: a numbered ADR is
 
 1. **Where the glyph material lives.** §11.2 says the loader crate of a glyph
    material is `gf_render`; §9.7 says the CPU reference is
-   `gf_cellgrid::reference_glyphize`. The atlas already settled this shape:
-   the type and the loader in `gf_cellgrid`, only the GPU upload in
-   `gf_render`. **Recommendation: follow the atlas** — the type, the file,
-   the loader and the CPU reference in `gf_cellgrid`; `gf_render` owns the
-   registry, the table upload and the pass. §11.2's table is then updated by
-   the ADR.
+   `gf_cellgrid::reference_glyphize`, and `gf_cellgrid` is L2, which cannot
+   look up at L4. The precedent does not settle it by itself:
+
+   | File | Where it lives | What it describes |
+   |---|---|---|
+   | the atlas | `gf_cellgrid` | the coverage of the cell grid — a cell-grid thing |
+   | the tileset | `gf_render` | what the scene pass writes — world content |
+   | the sprite sheet | `gf_render` | the frames of an actor — world content |
+
+   The rule under the examples is that a file lives with the crate that owns
+   the thing it describes, and a material describes glyphs, ramps and
+   colours — cell-grid concepts. **Recommendation: the type, the file, the
+   loader and the CPU reference in `gf_cellgrid`**; `gf_render` owns the
+   registry, the table upload and the pass. The other way is honest too: keep
+   §11.2 and put the reference in `gf_render` with it, which breaks §9.7
+   instead. Either way one line of [[architecture]] changes, and the ADR says
+   which and why.
 2. **Characters or indices.** A material is authored as **characters** (the
    ramps, the candidate lists), and the loader resolves each character to an
    atlas index through the glyph table. The GPU table holds indices, never
@@ -187,7 +240,7 @@ ADR before or with the slice that lands it. The house rule: a numbered ADR is
    and the shimmer of the water is M5. Deciding this now keeps M4's shader
    from growing a second set of uniforms it will have to change later.
 
-### 3.4 What the spikes already settled
+### 3.5 What the spikes already settled
 
 > [!tip] Do not re-litigate these
 > The four spike ADRs in `docs/adr/` are the verdicts, and they are why M4 is
@@ -312,5 +365,6 @@ first.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-11 | — | The first slice given its files (§3.3, in the format §19.2 asks for), and the first decision given its second way: the tileset and the sheets are also precedents, so the rule is stated under the examples. | 483 |
 | 2026-12-11 | — | This note extended: the CI blocker re-read (a pull request runs the jobs on any base), the branch of M4 named, the ADR index completed. | 483 |
 | 2026-12-11 | — | M3 closed: the sprites are in, and the milestone's own list is done. The painted layers are deferred. This note written. | 483 |
