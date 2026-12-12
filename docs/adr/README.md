@@ -25,6 +25,7 @@ verdict. The code is throwaway and lives on a branch of its own.
 | [S1](spike-s1.md) | Does the glyphize look good from 2.5D layers? | Done — shape matching and edges together; the edge overlay is a switch of its own; the normal is `Rgba8Unorm`; supersample one |
 | [S2](spike-s2.md) | Does the glyphize fit its budget? | Done — not as it stood; the block is read every third texel |
 | [S3](spike-s3.md) | Does the UI text stay readable over a busy world? | Done — only with a backplate of about three quarters |
+| [S6](spike-s6.md) | Is a toy sim bit-identical across platforms? | Done — 10k-tick `Vec2Fx` + `dmath` + `SimRng` hashes pinned in `gf_testing` |
 | [S8](spike-s8.md) | The camera against the shimmer | Done — a quarter-of-a-cell snap and a hysteresis of 0.15 |
 
 ## Template
