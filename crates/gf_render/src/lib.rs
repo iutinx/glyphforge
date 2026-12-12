@@ -33,6 +33,7 @@ pub mod glyphize;
 pub mod lighting;
 pub mod material;
 pub mod offscreen;
+pub mod phase;
 pub mod present;
 pub mod scene;
 pub mod sheet;
@@ -60,6 +61,7 @@ pub use material::{
     MaterialTable, PLACEHOLDER_MATERIAL_ID,
 };
 pub use offscreen::Offscreen;
+pub use phase::{PassResources, PassSchedule, RenderPhase, ScheduleError};
 pub use present::{Layer, PresentPass, present_policy_for};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};
 pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
