@@ -36,6 +36,8 @@ use gf_world::ecs::World;
 use gf_world::projection::{Projection25, ScreenBox};
 use gf_world::settings::GraphicsSettings;
 
+use crate::particles::FreeGlyph;
+
 /// What the extract needs to know, besides the world itself.
 #[derive(Clone, Copy, Debug)]
 pub struct ExtractCtx {
@@ -185,6 +187,8 @@ pub struct RenderWorld {
     pub lights: Vec<ExtractedLight>,
     /// Presentation and accessibility settings for the current frame.
     pub settings: GraphicsSettings,
+    /// Cosmetic sub-cell glyphs (particles, sparkles).
+    pub free_glyphs: Vec<FreeGlyph>,
 }
 
 /// Copies the state of rendering out of the world.
@@ -231,6 +235,7 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
         sprites,
         lights,
         settings,
+        free_glyphs: Vec::new(),
     }
 }
 

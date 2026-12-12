@@ -3258,3 +3258,78 @@ fn glow_extract_and_blur_on_gpu() {
     queue.submit([enc.finish()]);
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
 }
+
+#[test]
+fn free_glyph_draws_subcell_quad_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let size = UVec2::new(32, 32);
+    let atlas_tex = crate::AtlasTexture::new(device, UVec2::new(16, 16), &{
+        let mut px = vec![0_u8; 16 * 16];
+        for y in 0..16 {
+            for x in 8..16 {
+                px[y * 16 + x] = 255;
+            }
+        }
+        px
+    });
+
+    let world_color = crate::WorldColorTarget::new(device, size);
+    let mut pass = crate::FreeGlyphPass::new(&context).expect("free_glyph validates");
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let _clear = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: world_color.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+    pass.record(
+        queue,
+        &mut enc,
+        world_color.view(),
+        crate::WORLD_HDR_FORMAT,
+        size,
+        IVec2::ZERO,
+        &atlas_tex,
+        2,
+        UVec2::new(8, 16),
+        &[crate::FreeGlyph {
+            pos_px: gf_core::glam::Vec2::new(10.5, 10.5),
+            size_px: gf_core::glam::Vec2::new(8.0, 16.0),
+            glyph: 1,
+            fg: gf_cellgrid::Rgba8::WHITE,
+            glow: 0.5,
+        }],
+        None,
+        0,
+    )
+    .expect("free_glyph record");
+    queue.submit([enc.finish()]);
+
+    let bytes = read_texture_block(&context, world_color.texture(), size, 8).expect("read");
+    let bytes_per_row = u64::from(size.x) * 8;
+    let inside = lit_at(&bytes, bytes_per_row, 14, 18);
+    let outside = lit_at(&bytes, bytes_per_row, 2, 2);
+    assert!(
+        inside[0] > 1.0,
+        "glowing free glyph should be HDR > 1.0: {inside:?}"
+    );
+    assert!(outside[0].abs() < 1e-6, "outside pixel should remain clear");
+}
