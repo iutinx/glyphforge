@@ -1450,6 +1450,9 @@ build-release     (tag only)       macOS + Windows release builds, package, uplo
 
 Estimates assume a single developer working part-time with Claude Code assistance; treat as relative sizing, not commitments.
 
+> The slices of the next milestone, and the decisions they settle, are in
+> `docs/next-steps.md`. The tables below are the shape of the roadmap.
+
 ### Milestone 0: Foundations (S, 1-2 weeks)
 - Workspace skeleton: all crates (reserved ones empty), lints, profiles, `rust-toolchain.toml`, `.gitattributes`, `deny.toml`.
 - Layering test and CI (fmt, clippy, tests) on **macOS + Windows + Linux**.

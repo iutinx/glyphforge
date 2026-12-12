@@ -19,7 +19,7 @@ use crate::ecs::Component;
 pub const CAMERA_HYSTERESIS: f32 = 0.15;
 
 /// The camera of the world.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera25 {
     /// Where it is, on the ground.
     pub position: Vec2Fx,
@@ -82,7 +82,6 @@ impl Camera25 {
             snap: CameraSnap::default(),
         }
     }
-
     /// Moves the camera to a position, in whole sub-units.
     ///
     /// The position is snapped first, so the camera only ever stands
@@ -90,6 +89,15 @@ impl Camera25 {
     pub fn move_to(&mut self, position: Vec2Fx) {
         let step = self.snap.sub_units();
         self.position = Vec2Fx::new(snap_to(position.x, step), snap_to(position.y, step));
+    }
+}
+
+impl Default for Camera25 {
+    /// The camera of [`Camera25::new`]: the derived default would be a
+    /// camera that is zoomed by zero, which is a camera that shows
+    /// nothing.
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -111,6 +119,14 @@ mod tests {
         assert_eq!(camera.position, Vec2Fx::ZERO);
         assert_eq!(camera.zoom, 1.0);
         assert!(camera.follow.is_none());
+    }
+
+    #[test]
+    fn the_default_camera_is_the_one_of_new() {
+        // The derived default would be a camera zoomed by zero, which is
+        // a camera that shows nothing.
+        assert_eq!(Camera25::default(), Camera25::new());
+        assert_eq!(Camera25::default().zoom, 1.0);
     }
 
     #[test]

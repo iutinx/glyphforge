@@ -12,14 +12,18 @@ workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+gf_assets.workspace = true
 gf_cellgrid.workspace = true
 gf_core.workspace = true
 gf_gpu.workspace = true
+gf_world.workspace = true
+# The image of a sprite sheet: PNG in.
+png.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
-# The device tests load the baked atlas through the asset layer.
-gf_assets.workspace = true
+ron.workspace = true
 

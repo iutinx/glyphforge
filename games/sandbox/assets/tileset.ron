@@ -1,0 +1,26 @@
+// The tileset of the sandbox: what the tiles of the map are drawn with.
+//
+// Edit this file while the sandbox runs and the map changes: the file
+// is watched, like the colours of the picture are. The tiles are
+// numbered from one: the first tile in the list is tile one, and the
+// map of the scene names them by their number.
+//
+// Tile zero is the empty tile, and it draws nothing, whatever the first
+// entry of the list says — the lake of the map is made of it.
+//
+// A tile is one colour and one way of facing, for now: the textures of
+// tiles come with the sprites and the painted layers. The height is how
+// high the tile sits above the ground of its layer, in sub-units: a
+// unit of the world is 256 of them.
+
+(
+    version: 1,
+    tiles: [
+        (albedo: (r: 0, g: 0, b: 0, a: 255)),
+        (albedo: (r: 86, g: 125, b: 70, a: 255), material: 1),
+        (albedo: (r: 120, g: 120, b: 128, a: 255), material: 2),
+        (albedo: (r: 52, g: 110, b: 170, a: 255), material: 3),
+        (albedo: (r: 110, g: 85, b: 60, a: 255), material: 4),
+        (albedo: (r: 90, g: 70, b: 55, a: 255), material: 5, height: 256),
+    ],
+)

@@ -61,7 +61,7 @@ multiple-versions = "warn"
 # added as `wgpu` wrappers, because they depend on wgpu themselves. Do that
 # together with the editor PR, not before.
 deny = [
-    { crate = "wgpu", wrappers = ["gf_gpu", "gf_render"], reason = "GPU access is confined to gf_gpu and gf_render (architecture.md 4.3)" },
+    { crate = "wgpu", wrappers = ["gf_gpu", "gf_render", "sandbox"], reason = "GPU access is confined to gf_gpu and gf_render (architecture.md 4.3); the sandbox is the development playground that arranges the passes of a frame, and it names the texture types only" },
     { crate = "winit", wrappers = ["gf_platform", "gf_app"], reason = "Windowing is confined to gf_platform and gf_app (architecture.md 4.3)" },
     { crate = "egui", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
     { crate = "eframe", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },

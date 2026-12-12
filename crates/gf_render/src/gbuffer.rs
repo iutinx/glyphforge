@@ -1,0 +1,174 @@
+//! The G-buffer: what the scene pass writes, one target per pixel of the
+//! picture.
+//!
+//! The scene pass draws the world into four targets in one go
+//! (docs/architecture.md 8.1, 8.3): the colour of the surfaces, the way
+//! they face, how far away they are, and which material they are. The
+//! lighting pass and the glyphize read them; until then, the debug view
+//! of the renderer shows each one on its own.
+//!
+//! The targets are the size of the picture, which is the size of the
+//! window: the supersample of the G-buffer is one, which is what spike
+//! S1 settled (docs/adr/spike-s1.md). A cell of the picture covers the
+//! block of pixels of its own size, and glyphize reads that block.
+//!
+//! The clear of each target is a value of its own, and the values are
+//! the ones the world that is *not* drawn reads as:
+//!
+//! - the albedo is transparent: nothing is there;
+//! - the normal is the encoded face-up one: the ground that is not
+//!   drawn is flat;
+//! - the depth is zero: what is not drawn is as near as the camera
+//!   itself;
+//! - the material is zero: no material.
+//!
+//! The normal is `Rgba8Unorm` with three numbers, which is what spike S1
+//! chose: the banding of an eight-bit normal is under the resolution of
+//! an eight-bit picture, and the bandwidth is the same. The encoding of
+//! the normal is the plain one: `(n + 1) / 2`, so a normal that faces up
+//! is stored as half red, half green, a whole blue. The depth is a
+//! colour attachment and not a hardware depth buffer: the order of the
+//! drawing is the painter's one, and the order comes from the extract
+//! (docs/architecture.md 8.3).
+
+use gf_core::glam::UVec2;
+use wgpu::{Device, Texture, TextureFormat, TextureUsages, TextureView};
+
+/// The format of the albedo: sRGB bytes, the way an artist thinks of a
+/// colour. The shader writes linear light, and the driver encodes it on
+/// the way out.
+pub const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+
+/// The format of the normal: the three numbers of it, encoded, and a
+/// fourth byte to spare.
+pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+
+/// The format of the depth: a whole float, as a colour attachment. There
+/// is no hardware depth buffer: the painter's order rules.
+pub const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
+
+/// The format of the material: the number of it, sixteen bits.
+pub const MATERIAL_FORMAT: TextureFormat = TextureFormat::R16Uint;
+
+/// What a target of the G-buffer is used for. A target is drawn into,
+/// copied out of for the readback, and sampled by the debug view.
+fn usages() -> TextureUsages {
+    TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING
+}
+
+/// One target of the G-buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GBufferTarget {
+    /// The colour of the surfaces.
+    Albedo,
+    /// The way the surfaces face.
+    Normal,
+    /// How far away the surfaces are.
+    Depth,
+    /// Which material the surfaces are.
+    Material,
+}
+
+impl GBufferTarget {
+    /// The format of the target.
+    #[must_use]
+    pub const fn format(self) -> TextureFormat {
+        match self {
+            Self::Albedo => ALBEDO_FORMAT,
+            Self::Normal => NORMAL_FORMAT,
+            Self::Depth => DEPTH_FORMAT,
+            Self::Material => MATERIAL_FORMAT,
+        }
+    }
+}
+
+/// The G-buffer: the four targets of one picture.
+pub struct GBuffer {
+    size: UVec2,
+    albedo: Target,
+    normal: Target,
+    depth: Target,
+    material: Target,
+}
+
+/// One target: the texture and the view a pass draws into.
+struct Target {
+    texture: Texture,
+    view: TextureView,
+}
+
+impl GBuffer {
+    /// Creates the G-buffer of a picture.
+    #[must_use]
+    pub fn new(device: &Device, size: UVec2) -> Self {
+        Self {
+            size,
+            albedo: target(device, size, "gbuffer albedo", ALBEDO_FORMAT),
+            normal: target(device, size, "gbuffer normal", NORMAL_FORMAT),
+            depth: target(device, size, "gbuffer depth", DEPTH_FORMAT),
+            material: target(device, size, "gbuffer material", MATERIAL_FORMAT),
+        }
+    }
+
+    /// Makes the G-buffer the size of a new picture.
+    ///
+    /// A target that is already the right size stays; the others are
+    /// made again. The history of the world layer, when glyphize keeps
+    /// one, resets with a resize (docs/architecture.md 8.7) — there is
+    /// none yet, that is milestone 4.
+    pub fn resize(&mut self, device: &Device, size: UVec2) {
+        if size == self.size {
+            return;
+        }
+        *self = Self::new(device, size);
+    }
+
+    /// The size of the picture, in pixels.
+    #[must_use]
+    pub const fn size(&self) -> UVec2 {
+        self.size
+    }
+
+    /// The view a pass draws the target into.
+    #[must_use]
+    pub fn view(&self, target: GBufferTarget) -> &TextureView {
+        match target {
+            GBufferTarget::Albedo => &self.albedo.view,
+            GBufferTarget::Normal => &self.normal.view,
+            GBufferTarget::Depth => &self.depth.view,
+            GBufferTarget::Material => &self.material.view,
+        }
+    }
+
+    /// The texture of a target, for the readback and the debug view.
+    #[must_use]
+    pub fn texture(&self, target: GBufferTarget) -> &Texture {
+        match target {
+            GBufferTarget::Albedo => &self.albedo.texture,
+            GBufferTarget::Normal => &self.normal.texture,
+            GBufferTarget::Depth => &self.depth.texture,
+            GBufferTarget::Material => &self.material.texture,
+        }
+    }
+}
+
+/// Makes one target.
+fn target(device: &Device, size: UVec2, label: &'static str, format: TextureFormat) -> Target {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: usages(),
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    Target { texture, view }
+}
