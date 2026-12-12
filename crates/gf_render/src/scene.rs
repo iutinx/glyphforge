@@ -1122,6 +1122,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1157,6 +1158,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 256, 0, 1, vec![2])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1176,6 +1178,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![3])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1200,6 +1203,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 256, 1, vec![1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1221,6 +1225,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 18, vec![1; 18])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(
@@ -1250,6 +1255,7 @@ mod tests {
             )],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1270,6 +1276,7 @@ mod tests {
             ],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1292,6 +1299,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![1, 2])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1308,6 +1316,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 3, vec![0, 1, 0])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1327,6 +1336,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![9, 1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1342,6 +1352,7 @@ mod tests {
             tile_layers: vec![layer(1, AssetId::new(), 0, 0, 0, 1, vec![1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1357,6 +1368,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 0, vec![1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1374,6 +1386,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
@@ -1389,6 +1402,7 @@ mod tests {
             tile_layers: vec![layer(1, tileset, 0, 0, 0, 1, vec![1])],
             sprites: Vec::new(),
             lights: Vec::new(),
+            ..RenderWorld::default()
         };
 
         let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);

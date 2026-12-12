@@ -9,7 +9,8 @@
 use std::num::NonZeroU64;
 
 use gf_core::glam::UVec2;
-use gf_gpu::{FrameTimer, GpuContext, Inputs, PipelineCache, ShaderLibrary};
+use gf_gpu::{FrameTimer, GpuContext, Inputs, PipelineCache, PresentPolicy, ShaderLibrary};
+use gf_world::settings::VsyncMode;
 use wgpu::{
     BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
     ColorTargetState, CommandEncoder, Device, FragmentState, MipmapFilterMode, MultisampleState,
@@ -22,6 +23,16 @@ use wgpu::{
 use crate::error::RenderError;
 use crate::uniforms::{LayerUniforms, UNIFORM_SIZE};
 use crate::upload::AtlasTexture;
+
+/// Maps [`VsyncMode`] from [`gf_world::GraphicsSettings`] to [`PresentPolicy`].
+#[must_use]
+pub const fn present_policy_for(vsync: VsyncMode) -> PresentPolicy {
+    match vsync {
+        VsyncMode::Mailbox => PresentPolicy::Mailbox,
+        VsyncMode::Immediate => PresentPolicy::Immediate,
+        _ => PresentPolicy::Fifo,
+    }
+}
 
 /// The name the present shader is known by.
 pub const SHADER_NAME: &str = "present";

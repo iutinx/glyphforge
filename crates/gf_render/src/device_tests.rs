@@ -987,6 +987,7 @@ fn the_scene_pass_writes_the_g_buffer() {
         tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
         sprites: Vec::new(),
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let frame = build_scene(
         &render,
@@ -1091,6 +1092,7 @@ fn the_near_tile_holds_the_pixel() {
         ],
         sprites: Vec::new(),
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let frame = build_scene(
         &render,
@@ -1134,6 +1136,7 @@ fn drawn_scene(context: &GpuContext, size: UVec2) -> (SceneFrame, GBuffer) {
         tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
         sprites: Vec::new(),
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let frame = build_scene(
         &render,
@@ -1379,6 +1382,7 @@ fn the_lighting_pass_lights_what_the_shader_says() {
         tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
         sprites: Vec::new(),
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let frame = build_scene(
         &render,
@@ -1582,6 +1586,7 @@ fn the_sprite_is_drawn_into_the_g_buffer() {
         tile_layers: Vec::new(),
         sprites: vec![test_sprite(sheet)],
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let (mut tilesets, _) = scene_tilesets();
     let frame = build_scene(
@@ -1666,6 +1671,7 @@ fn a_raised_tile_in_front_of_a_sprite_holds_the_pixel() {
         )],
         sprites: vec![sprite],
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let frame = build_scene(
         &render,
@@ -1732,6 +1738,7 @@ fn a_sheet_smaller_than_the_largest_draws_its_own_frames() {
         tile_layers: Vec::new(),
         sprites: vec![sprite],
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let (mut tilesets, _) = scene_tilesets();
     let frame = build_scene(
@@ -1782,6 +1789,7 @@ fn a_frame_without_lights_is_not_lit() {
         tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
         sprites: Vec::new(),
         lights: Vec::new(),
+        ..RenderWorld::default()
     };
     let frame = build_scene(
         &render,

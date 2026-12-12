@@ -36,7 +36,7 @@ pub use fixed::{SUB, Vec2Fx};
 pub mod prelude {
     pub use crate::errors::{Error, Result};
     pub use crate::ids::{AssetId, SimId};
-    pub use crate::random::SimRng;
+    pub use crate::random::{RenderRng, SimRng};
     pub use crate::time::{DEFAULT_SIM_HZ, Tick};
     pub use glam::{IVec2, IVec3, Mat2, Mat3, Mat4, Quat, UVec2, Vec2, Vec3, Vec4};
 }

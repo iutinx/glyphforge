@@ -34,6 +34,7 @@ use gf_world::components::{
 };
 use gf_world::ecs::World;
 use gf_world::projection::{Projection25, ScreenBox};
+use gf_world::settings::GraphicsSettings;
 
 /// What the extract needs to know, besides the world itself.
 #[derive(Clone, Copy, Debug)]
@@ -182,6 +183,8 @@ pub struct RenderWorld {
     pub sprites: Vec<ExtractedSprite>,
     /// The lights, in the order of their identities.
     pub lights: Vec<ExtractedLight>,
+    /// Presentation and accessibility settings for the current frame.
+    pub settings: GraphicsSettings,
 }
 
 /// Copies the state of rendering out of the world.
@@ -212,6 +215,11 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
     let mut lights = the_lights(world, ctx, &camera, alpha, viewport);
     lights.sort_unstable_by_key(|light| light.identity);
 
+    let settings = world
+        .get_resource::<GraphicsSettings>()
+        .cloned()
+        .unwrap_or_default();
+
     RenderWorld {
         camera: recorded.map(|camera| ExtractedCamera {
             position: camera.position,
@@ -222,6 +230,7 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
         tile_layers,
         sprites,
         lights,
+        settings,
     }
 }
 

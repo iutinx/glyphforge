@@ -60,7 +60,7 @@ pub use material::{
     MaterialTable, PLACEHOLDER_MATERIAL_ID,
 };
 pub use offscreen::Offscreen;
-pub use present::{Layer, PresentPass};
+pub use present::{Layer, PresentPass, present_policy_for};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};
 pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
 pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoader, Tilesets};
