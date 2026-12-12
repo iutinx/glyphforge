@@ -1,0 +1,36 @@
+// The bindings of the sandbox: what the keys do.
+//
+// Edit this file while the sandbox runs and the keys change: the file
+// is watched, like the colours of the picture are. The actions the
+// player holds are written into the picture, at the top.
+
+(
+    version: 1,
+    actions: [
+        (name: "up", kind: Button, deadzone: 0.0),
+        (name: "down", kind: Button, deadzone: 0.0),
+        (name: "left", kind: Button, deadzone: 0.0),
+        (name: "right", kind: Button, deadzone: 0.0),
+        (name: "confirm", kind: Button, deadzone: 0.0),
+        (name: "cancel", kind: Button, deadzone: 0.0),
+    ],
+    contexts: [
+        (
+            name: "gameplay",
+            bindings: [
+                Key(action: "up", key: Named(ArrowUp)),
+                Key(action: "up", key: Character('w')),
+                Key(action: "down", key: Named(ArrowDown)),
+                Key(action: "down", key: Character('s')),
+                Key(action: "left", key: Named(ArrowLeft)),
+                Key(action: "left", key: Character('a')),
+                Key(action: "right", key: Named(ArrowRight)),
+                Key(action: "right", key: Character('d')),
+                Key(action: "confirm", key: Named(Space)),
+                Key(action: "confirm", key: Named(Enter)),
+                Key(action: "cancel", key: Named(Escape)),
+            ],
+            passes_through: false,
+        ),
+    ],
+)

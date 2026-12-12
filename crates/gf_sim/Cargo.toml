@@ -11,3 +11,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_core.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# The tests write the input of a tick in RON.
+ron.workspace = true

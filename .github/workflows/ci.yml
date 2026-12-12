@@ -65,6 +65,14 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: 1.100.1
+      # The GPU smoke test needs a driver. Linux runners have no GPU, so the
+      # software Vulkan driver (lavapipe) stands in; macOS and Windows runners
+      # have a real one.
+      - name: Install software Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
       - name: Test
         run: cargo test --workspace
 

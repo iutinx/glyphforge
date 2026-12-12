@@ -13,18 +13,61 @@ repository = "https://github.com/iutinx/glyphforge"
 # in docs/deps.md (name, version, license, why, alternatives) per the
 # definition of done in docs/architecture.md section 19.4.
 [workspace.dependencies]
+# Font rasterising, offline: the glyphs are baked once, not at runtime.
+ab_glyph = "0.2.32"
 anyhow = "1.0.105"
+# The ECS behind the facade of gf_world, so that a swap of it stays local.
+bevy_ecs = "0.20.1"
+# Pod casting, so a cell can be uploaded to the GPU as it is.
+bytemuck = { version = "1.25.2", features = ["derive"] }
 cargo_metadata = "0.23.1"
+directories = "6.0.0"
+gf_app = { path = "crates/gf_app", version = "0.1.0" }
+gf_assets = { path = "crates/gf_assets", version = "0.1.0" }
+gf_cellgrid = { path = "crates/gf_cellgrid", version = "0.1.0" }
+gf_core = { path = "crates/gf_core", version = "0.1.0" }
+gf_gpu = { path = "crates/gf_gpu", version = "0.1.0" }
+gf_input = { path = "crates/gf_input", version = "0.1.0" }
+gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
+gf_render = { path = "crates/gf_render", version = "0.1.0" }
+gf_sim = { path = "crates/gf_sim", version = "0.1.0" }
+gf_world = { path = "crates/gf_world", version = "0.1.0" }
 # `libm` makes glam prefer the pure-Rust math library over std, which keeps
-# its transcendental functions deterministic across platforms.
-glam = { version = "0.34.3", features = ["libm"] }
+# its transcendental functions deterministic across platforms. `serde` lets
+# the vector types travel in the asset files.
+glam = { version = "0.34.3", features = ["libm", "serde"] }
 libm = "0.2.16"
+naga = "31.0.1"
+# The watcher of the files, so that a change to an asset is noticed while
+# the game runs.
+notify = "9.0.0"
+# The atlas images: PNG in and PNG out.
+png = "0.18.1"
+pollster = "1.0.3"
+# The replays and the saves: a small, exact binary format.
+postcard = { version = "1.1.1", features = ["alloc"] }
 proptest = "1.12.0"
+raw-window-handle = "0.6.2"
+# The asset file format: RON, the format the data files use.
+ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "registry"] }
 uuid = { version = "1.29.3", features = ["serde", "v4"] }
+wgpu = { version = "31.0.1", default-features = false, features = [
+    "std",
+    "metal",
+    "dx12",
+    "vulkan",
+    "wgsl",
+    "naga-ir",
+] }
+# The same mapping between the GPU library's features and naga's
+# capabilities that the GPU library uses itself, so that a shader this
+# engine accepts is a shader the device accepts.
+wgpu-naga-bridge = "31.0.1"
+winit = "0.30.13"
 
 [workspace.lints.rust]
 # Hard rule: no `unsafe` without an ADR. `forbid` (not `deny`) means a crate

@@ -22,12 +22,15 @@
 
 pub mod dmath;
 pub mod errors;
+pub mod fixed;
 pub mod ids;
 pub mod logging;
 pub mod random;
 pub mod time;
 
 pub use glam;
+
+pub use fixed::{SUB, Vec2Fx};
 
 /// Commonly used items.
 pub mod prelude {

@@ -2,13 +2,44 @@
 //!
 //! Layer L3 (docs/architecture.md section 4.3).
 //!
-//! Owns: the ECS facade (re-exporting the ECS crate through engine paths so
-//! that a swap stays local), core components (`Transform25`, `Sprite`,
-//! `TileLayer`, `Material`, `Light25`, `Collider`, ...), 2.5D projection and
-//! camera math, scene serialisation and prefab definitions.
+//! Owns: the ECS facade (re-exporting the ECS crate through engine paths
+//! so that a swap stays local), core components (`Transform25`, `Sprite`,
+//! `TileLayer`, `Material`, `Light25`, `Collider`...), 2.5D projection and
+//! camera math, scene (de)serialization, prefab definitions.
 //!
-//! Exposes: `World`, schedule wrappers, component types, `Scene`,
+//! Exposes: `World`, `Schedule` wrappers, component types, `Scene`,
 //! `Camera25`.
 //!
-//! Must not: import GPU or render code. Components describe what exists,
-//! never how it is drawn.
+//! Must not: import GPU or render code. Components describe *what* exists,
+//! never *how it is drawn*.
+//!
+//! # The shape of the layer
+//!
+//! - [`ecs`] is the ECS, behind the engine's own paths: the engine does
+//!   not name the ECS crate anywhere else, so a swap of it stays local.
+//! - [`components`] are the components of the world. The positions are in
+//!   fixed point, so the simulation is the same on every machine.
+//! - [`schedule`] is the schedule of the simulation over the ECS: the
+//!   four stages of the document, each a schedule of its own.
+//! - [`camera`] is the camera of the world. The simulation owns it, and
+//!   the presentation follows it.
+//!
+//! The scene, the prefabs and the projection come with the milestone that
+//! draws them (milestone 3).
+
+pub mod camera;
+pub mod components;
+pub mod ecs;
+pub mod hash;
+pub mod schedule;
+
+pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
+pub use components::{
+    Collider, Identity, Light25, LightKind, Material, Sprite, TileLayer, Transform25,
+};
+pub use ecs::{sorted_by_identity, spawn};
+pub use hash::state_hash;
+pub use schedule::WorldSchedule;
+
+pub use gf_core::fixed::Vec2Fx;
+pub use gf_core::ids::SimId;

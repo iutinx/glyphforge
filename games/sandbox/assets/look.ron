@@ -1,0 +1,7 @@
+(
+    version: 1,
+    foreground: (r: 220, g: 220, b: 220, a: 255),
+    background: (r: 20, g: 20, b: 30, a: 255),
+    frame: (r: 120, g: 130, b: 150, a: 255),
+    spark: (r: 240, g: 200, b: 90, a: 255),
+)

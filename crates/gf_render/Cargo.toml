@@ -11,3 +11,15 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+gf_cellgrid.workspace = true
+gf_core.workspace = true
+gf_gpu.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+# The device tests load the baked atlas through the asset layer.
+gf_assets.workspace = true
+

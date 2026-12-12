@@ -1,0 +1,226 @@
+//! The components of the world.
+//!
+//! A component says *what* exists, never how it is drawn on the GPU
+//! (docs/architecture.md 4.2). The positions are in fixed point, so that
+//! the simulation is the same on every machine (docs/architecture.md 6.2).
+
+use gf_assets::AssetId;
+use gf_core::fixed::Vec2Fx;
+use gf_core::ids::SimId;
+use gf_sim::input::SimInput;
+use serde::{Deserialize, Serialize};
+
+use crate::ecs::{Component, Resource};
+
+/// The identity of an entity of the simulation.
+///
+/// The identity is handed out by the simulation and never reused within a
+/// run, so that a replay means the same thing (docs/architecture.md 6.7).
+#[derive(
+    Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct Identity(pub SimId);
+
+/// The input of the tick that is running.
+///
+/// The simulation layer does not know about the ECS, so the input of the
+/// tick is wrapped here to be a resource of the world.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TickInput(pub SimInput);
+
+/// Where something is in the world.
+///
+/// The x axis is to the right and the y axis is forward, and the height
+/// is above the ground (docs/architecture.md 7.1).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transform25 {
+    /// Where it is, on the ground.
+    pub position: Vec2Fx,
+    /// How high it is above the ground, in the same units.
+    pub height: i32,
+}
+
+impl Transform25 {
+    /// A transform at the origin, on the ground.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A transform at a position, on the ground.
+    #[must_use]
+    pub fn at(position: Vec2Fx) -> Self {
+        Self {
+            position,
+            height: 0,
+        }
+    }
+}
+
+/// A picture of something in the world.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sprite {
+    /// The asset of the sheet of pictures.
+    pub sheet: AssetId,
+    /// The frame of the sheet.
+    pub frame: u32,
+    /// How big it is in the world.
+    pub size: Vec2Fx,
+}
+
+/// A layer of tiles.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TileLayer {
+    /// The asset of the tileset.
+    pub tileset: AssetId,
+    /// The tiles, in rows.
+    pub tiles: Vec<u32>,
+    /// How many tiles in a row.
+    pub columns: u32,
+    /// How high the tiles are.
+    pub height: i32,
+}
+
+impl TileLayer {
+    /// The tile at a place in the layer.
+    #[must_use]
+    pub fn tile_at(&self, x: u32, y: u32) -> Option<u32> {
+        if self.columns == 0 || x >= self.columns {
+            return None;
+        }
+        let index = y.checked_mul(self.columns)?.checked_add(x)?;
+        let index = usize::try_from(index).ok()?;
+        self.tiles.get(index).copied()
+    }
+}
+
+/// The material of a surface.
+///
+/// The material says which glyphs the surface is drawn with, and which
+/// material the light falls on (docs/architecture.md 7.3).
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Material {
+    /// The asset of the glyph material: the table of the glyphs.
+    pub glyph_material: AssetId,
+    /// The material of the surface, for the lighting.
+    pub surface: u32,
+}
+
+/// A light of the world.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Light25 {
+    /// The kind of light.
+    pub kind: LightKind,
+    /// Where it is.
+    pub position: Vec2Fx,
+    /// How high it is above the ground.
+    pub height: i32,
+    /// How far it reaches, in sub-units.
+    pub radius: i32,
+    /// How bright it is, out of 255.
+    pub intensity: u8,
+}
+
+/// The kinds of light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LightKind {
+    /// The light of the world itself: it has no place.
+    #[default]
+    Ambient,
+    /// The light of a lamp.
+    Point,
+}
+
+/// The box of something, for the collisions.
+///
+/// The collision is in fixed point and deterministic
+/// (docs/architecture.md 7.6).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collider {
+    /// Half the size of the box, in sub-units.
+    pub half: Vec2Fx,
+}
+
+impl Collider {
+    /// A box of a size, centred on a place.
+    #[must_use]
+    pub fn new(half: Vec2Fx) -> Self {
+        Self { half }
+    }
+
+    /// Whether a point is inside the box.
+    ///
+    /// The box is centred on the entity that has it, so the point is
+    /// measured from the origin.
+    #[must_use]
+    pub fn contains(&self, point: Vec2Fx) -> bool {
+        point.x.abs() <= self.half.x && point.y.abs() <= self.half.y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transform_is_at_the_origin_by_default() {
+        let transform = Transform25::new();
+        assert_eq!(transform.position, Vec2Fx::ZERO);
+        assert_eq!(transform.height, 0);
+        assert_eq!(Transform25::at(Vec2Fx::new(256, 0)).position.x, 256);
+    }
+
+    #[test]
+    fn the_tile_of_a_place_is_found() {
+        let layer = TileLayer {
+            tileset: AssetId::nil(),
+            tiles: vec![1, 2, 3, 4],
+            columns: 2,
+            height: 0,
+        };
+
+        assert_eq!(layer.tile_at(0, 0), Some(1));
+        assert_eq!(layer.tile_at(1, 0), Some(2));
+        assert_eq!(layer.tile_at(0, 1), Some(3));
+        assert_eq!(layer.tile_at(1, 1), Some(4));
+        assert_eq!(layer.tile_at(2, 0), None, "there is no third tile");
+    }
+
+    #[test]
+    fn a_layer_without_a_row_of_tiles_has_no_tiles() {
+        let layer = TileLayer {
+            tileset: AssetId::nil(),
+            tiles: vec![1, 2],
+            columns: 0,
+            height: 0,
+        };
+        assert_eq!(layer.tile_at(0, 0), None);
+    }
+
+    #[test]
+    fn a_box_holds_the_points_inside_it() {
+        let collider = Collider::new(Vec2Fx::new(256, 256));
+
+        assert!(collider.contains(Vec2Fx::ZERO));
+        assert!(collider.contains(Vec2Fx::new(256, 0)));
+        assert!(!collider.contains(Vec2Fx::new(257, 0)));
+        assert!(!collider.contains(Vec2Fx::new(-257, 0)));
+    }
+
+    #[test]
+    fn the_light_of_the_world_is_ambient() {
+        assert_eq!(LightKind::default(), LightKind::Ambient);
+    }
+
+    #[test]
+    fn the_components_are_serialisable() {
+        // A scene is written in these types.
+        let transform = Transform25 {
+            position: Vec2Fx::new(256, 512),
+            height: 128,
+        };
+        let text = ron::to_string(&transform).expect("the transform is written");
+        let read: Transform25 = ron::from_str(&text).expect("the transform is read");
+        assert_eq!(read, transform);
+    }
+}

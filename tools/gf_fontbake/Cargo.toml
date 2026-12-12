@@ -11,3 +11,12 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+ab_glyph.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
+gf_cellgrid.workspace = true
+gf_core.workspace = true
+png.workspace = true
+ron.workspace = true
+serde.workspace = true
+tracing.workspace = true
