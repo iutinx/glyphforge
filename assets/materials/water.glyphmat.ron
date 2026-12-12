@@ -1,5 +1,5 @@
 (
-    version: 1,
+    version: 2,
     id: "water",
     mode: ShapeMatch,
     ramp: " .:~oO@",
@@ -13,4 +13,5 @@
     ),
     glow: 0.2,
     weights: (mean: 1.0, shape: 0.6, edge: 0.8),
+    animation: (shimmer_speed: 3.5, shimmer_amplitude: 0.12, stability: 0.2),
 )

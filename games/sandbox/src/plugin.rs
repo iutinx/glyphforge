@@ -42,12 +42,15 @@ use gf_gpu::config::GpuConfig;
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
 use gf_input::{Actions, Bindings, BindingsLoader};
 use gf_render::{
-    AtlasTexture, GBuffer, GBufferTarget, GlyphDescBuffer, GlyphizePass, GlyphizeRecordCtx,
-    GlyphizeUniforms, Layer, LayerUniforms, LightingPass, LitTarget, MaterialRegistry,
-    MaterialTable, PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, SheetAsset,
-    SheetLoader, SheetTexture, Sheets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass,
-    WorldCellBuffers, build_scene,
+    AtlasTexture, CellFxParams, CellFxPass, CellFxRecordCtx, FreeGlyphPass, GBuffer, GBufferTarget,
+    GlowPass, GlowRecordCtx, GlyphDescBuffer, GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms,
+    Layer, LayerUniforms, LightingPass, LitTarget, MaterialRegistry, MaterialTable, ParticleSystem,
+    PostFinalParams, PostFinalPass, PostFinalRecordCtx, PresentPass, RenderError, RenderWorld,
+    SceneFrame, ScenePass, ScreenShake, SheetAsset, SheetLoader, SheetTexture, Sheets,
+    TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass, WORLD_HDR_FORMAT, WorldCellBuffers,
+    WorldColorTarget, build_scene,
 };
+use gf_world::GraphicsSettings;
 use gf_world::components::{Light25, LightKind, Sprite, TickInput, Transform25};
 use gf_world::ecs::{Query, Res, ResMut, Stored};
 use gf_world::projection::Projection25;
@@ -458,6 +461,12 @@ struct State {
     frames_since_report: u32,
     /// How many frames a second the last report measured.
     fps: Option<f64>,
+    /// Pending wave toggle from input (`f`).
+    wave_toggle_pending: bool,
+    /// Pending screen shake impulse (`k`).
+    shake_pending: bool,
+    /// Pending palette toggle (`p`).
+    palette_toggle_pending: bool,
 }
 
 impl State {
@@ -494,6 +503,9 @@ impl State {
             last_report: Instant::now(),
             frames_since_report: 0,
             fps: None,
+            wave_toggle_pending: false,
+            shake_pending: false,
+            palette_toggle_pending: false,
         }
     }
 }
@@ -516,6 +528,28 @@ struct Gpu {
     view: ViewPass,
     /// The compute pass that turns the lit world into glyphs.
     glyphize: GlyphizePass,
+    /// Cell-space compute effects (wave distortion / dissolve).
+    cell_fx: CellFxPass,
+    /// Offscreen HDR linear world target prior to glow and post-final.
+    world_color: Option<WorldColorTarget>,
+    /// Multi-level HDR bloom pass.
+    glow: GlowPass,
+    /// Instanced sub-cell free-glyph particles pass.
+    free_glyphs: FreeGlyphPass,
+    /// Fullscreen post-final composite (glow + optional CRT).
+    post_final: PostFinalPass,
+    /// Cosmetic particle simulator (render-side only).
+    particles: ParticleSystem,
+    /// Cosmetic screen shake controller (render-side only).
+    shake: ScreenShake,
+    /// Elapsed effect time in seconds.
+    elapsed_secs: f32,
+    /// Whether cell wave distortion is toggled on (`f`).
+    wave_active: bool,
+    /// Whether retro palette quantization is toggled on (`p`).
+    palette_active: bool,
+    /// Cached layer bound to `cells.world.fx` when `cell_fx` is active.
+    world_fx_layer: Option<Layer>,
     /// The GPU material table.
     material_table: MaterialTable,
     /// Number of materials currently uploaded in `material_table`.
@@ -567,6 +601,10 @@ impl Gpu {
         let lighting = LightingPass::new(&context)?;
         let view = ViewPass::new(&context)?;
         let glyphize = GlyphizePass::new(&context)?;
+        let cell_fx = CellFxPass::new(&context)?;
+        let glow = GlowPass::new(&context)?;
+        let free_glyphs = FreeGlyphPass::new(&context)?;
+        let post_final = PostFinalPass::new(&context)?;
         let material_table = MaterialTable::new(context.device());
         // The sheets start empty: one layer of one transparent pixel,
         // which is what an empty store builds.
@@ -580,6 +618,17 @@ impl Gpu {
             lighting,
             view,
             glyphize,
+            cell_fx,
+            world_color: None,
+            glow,
+            free_glyphs,
+            post_final,
+            particles: ParticleSystem::default(),
+            shake: ScreenShake::default(),
+            elapsed_secs: 0.0,
+            wave_active: false,
+            palette_active: false,
+            world_fx_layer: None,
             material_table,
             material_count: 1,
             descriptors: None,
@@ -917,6 +966,7 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
 /// window shows a target of the G-buffer, only the reading of the frame
 /// at the top, with the rest of the cells transparent, so that the view
 /// of the world shows through.
+#[allow(clippy::too_many_lines)]
 fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     let window = *app.window_state();
     if window.width() == 0 || window.height() == 0 {
@@ -936,6 +986,66 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
         let mut guard = state.borrow_mut();
         guard.mode = guard.mode.next();
         tracing::info!(mode = ?guard.mode, "the view changes");
+    }
+
+    let glow_toggled;
+    let crt_toggled;
+    let reduce_motion_toggled;
+    let wave_toggled;
+    let shake_triggered;
+    let palette_toggled;
+    {
+        let action_pressed = |name: &str| -> bool {
+            app.input()
+                .map()
+                .id_of(name)
+                .is_some_and(|id| app.input().frame().pressed.contains(&id))
+        };
+        glow_toggled = action_pressed("toggle_glow");
+        crt_toggled = action_pressed("toggle_crt");
+        reduce_motion_toggled = action_pressed("toggle_reduce_motion");
+        wave_toggled = action_pressed("toggle_wave");
+        shake_triggered = action_pressed("trigger_shake");
+        palette_toggled = action_pressed("toggle_palette");
+    }
+    if glow_toggled {
+        let mut s = app
+            .world_mut()
+            .get_resource_or_insert_with(GraphicsSettings::default);
+        s.glow_strength = if s.glow_strength < 0.1 {
+            0.6
+        } else if s.glow_strength < 1.0 {
+            1.2
+        } else {
+            0.0
+        };
+        tracing::info!(glow_strength = s.glow_strength, "toggled glow");
+    }
+    if crt_toggled {
+        let mut s = app
+            .world_mut()
+            .get_resource_or_insert_with(GraphicsSettings::default);
+        s.crt = !s.crt;
+        tracing::info!(crt = s.crt, "toggled CRT");
+    }
+    if reduce_motion_toggled {
+        let mut s = app
+            .world_mut()
+            .get_resource_or_insert_with(GraphicsSettings::default);
+        s.reduce_motion = !s.reduce_motion;
+        tracing::info!(reduce_motion = s.reduce_motion, "toggled reduce_motion");
+    }
+    if wave_toggled || shake_triggered || palette_toggled {
+        let mut guard = state.borrow_mut();
+        if wave_toggled {
+            guard.wave_toggle_pending = !guard.wave_toggle_pending;
+        }
+        if shake_triggered {
+            guard.shake_pending = true;
+        }
+        if palette_toggled {
+            guard.palette_toggle_pending = !guard.palette_toggle_pending;
+        }
     }
 
     let mut guard = state.borrow_mut();
@@ -1180,6 +1290,7 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
         ));
         gpu.layer = None;
         gpu.world_layers = None;
+        gpu.world_fx_layer = None;
         state.atlas_dirty = false;
         state.materials_dirty = true;
         tracing::info!(?state.cell_px, "the atlas is uploaded");
@@ -1225,6 +1336,21 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
         let Some(format) = gpu.surface.as_ref().map(GpuSurface::format) else {
             return;
         };
+        if state.wave_toggle_pending {
+            gpu.wave_active = !gpu.wave_active;
+            state.wave_toggle_pending = false;
+            tracing::info!(wave = gpu.wave_active, "toggled cell wave");
+        }
+        if state.shake_pending {
+            gpu.shake.add_trauma(0.8);
+            state.shake_pending = false;
+            tracing::info!("triggered screen shake");
+        }
+        if state.palette_toggle_pending {
+            gpu.palette_active = !gpu.palette_active;
+            state.palette_toggle_pending = false;
+            tracing::info!(palette = gpu.palette_active, "toggled palette quantization");
+        }
         draw_glyphized_world(
             gpu,
             &frame,
@@ -1377,7 +1503,11 @@ fn draw_world_view(
 }
 
 /// Runs Scene -> Lighting -> Glyphize -> Present (GPU-owned world cells + HUD).
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)]
 fn draw_glyphized_world(
     gpu: &mut Gpu,
     frame: &SceneFrame,
@@ -1457,9 +1587,49 @@ fn draw_glyphized_world(
         return Err(format!("could not draw the lighting: {error}"));
     }
 
+    if gpu
+        .world_color
+        .as_ref()
+        .is_none_or(|w| w.size() != window_px)
+    {
+        gpu.world_color = Some(WorldColorTarget::new(gpu.context.device(), window_px));
+    }
+
+    let dt_secs = 1.0_f32 / 60.0;
+    gpu.elapsed_secs += dt_secs * render.settings.effective_motion_intensity();
+    gpu.particles.step(dt_secs, &render.settings);
+    if gpu.particles.len() < 24 && render.settings.effective_motion_intensity() > 1e-4 {
+        gpu.particles.spawn_burst(
+            gf_core::glam::Vec2::new(window_px.x as f32 * 0.5, window_px.y as f32 * 0.55),
+            gf_core::glam::Vec2::new(cell_px.x as f32, cell_px.y as f32),
+            &[1, 2, 3],
+            gf_cellgrid::Rgba8::new(180, 240, 255, 220),
+            0.8,
+            2,
+            &render.settings,
+        );
+    }
+    let shake_offset = gpu.shake.step(dt_secs, &render.settings);
+
+    let mut palette_colors = [gf_cellgrid::Rgba8::BLACK; 32];
+    let palette_len = if gpu.palette_active {
+        palette_colors[0] = gf_cellgrid::Rgba8::new(12, 16, 28, 255);
+        palette_colors[1] = gf_cellgrid::Rgba8::new(40, 88, 128, 255);
+        palette_colors[2] = gf_cellgrid::Rgba8::new(64, 160, 112, 255);
+        palette_colors[3] = gf_cellgrid::Rgba8::new(196, 176, 120, 255);
+        palette_colors[4] = gf_cellgrid::Rgba8::new(236, 240, 248, 255);
+        5
+    } else {
+        0
+    };
+
     let settings = GlyphizeSettings {
         sample_stride: if cell_px.x >= 12 { 3 } else { 1 },
         reset_history: world_cells.needs_reset(),
+        hysteresis: render.settings.hysteresis,
+        time_secs: gpu.elapsed_secs,
+        palette_colors,
+        palette_len,
         ..GlyphizeSettings::default()
     };
     let uniforms = GlyphizeUniforms::from_settings(
@@ -1476,7 +1646,7 @@ fn draw_glyphized_world(
         gpu.context
             .device()
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("glyphize"),
+                label: Some("glyphize_m5"),
             });
     gpu.glyphize.record(
         gpu.context.queue(),
@@ -1493,20 +1663,123 @@ fn draw_glyphized_world(
         },
         Some((&gpu.timer, 2)),
     );
-    gpu.context.queue().submit([encoder.finish()]);
+
+    let fx_params = CellFxParams {
+        wave_amp_cells: if gpu.wave_active { 1.5 } else { 0.0 },
+        ..CellFxParams::default()
+    };
+    let fx_active = CellFxPass::is_active(&fx_params, &render.settings);
+    let _ = gpu.cell_fx.record_or_passthrough(
+        gpu.context.queue(),
+        &mut encoder,
+        &CellFxRecordCtx {
+            cells_in: world_cells.current(),
+            grid,
+            params: &fx_params,
+            settings: &render.settings,
+            time_secs: gpu.elapsed_secs,
+            timer: None,
+            part: 2,
+        },
+    );
+    let active_cells_buf = if fx_active {
+        gpu.cell_fx
+            .output_buffer()
+            .unwrap_or_else(|| world_cells.current())
+    } else {
+        world_cells.current()
+    };
+    if fx_active && gpu.world_fx_layer.is_none() {
+        gpu.world_fx_layer = gpu
+            .pass
+            .create_external_layer(atlas_tex, grid, active_cells_buf, *layer_uniforms)
+            .ok();
+    }
 
     let world_layers = gpu.world_layers.as_ref().expect("world layers created");
-    let world_layer = &world_layers[world_cells.front_index()];
-    if let Err(error) = gpu.pass.draw_layers(
-        &gpu.context,
-        view,
-        &[world_layer, hud_layer],
-        format,
-        Some(&gpu.timer),
-        3,
+    let world_layer = if fx_active {
+        gpu.world_fx_layer
+            .as_ref()
+            .unwrap_or(&world_layers[world_cells.front_index()])
+    } else {
+        &world_layers[world_cells.front_index()]
+    };
+    let mut shaken_uniforms = *layer_uniforms;
+    shaken_uniforms.origin_px[0] = shaken_uniforms.origin_px[0].saturating_add(shake_offset.x);
+    shaken_uniforms.origin_px[1] = shaken_uniforms.origin_px[1].saturating_add(shake_offset.y);
+    world_layer.upload_uniforms(gpu.context.queue(), &shaken_uniforms);
+
+    let world_color = gpu.world_color.as_ref().expect("world_color created");
+    let world_pipe = gpu
+        .pass
+        .pipeline(WORLD_HDR_FORMAT)
+        .map_err(|e| format!("world_color pipeline: {e}"))?;
+    world_layer.draw(world_pipe, &mut encoder, world_color.view(), None);
+
+    let free_list = gpu.particles.to_free_glyphs();
+    let atlas_cols = (atlas_tex.size().x / cell_px.x.max(1)).max(1);
+    if let Err(error) = gpu.free_glyphs.record(
+        gpu.context.queue(),
+        &mut encoder,
+        world_color.view(),
+        WORLD_HDR_FORMAT,
+        window_px,
+        shake_offset,
+        atlas_tex,
+        atlas_cols,
+        cell_px,
+        &free_list,
+        None,
+        2,
     ) {
-        return Err(format!("could not present glyphized world: {error}"));
+        return Err(format!("could not draw free glyphs: {error}"));
     }
+
+    let glow_view = gpu.glow.record(
+        gpu.context.queue(),
+        &mut encoder,
+        &GlowRecordCtx {
+            cells: active_cells_buf,
+            grid,
+            cell_px,
+            origin_px: IVec2::new(shaken_uniforms.origin_px[0], shaken_uniforms.origin_px[1]),
+            world_color: world_color.view(),
+            emissive: gbuffer.view(GBufferTarget::Emissive),
+            full_size_px: window_px,
+            settings: &render.settings,
+            timer: None,
+            part: 2,
+        },
+    );
+
+    if let Err(error) = gpu.post_final.record(
+        gpu.context.queue(),
+        &mut encoder,
+        &PostFinalRecordCtx {
+            target: view,
+            format,
+            resolution_px: window_px,
+            world_color: world_color.view(),
+            glow: glow_view,
+            depth: gbuffer.view(GBufferTarget::Depth),
+            settings: &render.settings,
+            params: &PostFinalParams::default(),
+            time_secs: gpu.elapsed_secs,
+            timer: Some(&gpu.timer),
+            part: 3,
+        },
+    ) {
+        return Err(format!("could not run post_final: {error}"));
+    }
+
+    // Protected UI/HUD layer drawn last directly onto the swapchain: immune to glow, CRT, and shake.
+    let ui_pipe = gpu
+        .pass
+        .blended_pipeline(format)
+        .map_err(|e| format!("ui pipeline: {e}"))?;
+    hud_layer.draw_over(ui_pipe, &mut encoder, view, None);
+
+    gpu.context.queue().submit([encoder.finish()]);
     world_cells.swap_history();
     Ok(())
 }
