@@ -29,29 +29,10 @@ pub fn read_texture(
     texture: &Texture,
     size: UVec2,
 ) -> Result<Vec<u8>, RenderError> {
-    read_texture_block(context, texture, size, 4)
-}
-
-/// Reads the bytes of a texture back, so many to a pixel.
-///
-/// The rows come back one after the other, with the padding the driver
-/// wants between them taken out, so the picture is a plain block of
-/// bytes. The targets of the G-buffer are not all four bytes to a pixel:
-/// the material is two, and the readback of it says so.
-///
-/// # Errors
-///
-/// Returns an error when the bytes cannot be read back.
-pub fn read_texture_block(
-    context: &GpuContext,
-    texture: &Texture,
-    size: UVec2,
-    bytes_per_pixel: u64,
-) -> Result<Vec<u8>, RenderError> {
     let device = context.device();
     let width = u64::from(size.x);
     let height = u64::from(size.y);
-    let bytes_per_row = width * bytes_per_pixel;
+    let bytes_per_row = width * 4;
     let padded = bytes_per_row.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT;
 
     let buffer = device.create_buffer(&BufferDescriptor {
@@ -87,8 +68,8 @@ pub fn read_texture_block(
     );
     context.queue().submit([encoder.finish()]);
 
-    let padded_bytes = read_back(device, &buffer)?;
-    Ok(unpad(&padded_bytes, size, padded, bytes_per_pixel))
+    let padded = read_back(device, &buffer)?;
+    Ok(unpad(&padded, size, padded_bytes_per_row(size)))
 }
 
 /// The alignment a row of pixels needs in a buffer, in bytes.
@@ -253,30 +234,25 @@ impl Offscreen {
         context.queue().submit([encoder.finish()]);
 
         let padded = read_back(device, &buffer)?;
-        Ok(unpad(
-            &padded,
-            self.size,
-            padded_bytes_per_row(self.size, 4),
-            4,
-        ))
+        Ok(unpad(&padded, self.size, padded_bytes_per_row(self.size)))
     }
 }
 
 /// The width of a row of the readback, in bytes, with the padding.
-fn padded_bytes_per_row(size: UVec2, bytes_per_pixel: u64) -> u64 {
-    let bytes = u64::from(size.x) * bytes_per_pixel;
+fn padded_bytes_per_row(size: UVec2) -> u64 {
+    let bytes = u64::from(size.x) * 4;
     bytes.div_ceil(ROW_ALIGNMENT) * ROW_ALIGNMENT
 }
 
 /// Takes the padding out of the rows of a picture.
-fn unpad(padded: &[u8], size: UVec2, padded_bytes_per_row: u64, bytes_per_pixel: u64) -> Vec<u8> {
-    let stride = usize::try_from(u64::from(size.x) * bytes_per_pixel).unwrap_or(0);
+fn unpad(padded: &[u8], size: UVec2, padded_bytes_per_row: u64) -> Vec<u8> {
+    let width = usize::try_from(u64::from(size.x)).unwrap_or(0);
     let height = u64::from(size.y);
     let rows = usize::try_from(height).unwrap_or(0);
-    let mut pixels = Vec::with_capacity(stride * rows);
+    let mut pixels = Vec::with_capacity(width * rows * 4);
     for y in 0..height {
         let start = usize::try_from(y * padded_bytes_per_row).unwrap_or(0);
-        let row = padded.get(start..start + stride);
+        let row = padded.get(start..start + width * 4);
         if let Some(row) = row {
             pixels.extend_from_slice(row);
         }

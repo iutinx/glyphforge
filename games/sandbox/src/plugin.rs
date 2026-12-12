@@ -39,18 +39,11 @@ use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::config::GpuConfig;
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
 use gf_input::{Actions, Bindings, BindingsLoader};
-use gf_render::{
-    AtlasTexture, GBuffer, GBufferTarget, Layer, LayerUniforms, LightingPass, LitTarget,
-    PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, SheetAsset, SheetLoader,
-    SheetTexture, Sheets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass, build_scene,
-};
-use gf_world::components::{Light25, LightKind, Sprite, TickInput, Transform25};
-use gf_world::ecs::{Query, Res, ResMut, Stored};
-use gf_world::projection::Projection25;
+use gf_render::{AtlasTexture, Layer, LayerUniforms, PresentPass, RenderError};
+use gf_world::ecs::{ResMut, Stored};
 
-use crate::demo::{demo, reading_only};
+use crate::demo::demo;
 use crate::look::{Look, LookLoader};
-use crate::scene;
 use crate::write_png;
 
 /// Where the baked atlases are, relative to the root of the repository.
@@ -79,113 +72,6 @@ const GAMEPLAY: &str = "gameplay";
 /// that goes with them.
 pub(crate) const WORLD_CELL: UVec2 = UVec2::new(6, 12);
 
-/// The projection the world is drawn with: the classic three-quarter
-/// look, which is the look the engine is for.
-///
-/// The projection is a setting of the game, and the sandbox picks the
-/// one the presets offer (docs/architecture.md 7.1).
-const PROJECTION: Projection25 = Projection25::oblique();
-
-/// The projection at the scale factor of the screen.
-///
-/// The projection is in pixels per unit, and the picture is in physical
-/// pixels: a screen that draws twice as many of them draws a unit of the
-/// world with twice as many, which is what the same world looks like on
-/// the glass (docs/architecture.md 8.7).
-fn projection_at(scale_factor: f64) -> Projection25 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    let pixels_per_unit = PROJECTION.pixels_per_unit * scale_factor as f32;
-    Projection25 {
-        pixels_per_unit,
-        ..PROJECTION
-    }
-}
-
-/// How deep the depth view reads as white, in units of the world.
-///
-/// The world ahead of the camera of the demo reaches about forty units,
-/// so a depth of this much is the brightest the view shows.
-const DEPTH_VIEW_SCALE: f32 = 48.0;
-
-/// How bright the lit world is before the view brings it down from HDR.
-const LIT_EXPOSURE: f32 = 1.0;
-
-/// What the window shows.
-///
-/// The picture of cells the sandbox has always drawn, or one of the
-/// views of the world: the four targets of the G-buffer, and the lit
-/// world. The key of the view (the `cycle_view` action of the bindings)
-/// walks the six of them in this order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// The picture of cells, as it has always been.
-    #[default]
-    Picture,
-    /// The colour of the surfaces of the world, as it was authored.
-    Albedo,
-    /// The way the surfaces face, as the normal map they are stored as.
-    Normal,
-    /// How far away the surfaces are: near is dark, far is light.
-    Depth,
-    /// Which material the surfaces are: one colour per material.
-    Material,
-    /// The world lit, the way the lighting pass left it.
-    Lit,
-}
-
-/// Which picture a view shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// One target of the G-buffer.
-    Target(GBufferTarget),
-    /// The lit world, which is not a target of the G-buffer.
-    Lit,
-}
-
-impl Mode {
-    /// The one that comes after this one, round the six of them.
-    #[must_use]
-    pub fn next(self) -> Self {
-        match self {
-            Self::Picture => Self::Albedo,
-            Self::Albedo => Self::Normal,
-            Self::Normal => Self::Depth,
-            Self::Depth => Self::Material,
-            Self::Material => Self::Lit,
-            Self::Lit => Self::Picture,
-        }
-    }
-
-    /// The picture the mode shows, and the way the view shows it. The
-    /// picture of cells is not a view of the world, and it has none.
-    #[must_use]
-    pub fn view(self) -> Option<(Source, ViewMode)> {
-        match self {
-            Self::Picture => None,
-            Self::Albedo => Some((Source::Target(GBufferTarget::Albedo), ViewMode::Albedo)),
-            Self::Normal => Some((Source::Target(GBufferTarget::Normal), ViewMode::Normal)),
-            Self::Depth => Some((Source::Target(GBufferTarget::Depth), ViewMode::Depth)),
-            Self::Material => Some((Source::Target(GBufferTarget::Material), ViewMode::Material)),
-            Self::Lit => Some((Source::Lit, ViewMode::Lit)),
-        }
-    }
-
-    /// A mode from the name the command line says, or nothing when the
-    /// name is not one of the six.
-    #[must_use]
-    pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "picture" => Some(Self::Picture),
-            "albedo" => Some(Self::Albedo),
-            "normal" => Some(Self::Normal),
-            "depth" => Some(Self::Depth),
-            "material" => Some(Self::Material),
-            "lit" => Some(Self::Lit),
-            _ => None,
-        }
-    }
-}
-
 /// The root of the repository, where the paths of the assets are
 /// relative to.
 ///
@@ -193,7 +79,7 @@ impl Mode {
 /// cargo, which knows where the sources are: so the paths work from
 /// wherever the tool is run, and a test reads the same files the run
 /// does.
-pub(crate) fn repository_root() -> PathBuf {
+fn repository_root() -> PathBuf {
     // The sandbox is two levels under the root: games/sandbox.
     let sandbox = Path::new(env!("CARGO_MANIFEST_DIR"));
     sandbox
@@ -246,8 +132,6 @@ pub struct SandboxPlugin {
     present: PresentPolicy,
     /// Where to write the picture of the window, when asked for.
     window_picture: Option<PathBuf>,
-    /// What the window starts by showing.
-    mode: Mode,
 }
 
 impl SandboxPlugin {
@@ -258,14 +142,12 @@ impl SandboxPlugin {
         world: Option<UVec2>,
         present: PresentPolicy,
         window_picture: Option<PathBuf>,
-        mode: Mode,
     ) -> Self {
         Self {
             gpu_config,
             world,
             present,
             window_picture,
-            mode,
         }
     }
 }
@@ -276,42 +158,27 @@ impl Plugin for SandboxPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        // The loaders of the four kinds of file the sandbox has. They
+        // The loaders of the three kinds of file the sandbox has. They
         // are all RON, and the loaders do not confuse each other: the
         // loader of a file that is not its own refuses it, and the next
         // one is tried.
         app.assets_mut().add_loader(Box::new(AtlasLoader));
         app.assets_mut().add_loader(Box::new(LookLoader));
         app.assets_mut().add_loader(Box::new(BindingsLoader));
-        app.assets_mut().add_loader(Box::new(TilesetLoader));
-        app.assets_mut().add_loader(Box::new(SheetLoader));
 
         let state = Rc::new(RefCell::new(State::new(self)));
 
-        // The atlas of the base cells, the colours, the bindings and the
-        // tileset: the data of the picture and of the world. The GPU
-        // side waits for the window.
+        // The atlas of the base cells, the colours and the bindings:
+        // the data of the picture. The GPU side waits for the window.
         load_atlas(app, &mut state.borrow_mut(), WORLD_CELL);
         load_look(app, &mut state.borrow_mut());
         load_bindings(app, &mut state.borrow_mut());
-        if let Some(tileset) = load_tileset(app, &mut state.borrow_mut()) {
-            // The demo scene: a camera, and the layers of tiles that
-            // name the tileset. It is spawned once, and it does not
-            // move.
-            scene::spawn(app, tileset);
-        }
-        if let Some(sheet) = load_sheet(app, &mut state.borrow_mut()) {
-            // The wanderer stands on the grass, and he walks.
-            scene::spawn_wanderer(app, sheet);
-        }
 
         // The simulation: a counter of the ticks, which the reading of
         // the frame shows, so that the window proves the simulation
         // runs.
         app.insert_resource(Stored(TickCounter::default()));
         app.add_sim_system(gf_app::SimStage::Update, tick_count);
-        app.add_sim_system(gf_app::SimStage::Update, walk_light);
-        app.add_sim_system(gf_app::SimStage::Update, walk_wanderer);
 
         // The stages of the frame. The state is shared by the systems
         // of the plugin: it is the plugin's own parts, not a resource
@@ -323,13 +190,6 @@ impl Plugin for SandboxPlugin {
         let picture_state = Rc::clone(&state);
         app.add_frame_system(FrameStage::PreRender, move |app| {
             build_picture(app, &picture_state);
-        });
-        // The extract: the state of the simulation becomes the state of
-        // the renderer (docs/architecture.md 8.10). It has sat empty
-        // since milestone 2, and the scene pass is what fills it.
-        let extract_state = Rc::clone(&state);
-        app.add_frame_system(FrameStage::Extract, move |app| {
-            run_extract(app, &extract_state);
         });
         let draw_state = Rc::clone(&state);
         app.add_frame_system(FrameStage::Render, move |app| draw(app, &draw_state));
@@ -349,38 +209,6 @@ fn tick_count(mut counter: ResMut<Stored<TickCounter>>) {
     counter.0.0 += 1;
 }
 
-/// The system of the simulation that walks the lamp.
-///
-/// The lamp is a light of the scene, and where it stands is a pure
-/// function of the tick of the simulation, so the picture is the same on
-/// every machine (docs/architecture.md 6.2). The tick is the one the
-/// `TickInput` resource carries, which is the same for every system of
-/// the tick. Only the point lights walk: the ambient light has no place.
-#[allow(clippy::needless_pass_by_value)]
-fn walk_light(mut lamps: Query<(&mut Transform25, &Light25)>, tick: Res<TickInput>) {
-    let tick = tick.0.tick.as_u64();
-    for (mut transform, light) in &mut lamps {
-        if light.kind == LightKind::Point {
-            transform.position = scene::lamp_at(tick);
-        }
-    }
-}
-
-/// The system of the simulation that walks the wanderer.
-///
-/// The frame of the sprite is a pure function of the tick: the two
-/// frames of the sheet, one with the feet apart and one with them
-/// together, and a step every twenty ticks
-/// (docs/architecture.md 6.2).
-#[allow(clippy::needless_pass_by_value)]
-fn walk_wanderer(mut sprites: Query<&mut Sprite>, tick: Res<TickInput>) {
-    let step = tick.0.tick.as_u64() / 20;
-    let frame = u32::try_from(step % 2).unwrap_or(0);
-    for mut sprite in &mut sprites {
-        sprite.frame = frame;
-    }
-}
-
 /// Everything the plugin owns.
 struct State {
     /// The atlas of the glyphs, on the CPU.
@@ -398,23 +226,6 @@ struct State {
     bindings_handle: Option<Handle<Bindings>>,
     /// The names of the actions of the bindings, for the reading.
     action_names: Vec<String>,
-    /// The tileset of the map, by the identity of its asset.
-    tilesets: Tilesets,
-    /// The handle of the tileset, for the events of the assets.
-    tileset_handle: Option<Handle<TilesetAsset>>,
-    /// The sprite sheets, by the identity of their asset.
-    sheets: Sheets,
-    /// The handle of the sheet of the wanderer, for the events.
-    sheet_handle: Option<Handle<SheetAsset>>,
-    /// Whether the sheets changed on disk, or are new: the texture of
-    /// them has to be made again.
-    sheets_dirty: bool,
-    /// The projection the world is drawn with.
-    projection: Projection25,
-    /// What the extract handed over, for the Render stage.
-    render_world: Option<RenderWorld>,
-    /// What the window shows.
-    mode: Mode,
     /// The GPU side, made when the window first has a handle.
     gpu: Option<Gpu>,
     /// The picture the `PreRender` stage built, for the Render stage.
@@ -453,14 +264,6 @@ impl State {
             look_handle: None,
             bindings_handle: None,
             action_names: Vec::new(),
-            tilesets: Tilesets::new(),
-            tileset_handle: None,
-            sheets: Sheets::new(),
-            sheet_handle: None,
-            sheets_dirty: false,
-            projection: PROJECTION,
-            render_world: None,
-            mode: plugin.mode,
             gpu: None,
             picture: None,
             made: false,
@@ -487,18 +290,6 @@ struct Gpu {
     timer: FrameTimer,
     /// The pass that draws the cells.
     pass: PresentPass,
-    /// The pass that draws the world into the G-buffer.
-    scene: ScenePass,
-    /// The pass that lights the G-buffer.
-    lighting: LightingPass,
-    /// The pass that shows one target of the G-buffer.
-    view: ViewPass,
-    /// The targets the scene pass draws into.
-    gbuffer: Option<GBuffer>,
-    /// The lit world, what the lighting pass leaves.
-    lit: Option<LitTarget>,
-    /// The sprite sheets on the GPU, one layer a sheet.
-    sheets: SheetTexture,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: Option<AtlasTexture>,
     /// The cells of the layer, on the GPU.
@@ -508,10 +299,10 @@ struct Gpu {
 }
 
 impl Gpu {
-    /// Creates the context, the surface and the passes.
+    /// Creates the context, the surface and the pass.
     ///
-    /// The atlas texture, the layer and the G-buffer wait for the data
-    /// of theirs, which the Render stage makes when it has them.
+    /// The atlas texture and the layer wait for the atlas data, which
+    /// the Render stage makes when it has both.
     fn create(
         config: &GpuConfig,
         handle: gf_platform::window::NativeWindowHandle,
@@ -524,28 +315,15 @@ impl Gpu {
             present_mode = ?surface.present_mode(),
             "surface ready"
         );
-        // Three measured parts: the scene pass, the lighting pass, and
-        // the pass that draws the cells.
-        let timer = FrameTimer::new(&context, 3);
+        // One measured part: the pass that draws the cells.
+        let timer = FrameTimer::new(&context, 1);
         tracing::info!(gpu_timestamps = timer.is_gpu(), "the frame is measured");
         let pass = PresentPass::new(&context)?;
-        let scene = ScenePass::new(&context)?;
-        let lighting = LightingPass::new(&context)?;
-        let view = ViewPass::new(&context)?;
-        // The sheets start empty: one layer of one transparent pixel,
-        // which is what an empty store builds.
-        let sheets = SheetTexture::new(context.device(), context.queue(), &Sheets::new());
         Ok(Self {
             context,
             surface: Some(surface),
             timer,
             pass,
-            scene,
-            lighting,
-            view,
-            gbuffer: None,
-            lit: None,
-            sheets,
             atlas_texture: None,
             layer: None,
             grid: UVec2::ZERO,
@@ -635,64 +413,6 @@ fn load_bindings(app: &mut App, state: &mut State) {
     state.bindings_handle = Some(handle);
 }
 
-/// Reads the tileset of the map through the asset server.
-///
-/// The file of it is watched, so that the map changes while the game
-/// runs. The identity of the asset comes back, because that is what the
-/// layers of the world name the tileset by.
-fn load_tileset(app: &mut App, state: &mut State) -> Option<gf_core::ids::AssetId> {
-    let path = scene::tileset_path();
-    if let Err(error) = app
-        .assets_mut()
-        .watch(path.parent().unwrap_or(Path::new(".")))
-    {
-        tracing::error!(%error, "the tileset cannot be watched");
-    }
-    let handle = app.assets_mut().load::<TilesetAsset>(&path);
-    let Some(tileset) = app.assets().get(&handle).cloned() else {
-        tracing::warn!(
-            path = %path.display(),
-            "the tileset was not loaded; the world draws nothing"
-        );
-        state.tileset_handle = Some(handle);
-        return None;
-    };
-    let id = handle.id();
-    state.tilesets.insert(id, tileset);
-    state.tileset_handle = Some(handle);
-    tracing::info!(tiles = ?state.tilesets.get(id).map(|t| t.file.tiles.len()), "the tileset is loaded");
-    Some(id)
-}
-
-/// Loads the sprite sheet of the wanderer, and puts it in the store.
-///
-/// The store is the CPU side; the texture of it is built by the Render
-/// stage, when the sheets have changed.
-fn load_sheet(app: &mut App, state: &mut State) -> Option<gf_core::ids::AssetId> {
-    let path = scene::sheet_path();
-    if let Err(error) = app
-        .assets_mut()
-        .watch(path.parent().unwrap_or(Path::new(".")))
-    {
-        tracing::error!(%error, "the sprite sheet cannot be watched");
-    }
-    let handle = app.assets_mut().load::<SheetAsset>(&path);
-    let Some(sheet) = app.assets().get(&handle).cloned() else {
-        tracing::warn!(
-            path = %path.display(),
-            "the sprite sheet was not loaded; the wanderer is not there"
-        );
-        state.sheet_handle = Some(handle);
-        return None;
-    };
-    let id = handle.id();
-    state.sheets.insert(id, sheet);
-    state.sheet_handle = Some(handle);
-    state.sheets_dirty = true;
-    tracing::info!(frames = ?state.sheets.get(id).map(|s| s.file.frames), "the sprite sheet is loaded");
-    Some(id)
-}
-
 /// Puts a file of bindings into the app.
 ///
 /// The app starts with an empty map of actions, because only a game
@@ -718,8 +438,6 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut look_changed = false;
     let mut bindings_changed = false;
     let mut atlas_changed = false;
-    let mut tileset_changed = false;
-    let mut sheet_changed = false;
     {
         let state = state.borrow_mut();
         for event in app.assets_mut().drain_events() {
@@ -734,10 +452,6 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
                         bindings_changed = true;
                     } else if state.atlas_handle.as_ref().is_some_and(|h| h.id() == id) {
                         atlas_changed = true;
-                    } else if state.tileset_handle.as_ref().is_some_and(|h| h.id() == id) {
-                        tileset_changed = true;
-                    } else if state.sheet_handle.as_ref().is_some_and(|h| h.id() == id) {
-                        sheet_changed = true;
                     }
                 }
                 AssetEvent::Failed { path, message } => {
@@ -780,73 +494,27 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
             state.atlas_dirty = true;
         }
     }
-    if tileset_changed {
-        let mut state = state.borrow_mut();
-        if let Some(handle) = state.tileset_handle.clone()
-            && let Some(tileset) = app.assets().get::<TilesetAsset>(&handle).cloned()
-        {
-            tracing::info!("the tileset was loaded again");
-            let id = handle.id();
-            state.tilesets.insert(id, tileset);
-        }
-    }
-    if sheet_changed {
-        let mut state = state.borrow_mut();
-        if let Some(handle) = state.sheet_handle.clone()
-            && let Some(sheet) = app.assets().get::<SheetAsset>(&handle).cloned()
-        {
-            tracing::info!("the sprite sheet was loaded again");
-            let id = handle.id();
-            state.sheets.insert(id, sheet);
-            state.sheets_dirty = true;
-        }
-    }
 
     // The atlas follows the scale factor of the screen: a screen that
     // draws twice as many pixels needs the atlas of the bigger cells.
-    let scale_factor = app.window_state().scale_factor;
-    let cell_px = cell_px_for(scale_factor);
+    let cell_px = cell_px_for(app.window_state().scale_factor);
     if cell_px != state.borrow().cell_px {
         load_atlas(app, &mut state.borrow_mut(), cell_px);
-    }
-    // The world follows the scale factor too: the picture is in physical
-    // pixels, so a screen that draws twice as many of them draws a unit
-    // of the world with twice as many (docs/architecture.md 8.7).
-    let projection = projection_at(scale_factor);
-    if projection != state.borrow().projection {
-        tracing::info!(?projection, "the world follows the screen");
-        state.borrow_mut().projection = projection;
     }
 }
 
 /// Builds the picture of the frame.
 ///
-/// This is the `PreRender` stage. What the picture is, the mode says:
-/// the picture of cells the sandbox has always drawn, or, when the
-/// window shows a target of the G-buffer, only the reading of the frame
-/// at the top, with the rest of the cells transparent, so that the view
-/// of the world shows through.
+/// This is the `PreRender` stage: the picture is the cells of the demo,
+/// the uniforms the layer is drawn with, and the reading of the frame
+/// at the top. The world is the whole buffer of cells; the visible
+/// part is the top left corner of it, which is what the window shows.
 fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     let window = *app.window_state();
     if window.width() == 0 || window.height() == 0 {
         // There is no window yet: the picture waits for one.
         return;
     }
-
-    // The key of the view: a press of it walks the six things the
-    // window shows. The press is an edge of this frame, and it is gone
-    // when the frame is over.
-    let pressed = app
-        .input()
-        .map()
-        .id_of("cycle_view")
-        .is_some_and(|id| app.input().frame().pressed.contains(&id));
-    if pressed {
-        let mut guard = state.borrow_mut();
-        guard.mode = guard.mode.next();
-        tracing::info!(mode = ?guard.mode, "the view changes");
-    }
-
     let mut guard = state.borrow_mut();
     let state = &mut *guard;
     let Some(atlas) = state.atlas.as_ref() else {
@@ -869,20 +537,14 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     };
 
     let reading = reading(app.world(), app.input(), state);
-    let buffer = match state.mode {
-        Mode::Picture => demo(
-            atlas.table(),
-            &state.look,
-            world,
-            visible,
-            state.frame,
-            &reading,
-        ),
-        // The view of the world is behind the reading: the rest of the
-        // cells are empty, and an empty cell lets what is under it show
-        // through.
-        _ => reading_only(atlas.table(), &state.look, world, &reading),
-    };
+    let buffer = demo(
+        atlas.table(),
+        &state.look,
+        world,
+        visible,
+        state.frame,
+        &reading,
+    );
     let uniforms = LayerUniforms::new(
         state.cell_px,
         world,
@@ -897,27 +559,6 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
         world,
         visible,
     });
-}
-
-/// Runs the extract: the state of the simulation becomes the state of
-/// the renderer.
-///
-/// This is the `Extract` stage (docs/architecture.md 8.10). The extract
-/// needs the projection the game draws with, how big the picture is,
-/// and how far the frame is into the tick; it hands back plain owned
-/// data that the Render stage draws with. A headless run extracts too:
-/// there is no picture to cull against, so nothing is left out.
-fn run_extract(app: &mut App, state: &Rc<RefCell<State>>) {
-    let window = *app.window_state();
-    let viewport =
-        (window.width() != 0 && window.height() != 0).then_some((window.width(), window.height()));
-    let ctx = gf_render::ExtractCtx {
-        projection: state.borrow().projection,
-        viewport_px: viewport,
-        alpha: app.clock().alpha(),
-    };
-    let rendered = gf_render::extract(app.world_mut(), &ctx);
-    state.borrow_mut().render_world = Some(rendered);
 }
 
 /// The reading of the frame: the time it took, the tick and the
@@ -978,25 +619,6 @@ fn held_text(action_names: &[String], input: &Actions) -> String {
     }
 }
 
-/// Makes the layer of the cells of the picture, when the grid changed, and
-/// uploads the cells and the uniforms of it.
-///
-/// Returns whether the layer was made, which is when the picture of the
-/// window is taken.
-fn upload_cells(gpu: &mut Gpu, cell_px: UVec2, picture: &Picture) -> bool {
-    let made = gpu.layer.is_none() || gpu.grid != picture.world;
-    if made && let Err(error) = make_layer(gpu, cell_px, picture) {
-        tracing::error!(%error, "could not make the layer");
-        return false;
-    }
-    let Some(layer) = gpu.layer.as_ref() else {
-        return false;
-    };
-    layer.upload_cells(gpu.context.queue(), picture.buffer.as_bytes());
-    layer.upload_uniforms(gpu.context.queue(), &picture.uniforms);
-    made
-}
-
 /// Draws the picture into the window.
 ///
 /// This is the Render stage. The GPU side is made the first time the
@@ -1009,43 +631,29 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut guard = state.borrow_mut();
     let state = &mut *guard;
 
-    // What the window shows this frame, and the extract of the world,
-    // which the lighting reads its lights from.
-    let window_px = UVec2::new(window.width(), window.height());
-    let showing_world = state.mode.view().is_some();
-    let rendered = if showing_world {
-        state.render_world.take().unwrap_or_default()
-    } else {
-        RenderWorld::default()
-    };
-
-    ensure_gpu(app, state);
+    // The GPU side is made the first time the window has a handle. A
+    // failure here is a failure of the stage: the app says so and
+    // stops, which is what the playground did before it was a plugin.
+    if state.gpu.is_none() {
+        let Some(handle) = app.window_handle().cloned() else {
+            return;
+        };
+        match Gpu::create(&state.gpu_config, handle, state.present) {
+            Ok(gpu) => state.gpu = Some(gpu),
+            Err(error) => {
+                app.fail_stage(
+                    FrameStage::Render,
+                    format!("the GPU could not start: {error}"),
+                );
+                return;
+            }
+        }
+    }
     let Some(gpu) = state.gpu.as_mut() else {
         return;
     };
-    gpu.timer.begin();
 
-    // The sheets that changed on disk, or are new, are uploaded again,
-    // and the instances of the picture are built with them.
-    if state.sheets_dirty {
-        gpu.sheets = SheetTexture::new(gpu.context.device(), gpu.context.queue(), &state.sheets);
-        state.sheets_dirty = false;
-        tracing::info!(
-            sheets = state.sheets.len(),
-            "the sprite sheets are uploaded"
-        );
-    }
-    let frame = if showing_world {
-        build_scene(
-            &rendered,
-            Some((window_px.x, window_px.y)),
-            &mut state.tilesets,
-            &mut state.sheets,
-            Some(&gpu.sheets),
-        )
-    } else {
-        SceneFrame::default()
-    };
+    gpu.timer.begin();
 
     // The surface is made again when it was lost.
     if gpu.surface.is_none() {
@@ -1089,159 +697,40 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let Some(picture) = state.picture.take() else {
         return;
     };
-    let layer_made = upload_cells(gpu, state.cell_px, &picture);
+
+    // The cells live in a buffer of their own, so the layer is made
+    // again when the grid changes.
+    let layer_made = gpu.layer.is_none() || gpu.grid != picture.world;
+    if layer_made && let Err(error) = make_layer(gpu, state.cell_px, &picture) {
+        tracing::error!(%error, "could not make the layer");
+        return;
+    }
+    let Some(layer) = gpu.layer.as_ref() else {
+        return;
+    };
+    layer.upload_cells(gpu.context.queue(), picture.buffer.as_bytes());
+    layer.upload_uniforms(gpu.context.queue(), &picture.uniforms);
 
     // The draw.
-    let outcome = if showing_world {
-        // The view of the world: the scene pass draws the extract into
-        // the G-buffer, the lighting pass lights it, the view puts one
-        // of the two on the screen, and the reading of the frame sits
-        // over it.
-        let Some(format) = gpu.surface.as_ref().map(GpuSurface::format) else {
-            return;
-        };
-        draw_world_view(gpu, &frame, &rendered, format, state.mode, window_px)
-    } else {
-        // The picture of cells, as it has always been drawn: one layer,
-        // drawn over a cleared window.
-        let Some(surface) = gpu.surface.as_mut() else {
-            return;
-        };
-        let Some(view) = surface.view() else {
-            return;
-        };
-        let Some(layer) = gpu.layer.as_ref() else {
-            return;
-        };
-        gpu.pass
-            .draw_layer(
-                &gpu.context,
-                view,
-                layer,
-                surface.format(),
-                Some(&gpu.timer),
-            )
-            .map_err(|error| format!("could not draw a frame: {error}"))
+    let Some(surface) = gpu.surface.as_mut() else {
+        return;
     };
-    if let Err(message) = outcome {
-        tracing::error!(message);
+    let Some(view) = surface.view() else {
+        return;
+    };
+    let format = surface.format();
+    if let Err(error) = gpu
+        .pass
+        .draw_layer(&gpu.context, view, layer, format, Some(&gpu.timer))
+    {
+        tracing::error!(%error, "could not draw a frame");
+        return;
     }
 
     // The picture of the window is taken when the layer was made, which
     // is when the window has a shape of its own: the picture then shows
     // the window as it is now, and not as it was.
     state.made = layer_made;
-}
-
-/// Makes the GPU side the first time the window has a handle.
-///
-/// A failure here is a failure of the stage: the app says so and stops,
-/// which is what the playground did before it was a plugin.
-fn ensure_gpu(app: &mut App, state: &mut State) {
-    if state.gpu.is_some() {
-        return;
-    }
-    let Some(handle) = app.window_handle().cloned() else {
-        return;
-    };
-    match Gpu::create(&state.gpu_config, handle, state.present) {
-        Ok(gpu) => state.gpu = Some(gpu),
-        Err(error) => app.fail_stage(
-            FrameStage::Render,
-            format!("the GPU could not start: {error}"),
-        ),
-    }
-}
-
-/// Draws the view of the world: the scene pass draws the extract into
-/// the G-buffer, the lighting pass lights it, the view puts the target or
-/// the lit world on the screen, and the reading of the frame sits over
-/// it.
-///
-/// The G-buffer and the lit target are the size of the window, and they
-/// are made again when the window changes.
-fn draw_world_view(
-    gpu: &mut Gpu,
-    frame: &SceneFrame,
-    render: &RenderWorld,
-    format: wgpu::TextureFormat,
-    mode: Mode,
-    window_px: UVec2,
-) -> Result<(), String> {
-    let Some(surface) = gpu.surface.as_mut() else {
-        return Ok(());
-    };
-    let Some(view) = surface.view() else {
-        return Ok(());
-    };
-    let Some(layer) = gpu.layer.as_ref() else {
-        return Ok(());
-    };
-
-    if gpu
-        .gbuffer
-        .as_ref()
-        .is_none_or(|gbuffer| gbuffer.size() != window_px)
-    {
-        gpu.gbuffer = Some(GBuffer::new(gpu.context.device(), window_px));
-    }
-    let Some(gbuffer) = gpu.gbuffer.as_mut() else {
-        return Ok(());
-    };
-    if gpu.lit.as_ref().is_none_or(|lit| lit.size() != window_px) {
-        gpu.lit = Some(LitTarget::new(gpu.context.device(), window_px));
-    }
-    let Some(lit) = gpu.lit.as_mut() else {
-        return Ok(());
-    };
-    let Some((source, way)) = mode.view() else {
-        return Ok(());
-    };
-
-    if let Err(error) = gpu.scene.draw(
-        &gpu.context,
-        gbuffer,
-        frame,
-        &gpu.sheets,
-        Some(&gpu.timer),
-        0,
-    ) {
-        return Err(format!("could not draw the scene: {error}"));
-    }
-    let camera = render.camera.unwrap_or_default();
-    if let Err(error) = gpu.lighting.draw(
-        &gpu.context,
-        gbuffer,
-        lit,
-        &camera,
-        &render.lights,
-        Some(&gpu.timer),
-        1,
-    ) {
-        return Err(format!("could not draw the lighting: {error}"));
-    }
-    let shown = match source {
-        Source::Target(target) => gbuffer.view(target),
-        Source::Lit => lit.view(),
-    };
-    if let Err(error) = gpu.view.draw(
-        &gpu.context,
-        view,
-        shown,
-        way,
-        DEPTH_VIEW_SCALE,
-        LIT_EXPOSURE,
-        format,
-    ) {
-        return Err(format!("could not draw the view: {error}"));
-    }
-    if let Err(error) =
-        gpu.pass
-            .draw_layer_over(&gpu.context, view, layer, format, Some(&gpu.timer), 2)
-    {
-        return Err(format!("could not draw the reading over the view: {error}"));
-    }
-    Ok(())
 }
 
 /// What became of the attempt to hold a frame of the window.
@@ -1428,7 +917,6 @@ mod tests {
             None,
             PresentPolicy::default(),
             None,
-            Mode::Albedo,
         )
     }
 
@@ -1467,152 +955,6 @@ mod tests {
         assert!(bindings.context(GAMEPLAY).is_some());
         assert!(bindings.actions.len() >= 4);
         assert!(bindings.contexts.iter().all(|c| !c.bindings.is_empty()));
-        // The key of the view is one of the actions, because the window
-        // walks the things it shows with it.
-        assert!(bindings.actions.iter().any(|a| a.name == "cycle_view"));
-    }
-
-    #[test]
-    fn the_shipped_tileset_has_the_tiles_the_scene_names() {
-        use gf_render::TilesetFile;
-
-        let text = std::fs::read_to_string(scene::tileset_path()).expect("the tileset is read");
-        let file: TilesetFile = ron::from_str(&text).expect("the tileset is read");
-
-        assert_eq!(file.version, 1);
-        // The tiles are numbered from one, and the map of the scene uses
-        // one to five.
-        assert!(file.tiles.len() >= 5);
-        let wall = file.tiles[5];
-        assert_eq!(wall.material, 5, "the wall is a material of its own");
-        assert_eq!(wall.height, 256, "the wall is a unit up");
-    }
-
-    #[test]
-    fn the_demo_scene_is_a_camera_two_layers_and_two_lights() {
-        use gf_world::camera::Camera25;
-        use gf_world::components::{Light25, LightKind, TileLayer, Transform25};
-
-        let mut app = App::new();
-        app.add_plugin(plugin());
-
-        let cameras = app
-            .world_mut()
-            .query::<&Camera25>()
-            .iter(app.world())
-            .count();
-        assert_eq!(cameras, 1, "the scene has one camera");
-
-        let lights = app
-            .world_mut()
-            .query::<(&Light25, &Transform25)>()
-            .iter(app.world())
-            .map(|(light, transform)| (light.kind, light.intensity, transform.position))
-            .collect::<Vec<_>>();
-        assert_eq!(lights.len(), 2, "the sky and the lamp");
-        assert!(
-            lights
-                .iter()
-                .any(|(kind, _, _)| *kind == LightKind::Ambient),
-            "the light of the world"
-        );
-        let lamp = lights
-            .iter()
-            .find(|(kind, _, _)| *kind == LightKind::Point)
-            .expect("the lamp is there");
-        assert_eq!(lamp.2, scene::lamp_at(0), "the lamp starts at the walk");
-
-        let layers = app
-            .world_mut()
-            .query::<&TileLayer>()
-            .iter(app.world())
-            .map(|layer| (layer.columns, layer.tiles.len(), layer.height))
-            .collect::<Vec<_>>();
-        assert_eq!(layers.len(), 2, "the ground and the platform");
-        assert_eq!(
-            layers[0],
-            (
-                scene::MAP.x,
-                usize::try_from(u64::from(scene::MAP.x) * u64::from(scene::MAP.y)).unwrap_or(0),
-                0
-            ),
-            "the ground is the whole map"
-        );
-        assert_eq!(
-            layers[1].0,
-            scene::PLATFORM.x,
-            "the platform is its own size"
-        );
-    }
-
-    #[test]
-    fn the_wanderer_is_a_sprite_and_walks() {
-        use gf_world::components::Sprite;
-
-        let mut app = App::new();
-        app.add_plugin(plugin());
-
-        let sprite = |app: &mut App| {
-            app.world_mut()
-                .query::<&Sprite>()
-                .iter(app.world())
-                .map(|sprite| (sprite.sheet, sprite.frame))
-                .next()
-                .expect("the wanderer is there")
-        };
-        let (sheet, frame) = sprite(&mut app);
-        assert!(!sheet.is_nil(), "the wanderer names a sheet");
-        assert_eq!(frame, 0, "the walk starts at the first frame");
-
-        // Twenty ticks are one step of the walk, and the sheet has two
-        // frames: the wanderer has the other one after the first step.
-        app.run_headless(21).expect("the app runs");
-        let (walked_sheet, walked_frame) = sprite(&mut app);
-        assert_eq!(walked_sheet, sheet, "the sheet does not change");
-        assert_eq!(walked_frame, 1, "the wanderer walks");
-    }
-
-    #[test]
-    fn the_shipped_sheet_has_the_frames_the_wanderer_walks() {
-        // The sheet that ships is the one the scene names, and its frames
-        // are the ones the walk goes through.
-        let path = scene::sheet_path();
-        let text = std::fs::read_to_string(&path).expect("the sheet is there");
-        assert!(text.contains("frames: 2"), "the walk has two frames");
-        let png = path.with_file_name("wanderer.png");
-        assert!(png.is_file(), "the image of the sheet is there");
-    }
-
-    #[test]
-    fn the_lamp_walks_one_step_a_tick() {
-        use gf_world::components::{Light25, LightKind, Transform25};
-
-        let mut app = App::new();
-        app.add_plugin(plugin());
-        // The first tick is the tick of zero, so two ticks leave the lamp
-        // one step into the walk.
-        app.run_headless(2).expect("the app runs");
-
-        let lamp = app
-            .world_mut()
-            .query::<(&Light25, &Transform25)>()
-            .iter(app.world())
-            .find(|(light, _)| light.kind == LightKind::Point)
-            .expect("the lamp is there")
-            .1
-            .position;
-        assert_eq!(lamp, scene::lamp_at(1), "one tick is one step of the walk");
-    }
-
-    #[test]
-    fn a_headless_run_extracts_the_world_without_a_picture() {
-        let mut app = App::new();
-        app.add_plugin(plugin());
-
-        // The extract runs without a window, and nothing is culled: the
-        // extract stage has sat empty since milestone 2, and this is
-        // what fills it.
-        app.run_headless(1).expect("the app runs");
     }
 
     #[test]
@@ -1645,22 +987,5 @@ mod tests {
         assert_eq!(cell_px_for(2.0), UVec2::new(12, 24));
         assert_eq!(cell_px_for(1.5), UVec2::new(12, 24));
         assert_eq!(cell_px_for(3.0), UVec2::new(12, 24));
-    }
-
-    #[test]
-    fn the_world_is_drawn_in_the_physical_pixels_of_the_screen() {
-        // The picture is in physical pixels, so a screen that draws twice
-        // as many of them draws a unit of the world with twice as many:
-        // the same world on the glass (docs/architecture.md 8.7).
-        assert_eq!(projection_at(1.0).pixels_per_unit, 6.0);
-        assert_eq!(projection_at(2.0).pixels_per_unit, 12.0);
-        assert_eq!(projection_at(1.5).pixels_per_unit, 9.0);
-
-        // The rest of the projection is the one the game picked.
-        let at_two = projection_at(2.0);
-        assert_eq!(at_two.k_depth, PROJECTION.k_depth);
-        assert_eq!(at_two.k_height, PROJECTION.k_height);
-        assert_eq!(at_two.depth_a, PROJECTION.depth_a);
-        assert_eq!(at_two.depth_b, PROJECTION.depth_b);
     }
 }

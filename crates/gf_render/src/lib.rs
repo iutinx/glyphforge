@@ -3,20 +3,8 @@
 //! Layer L4 (docs/architecture.md section 4.3). It sits above the GPU
 //! layer and the cell grid, and it owns:
 //!
-//! - the **extract**: the state of the simulation becomes the state of
-//!   the renderer, as plain owned data, sorted and culled
-//!   (architecture.md 8.10),
-//! - the **scene pass**: the tile layers of the extract drawn into the
-//!   G-buffer, the four targets the lighting and the glyphize read
-//!   (architecture.md 8.1, 8.3),
-//! - the **lighting pass**: the G-buffer lit in one fullscreen draw, with
-//!   the ambient light and the point lights, into the HDR `lit` target
-//!   (architecture.md 8.1, 8.3),
 //! - the **present pass**: one layer of cells, drawn over the whole
 //!   window in a single draw (architecture.md 8.6),
-//! - the **debug view**: one target of the G-buffer, put on the screen
-//!   as it is stored, which is how the picture is seen before the
-//!   glyphize is there (architecture.md 17),
 //! - the **upload** of the cell buffers and of the glyph atlases (the
 //!   atlas itself is loaded by the asset layer, and the renderer is
 //!   given it),
@@ -27,36 +15,16 @@
 //! then render.
 
 pub mod error;
-pub mod extract;
-pub mod gbuffer;
-pub mod lighting;
 pub mod offscreen;
 pub mod present;
-pub mod scene;
-pub mod sheet;
-pub mod tileset;
 pub mod uniforms;
 pub mod upload;
-pub mod viewer;
 
 #[cfg(test)]
 mod device_tests;
 
 pub use error::RenderError;
-pub use extract::{
-    ExtractCtx, ExtractedCamera, ExtractedLight, ExtractedSprite, ExtractedTileLayer, RenderWorld,
-    extract,
-};
-pub use gbuffer::{GBuffer, GBufferTarget};
-pub use lighting::{
-    FrameLights, GpuLight, LIT_FORMAT, LightingPass, LightingUniforms, LitTarget, MAX_LIGHTS,
-    gpu_lights, shade,
-};
 pub use offscreen::Offscreen;
 pub use present::{Layer, PresentPass};
-pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};
-pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
-pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoader, Tilesets};
 pub use uniforms::LayerUniforms;
 pub use upload::AtlasTexture;
-pub use viewer::{ViewMode, ViewPass, ViewUniforms};

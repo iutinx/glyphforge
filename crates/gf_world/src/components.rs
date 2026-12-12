@@ -5,13 +5,12 @@
 //! the simulation is the same on every machine (docs/architecture.md 6.2).
 
 use gf_assets::AssetId;
-use gf_cellgrid::color::Rgba8;
 use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
 use gf_sim::input::SimInput;
 use serde::{Deserialize, Serialize};
 
-use crate::ecs::{Component, Entity, Resource, World};
+use crate::ecs::{Component, Resource};
 
 /// The identity of an entity of the simulation.
 ///
@@ -108,34 +107,21 @@ pub struct Material {
 }
 
 /// A light of the world.
-///
-/// The light says *what* it is: which kind, how far it reaches, how bright
-/// and what colour. *Where it is* is the transform of the entity, the way
-/// it is for everything else in the world, so a light that moves is drawn
-/// between the ticks like a sprite is (docs/architecture.md 7.4).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Light25 {
     /// The kind of light.
     pub kind: LightKind,
+    /// Where it is.
+    pub position: Vec2Fx,
+    /// How high it is above the ground.
+    pub height: i32,
     /// How far it reaches, in sub-units.
     pub radius: i32,
     /// How bright it is, out of 255.
     pub intensity: u8,
-    /// What colour it is, in sRGB. The alpha is not used: a light is not a
-    /// surface, and it has no coverage.
-    #[serde(default = "white_light")]
-    pub colour: Rgba8,
-}
-
-/// The colour a light has when the file does not say one: white.
-fn white_light() -> Rgba8 {
-    Rgba8::WHITE
 }
 
 /// The kinds of light.
-///
-/// The directional light of the document (the sun) is not here yet: it
-/// needs a direction, and the slice that wants one is the lighting pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LightKind {
     /// The light of the world itself: it has no place.
@@ -143,38 +129,6 @@ pub enum LightKind {
     Ambient,
     /// The light of a lamp.
     Point,
-}
-
-/// Where something stood one tick ago.
-///
-/// The frame is drawn between two ticks: a thing that moved is drawn
-/// between where it was and where it is, at the fraction of the tick the
-/// frame is in (docs/architecture.md 5.3, 8.10). The app records the
-/// transform at the boundary of every tick, and the extract reads it.
-/// The record is not part of the state of the simulation: the hash of
-/// the world does not see it.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PreviousTransform(pub Transform25);
-
-/// Records where everything is, at the boundary of the tick.
-///
-/// The app calls this before the systems of a tick run, so that the
-/// record is where everything stood between the ticks
-/// (docs/architecture.md 8.10). A thing that has no record yet, because
-/// it came into the world during a tick, is drawn where it is.
-pub fn record_previous_transforms(world: &mut World) {
-    let found: Vec<(Entity, Transform25)> = {
-        let mut state = world.query::<(Entity, &Transform25)>();
-        state
-            .iter(world)
-            .map(|(entity, transform)| (entity, *transform))
-            .collect()
-    };
-    for (entity, transform) in found {
-        world
-            .entity_mut(entity)
-            .insert(PreviousTransform(transform));
-    }
 }
 
 /// The box of something, for the collisions.
@@ -268,44 +222,5 @@ mod tests {
         let text = ron::to_string(&transform).expect("the transform is written");
         let read: Transform25 = ron::from_str(&text).expect("the transform is read");
         assert_eq!(read, transform);
-    }
-
-    #[test]
-    fn the_record_is_what_the_tick_started_with() {
-        let mut world = World::new();
-        let entity = world.spawn(Transform25::at(Vec2Fx::new(0, 0))).id();
-
-        record_previous_transforms(&mut world);
-        let recorded = world
-            .get::<PreviousTransform>(entity)
-            .expect("the thing is recorded");
-        assert_eq!(recorded.0.position, Vec2Fx::new(0, 0));
-
-        // The thing moves during the tick, and the record stays where it
-        // was, until the next record at the next boundary.
-        world
-            .entity_mut(entity)
-            .insert(Transform25::at(Vec2Fx::new(256, 0)));
-        let recorded = world
-            .get::<PreviousTransform>(entity)
-            .expect("the thing is recorded");
-        assert_eq!(recorded.0.position, Vec2Fx::new(0, 0));
-
-        record_previous_transforms(&mut world);
-        let recorded = world
-            .get::<PreviousTransform>(entity)
-            .expect("the thing is recorded");
-        assert_eq!(recorded.0.position, Vec2Fx::new(256, 0));
-    }
-
-    #[test]
-    fn a_thing_without_a_transform_is_not_recorded() {
-        let mut world = World::new();
-        world.spawn(Identity(SimId::new(1)));
-
-        record_previous_transforms(&mut world);
-
-        let mut state = world.query::<&PreviousTransform>();
-        assert_eq!(state.iter(&world).count(), 0);
     }
 }
