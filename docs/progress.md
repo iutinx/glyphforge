@@ -1,0 +1,650 @@
+# Glyphforge — handover and status
+
+Written 2026-12-07, at the end of a session that took the project from an empty
+repository to a working platform and GPU layer. Everything below is verified
+fact, not intention, except where it says "planned".
+
+The M1 plan is summarised in section 4 below. The version agreed with the
+author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
+
+## 1. Where the repository stands
+
+Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
+local folder was moved to `~/Documents/40Projects/glyphforge` and the remote
+URL updated).
+
+Toolchain: Rust **1.100.1**, pinned in `rust-toolchain.toml` (ADR 0001),
+edition 2024, rust-version 1.100. Install with rustup; the pinned toolchain
+installs itself.
+
+### Branches (all pushed)
+
+| Branch | Commits | Contents |
+|---|---|---|
+| `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
+| `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
+| `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
+| `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
+
+The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform`.
+The spike branch hangs off `m1-platform` and is never merged: what survives it
+is the two ADRs and their pictures, which were carried over by hand.
+
+### The GPU context, surface and pipeline slices
+
+- `crates/gf_gpu/` — `config.rs` (`GpuBackend`, `GpuConfig`), `context.rs`
+  (`GpuContext`), `surface.rs` (`GpuSurface`, `PresentPolicy`,
+  `AcquireOutcome`, `SkipReason`), `shader.rs` (`ShaderLibrary`,
+  `ShaderCaps`, `ValidatedShader`, `ShaderError`), `cache.rs`
+  (`PipelineCache`, `Inputs`, `BuildFailure`), `timing.rs` (`FrameTimer`),
+  `error.rs` (`GpuError`), `device_tests.rs` (the tests that need a real
+  GPU). Passes fmt, clippy `-D warnings` and its own thirty-one tests.
+- `.github/workflows/ci.yml` — the Linux test job installs
+  `mesa-vulkan-drivers libvulkan1 vulkan-tools` so the GPU smoke test has a
+  software Vulkan driver to talk to.
+- Dependency versions now all live in `[workspace.dependencies]`, and `wgpu`
+  is configured there with default features off. The build confirms it: no
+  `wasm-bindgen`, `web-sys` or `js-sys` appears anywhere in `gf_gpu`'s tree.
+- `gf_platform` gained `--minimise-after` and `--restore-after`, so the
+  minimise and restore paths can be checked from the command line instead of
+  by hand.
+
+### Verification that passes right now
+
+```sh
+cargo fmt --all --check                                # clean
+cargo clippy --workspace --all-targets -- -D warnings  # clean
+cargo test --workspace                                 # 232 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 55 edges)"
+cargo deny check                                       # all four checks ok
+```
+
+Test counts: `gf_cli` 15 unit + 1 deliberate-violation + 2 workspace;
+`gf_core` 42; `gf_platform` 25; `gf_gpu` 31; `gf_cellgrid` 60;
+`gf_fontbake` 31 unit + 7 command line; `gf_render` 13; `sandbox` 4.
+
+## 2. Blocked on the author (still open)
+
+CI has **never run** (0 workflow runs). The workflow triggers on pushes to
+`main` and on pull requests, and `main` does not exist.
+
+1. Settings → Branches → rename the default branch `m0-workspace-skeleton`
+   to `main`.
+2. Open the PR: `https://github.com/iutinx/glyphforge/compare/main...m0-gf-core?expand=1`
+3. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`.
+
+Watch the jobs through the public API (no `gh` installed):
+
+```sh
+curl -s "https://api.github.com/repos/iutinx/glyphforge/actions/runs?per_page=5" \
+  | jq -r '.workflow_runs[] | "\(.name) \(.status) \(.conclusion)"'
+```
+
+Windows behaviour is only verifiable this way; there is no Windows machine
+locally.
+
+**The author chose to defer this** (2026-12-07) and to keep building
+locally: the slices are additive, so a CI surprise later would not invalidate
+the work in between. Everything "green" in this document is therefore still
+green **only on macOS**, and that includes the determinism goldens. Nothing
+should be called cross-platform until the run above has happened.
+
+## 3. What each piece proves
+
+- **`gf_cli layers`** — the layer table of architecture.md §4.3 enforced
+  mechanically, not by discipline. The `deliberate_violation` test builds a
+  throwaway workspace on disk with a same-layer dependency and proves the
+  checker rejects it.
+- **`gf_core::random`** — the RNG golden vectors were generated from the
+  *reference C implementations* (prng.di.unimi.it splitmix64.c and
+  xoshiro256starstar.c), not from our own code, so they are a real
+  cross-platform anchor. This caught a transcription typo of 30 in a
+  constant.
+- **`gf_core::dmath`** — `libm` bit patterns are pinned, so a `libm` upgrade
+  or a platform divergence fails loudly.
+- **`gf_gpu`** — creates a real device with no surface (Metal on this Mac)
+  and submits a command buffer.
+- **`gf_platform`** — the sandbox opens a real window: a 640×480 *logical*
+  window reported as 1280×960 *physical* at scale factor 2.0, with resize,
+  DPI, focus and minimise events logged, exiting 0.
+- **`gf_gpu::surface`** — the window's swap chain, end to end: created from
+  the platform's handle, configured as `Bgra8UnormSrgb` with vsync, resized
+  with the window, skipped entirely while the window is minimised, and
+  reconfigured when it comes back. The sandbox presents 60 frames a second
+  through it, stops drawing when the window is minimised, and starts again
+  when it is restored (`--minimise-after`, `--restore-after`).
+- **`gf_gpu::shader`** — a WGSL source is parsed and validated by `naga`
+  before the GPU sees it, so a mistake is a message with a line and a column.
+  The library keeps the last working version: a shader that stops validating
+  is reported and the one that worked before stays in place.
+- **`gf_gpu::cache`** — pipelines are kept per slot and rebuilt when their
+  inputs change. A rebuild that fails leaves the previous pipeline in use, and
+  the same bad inputs are not retried every frame.
+- **`gf_gpu::timing`** — GPU timestamp queries where the adapter has them,
+  the CPU clock where it does not. The measurements are one frame late, so a
+  frame never waits for the GPU to be measured.
+- **`gf_cellgrid`** — the cell grid: a cell is sixteen bytes, the layout is
+  written down once and the WGSL mirror is generated from it, and the
+  colours are packed sRGB with red in the low byte. The buffer is bounds
+  safe, the rasteriser draws it to pixels in linear light, and the text
+  snapshot writes it out as characters.
+- **`gf_render`** — the present pass: one fullscreen draw that works out
+  the cell from the pixel, reads the cell from the storage buffer and
+  samples the coverage of the glyph from the atlas. The CPU rasteriser
+  and the GPU draw the same picture, and the test that compares them is
+  what pins the colour: the cells hold sRGB, the blending is in linear
+  light, and the shader decodes the colours before it mixes them.
+- **The world can be bigger than the window.** The world is the whole
+  buffer of cells and the window shows the top left corner of it, so a
+  world of sixty-five thousand cells is held and uploaded while the
+  screen shows the part of it that fits. The device test draws such a
+  world into a window that is narrower than the world and compares every
+  pixel with the CPU rasteriser: the rows of the cells are the width of
+  the world and not the width of the window.
+- **`gf_fontbake`** — the fonts and the baker. Iosevka Term and Unifont
+  are bundled, and the baker draws them into coverage atlases of four
+  cell sizes and two weights, writes the glyph tables beside them, and
+  writes the shape features of every glyph as the plain bytes the GPU
+  uploads. The bake is deterministic, and the goldens in the baker hold
+  it to that.
+- **The sandbox draws a real picture.** The baked atlas is loaded, the
+  demo picture is drawn with it through the CPU rasteriser, and the
+  result is a PNG that reads as text:
+
+  ```text
+  ╔══════════════════════════════════════╗
+  ║ Glyphforge cell grid                 ║
+  ║ 16 bytes per cell, one glyph         ║
+  ║ Iosevka Term, with Unifont behind it ║
+  ║ ▀▄█▓▒░ ⠿⠟                            ║
+  ╚══════════════════════════════════════╝
+  ```
+
+  `cargo run -p sandbox -- --png out.png` writes it as an image.
+
+Nothing reaches the screen yet: the window still shows a cleared colour,
+because no pass draws the cells. That is M1.5.
+
+## 4. Remaining Milestone 1
+
+| Slice | Crate | Contents | Dependency direction |
+|---|---|---|---|
+| M1.2a | `gf_gpu` | context, adapter selection and logging, headless context, CI smoke test | **done** |
+| M1.2b | `gf_gpu` | surface lifecycle: create, configure, resize, zero-size skip, `Lost`/`Outdated` recovery | **done** |
+| M1.2c | `gf_gpu` | shader library with `naga` validation (fail-soft: keep the previous pipeline), pipeline cache, timestamp queries with CPU fallback | **done** |
+| M1.3 | `gf_cellgrid` | `Cell`, `GpuCell` (16 bytes, `repr(C)`, bytemuck), `CellBuffer`, `CellLayerDesc`, glyph set/ramp types, atlas types, text snapshots, the layout test with WGSL parity from one source, CPU rasteriser to RGBA | **done** (L2 → `gf_core`) |
+| M1.4 | `gf_fontbake` | the fonts, the baker, the R8 atlases, the glyph tables and the glyph descriptors per cell size and weight; the sandbox draws the demo with the baked atlas | **done** (tool, L6 → `gf_cellgrid`) |
+| M1.5 | `gf_render` | cell buffer + atlas upload, one fullscreen draw (appendix B), layer uniforms, GPU timing HUD as cells | **done** (L4 → `gf_gpu`, `gf_cellgrid`) |
+| M1.6 | CI + polish | resize/DPI checks, perf measurement, docs | **done** (the CI part is the author's, see section 2) |
+
+M1 acceptance: 60 fps for 65k cells on an integrated GPU; runs on macOS and
+Windows; the atlas renders box-drawing, blocks and Cyrillic correctly;
+resize, minimise and DPI changes are handled.
+
+Then: spikes **S1** (does the glyphize look reach reference quality?), **S8**
+(camera movement vs glyph shimmer), **S2** (performance at 30k/65k/130k cells),
+**S3** (UI readability over a busy world) — before M3/M4. Then M2 (app model,
+sim, assets, input).
+
+### The acceptance of milestone 1, and what it says
+
+Measured on the machine of the author: an Apple M4, Metal, macOS. Every
+number below is macOS only — see section 2.
+
+| The acceptance | What was measured | Where |
+|---|---|---|
+| 60 fps for 65k cells on an integrated GPU | The window presents a world of **65,536 cells** at 60 fps with vsync, and at **88 to 141 fps** without it (`--world 256x256 --no-vsync`). The whole world drawn at once, into a picture of 4.7 megapixels, takes **2.79 ms** on the GPU. The pass of the window takes **2.2 ms** (2560×1440) and **1.16 ms** after a resize to 800×600. | the sandbox, and the device tests of `gf_render` |
+| runs on macOS and Windows | **macOS: yes.** Windows: **not verified** — CI has never run, and there is no Windows machine here. | section 2 |
+| the atlas shows box-drawing, blocks and Cyrillic correctly | The demo picture of the window shows `╔═║╗`, `▀▄█▓▒░` and `⠿⠟`; the goldens of the baker hold the atlas to that, and they hold the Cyrillic as well — the exact coverage bytes of `Ж` are pinned by a golden, and the manifest test holds the Cyrillic block of the bake. | `cargo run -p sandbox`, the tests of `gf_fontbake` |
+| resize is handled | The window is resized during the run (`--resize-after 1 --resize-to 800x600`): the layer is made again with a grid of 133 by 50 cells, and the picture written is 1600×1200 and is right. | the sandbox, with `--png-window` |
+| minimise is handled | The window is minimised and restored during the run (`--minimise-after`, `--restore-after`); no frame is drawn while it is minimised. | the sandbox, the tests of `gf_gpu` |
+| DPI changes are handled | The scale factor of the screen is followed: the cells are 6×12 logical pixels at 1× and 12×24 at 2×, and the atlas is read again when it changes. **A change of screen is still a manual check** — no flag can move a window to another display. | the tests of the sandbox, and by hand |
+
+### Fonts (bundled and baked)
+
+- **Iosevka Term 34.9.2** — primary, SIL OFL 1.1. The *Term* family: its
+  glyphs are half an em wide, so a cell of six pixels holds a glyph of six
+  pixels. The unhinted package is the one bundled, because the baker
+  draws the outlines itself and never uses the hints of the font.
+- **GNU Unifont 18.0.02** — fallback, dual-licensed SIL OFL 1.1 and
+  GPLv2+ with the font embedding exception. 18.x ships **OTF**, not TTF.
+- Both are in `assets/fonts/`, unmodified, with `LICENSES.md` (version,
+  licence, source, SHA-256) and the licence texts beside them.
+- The Iosevka release has **no single-file assets**: the smallest package
+  is `PkgTTF-Unhinted-IosevkaTerm-34.9.2.zip` at 123 MB (the TTC packages
+  are 144 MB, the hinted ones 178 MB). The zip is fetched once, its hash
+  checked against the one Iosevka publishes, and only the two faces are
+  kept — 17 MB in the repository.
+- Baked: 6×12, 12×24, 10×20 and 20×40, regular and bold — eight atlases
+  of 592 glyphs, plus the glyph tables and the descriptors. The bake is
+  deterministic, and `--check` says so when the files on disk are not
+  what the baker would write.
+- Only one character came from the fallback font: U+2800, the blank
+  braille pattern. Iosevka has everything else the manifest asks for.
+
+## 5. API facts verified in this session (do not rediscover them)
+
+These cost the most time to establish. All verified against the pinned
+versions' sources.
+
+### winit 0.30.13
+
+- `EventLoop::run` is **deprecated**; use `EventLoop::run_app(&mut app)` with
+  a `winit::application::ApplicationHandler` impl. The trait in 0.30.13
+  returns `()`, not `Result`: `resumed(&mut self, &ActiveEventLoop)`,
+  `window_event(&mut self, &ActiveEventLoop, WindowId, WindowEvent)`,
+  `about_to_wait(&mut self, &ActiveEventLoop)`.
+- `EventLoop::create_window` is deprecated; use `ActiveEventLoop::create_window`.
+- `WindowEvent::Focused(bool)` carries focus loss as `false`; there is no
+  `Unfocused` variant. `WindowEvent::Occluded(bool)` means occluded.
+- The press/release type is `winit::event::ElementState`, not `KeyState`.
+- `winit::keyboard::Key<Str = SmolStr>` has variants
+  `Named(NamedKey)`, `Character(Str)`, `Unidentified(NativeKey)`,
+  `Dead(Option<char>)`.
+- `MouseScrollDelta::PixelDelta(PhysicalPosition<f64>)` takes **one** field;
+  `LineDelta(f32, f32)` takes two.
+- `Fullscreen::Exclusive(VideoModeHandle)` and
+  `Fullscreen::Borderless(Option<MonitorHandle>)`. Get a video mode from
+  `monitor.video_modes()` (an iterator); `monitor.video_mode()` does not exist.
+- `Window::is_minimized()` returns `Option<bool>`.
+- `Window::request_inner_size(LogicalSize)` returns
+  `Option<PhysicalSize<u32>>` — `None` when the request could not be
+  made. It is the way a window is resized from the program.
+- `Window` implements `rwh_06::HasWindowHandle` and `HasDisplayHandle`
+  behind the default-on `rwh_06` feature.
+
+### wgpu 31.0.1
+
+- `Instance::new(InstanceDescriptor)` takes the descriptor **by value**, and
+  `InstanceDescriptor` has **no `Default`**: all five fields must be given
+  (`backends`, `flags`, `memory_budget_thresholds`, `backend_options`,
+  `display`).
+- `RequestAdapterOptions` has four fields: `power_preference`,
+  `force_fallback_adapter`, `compatible_surface`, `apply_limit_buckets`.
+  `compatible_surface` is only mandatory for WebGL, so headless contexts work.
+- `Instance::request_adapter` and `Adapter::request_device` are async; use
+  `pollster::block_on`. An adapter may only be used once for `request_device`.
+- `Queue::submit([command_buffer])`; `CommandBuffer::submit` is gone.
+- `SurfaceTarget::DisplayAndWindow(Box<dyn DisplayAndWindowHandle>)`, and
+  `DisplayAndWindowHandle` is blanket-implemented for any type implementing
+  `HasWindowHandle + HasDisplayHandle` — which is how `gf_platform`'s handle
+  reaches `gf_gpu` without either crate depending on the other.
+- `wgpu::naga` is re-exported, but `gf_gpu` depends on `naga` directly
+  instead, so shader validation does not depend on that re-export.
+- Used with **default features off** (`std`, `metal`, `dx12`, `vulkan`,
+  `wgsl`, `naga-ir`): the defaults pull in webgpu and wasm-bindgen.
+
+### wgpu 31, surfaces (established in the M1.2b slice)
+
+These differ from older `wgpu` versions and cost the most time to establish.
+
+- `Instance::create_surface<'window>(target: impl Into<SurfaceTarget<'window>>)`
+  returns `Result<Surface<'window>, CreateSurfaceError>`. The surface
+  **borrows** the window handle for `'window`; a handle that is owned (an
+  `Arc` inside) gives a `'static` surface.
+- The handle type must be `Send + Sync`: `wgpu`'s own `WindowHandle` trait
+  requires `HasWindowHandle + WasmNotSendSync`, and on native
+  `WasmNotSendSync` means `Send + Sync`. `winit`'s window qualifies because
+  `objc2`'s `MainThreadBound<T>` is `Send + Sync` for any `T`.
+- `Surface::configure(&device, &config)` returns `()` and **panics** if
+  `config.width` or `config.height` is zero. A minimised window therefore
+  must never be configured — check the size first (this is why
+  `GpuSurface::resize` treats a zero size as "no drawable").
+- `Surface::get_current_texture()` returns an **enum**, not a `Result`:
+  `CurrentSurfaceTexture::{Success, Suboptimal, Timeout, Occluded, Outdated,
+  Lost, Validation}`. `Success` and `Suboptimal` carry the texture; the rest
+  do not.
+- `present` lives on the **queue**, not on the texture:
+  `Queue::present(surface_texture)`. A `SurfaceTexture` that is dropped
+  without being presented is discarded by `wgpu`.
+- `SurfaceConfiguration` is `wgt::SurfaceConfiguration<Vec<TextureFormat>>`
+  with nine fields: `usage`, `format`, `color_space`, `width`, `height`,
+  `present_mode`, `desired_maximum_frame_latency` (2 by default), `alpha_mode`
+  and `view_formats`. `Surface::get_default_config(adapter, w, h)` returns a
+  ready-made one, which is easier than listing the fields.
+- `SurfaceCapabilities` has `formats`, `format_capabilities`, `present_modes`,
+  `alpha_modes` and `usages`. `Fifo` is the only present mode every
+  platform supports; `Mailbox` is Windows-only in practice.
+- `SurfaceTexture` holds a public `texture: Texture` field; the view is made
+  with `texture.create_view(&TextureViewDescriptor::default())`.
+- `RenderPassDescriptor` has a `multiview_mask` field and
+  `RenderPassColorAttachment` has `depth_slice`; both must be given.
+- `wgpu::Color` components are `f64`.
+- `wgpu` re-exports the handle crate as `wgpu::rwh`, but `gf_gpu` depends on
+  `raw-window-handle` directly instead, so the traits it names are not at the
+  mercy of a re-export.
+
+### naga 31.0.1
+
+- `naga::front::wgsl::parse_str(source) -> Result<Module, ParseError>`.
+- `naga::valid::Validator::new(ValidationFlags::all(), capabilities)` and
+  `validator.validate(&module)` — the validator is **not** `Copy`: it takes
+  `&mut self`, so make a new one per validation.
+- `validate` returns `Result<ModuleInfo, Box<WithSpan<ValidationError>>>`.
+- Where the problem is: `ParseError::location(source) -> Option<SourceLocation>`
+  and `WithSpan::location(source) -> Option<SourceLocation>`;
+  `SourceLocation` has `line_number` (1-based), `line_position` (1-based
+  column in bytes) and `offset`.
+- The readable message: `ParseError::emit_to_string(source)` and
+  `WithSpan::emit_to_string(source)` quote the source with a marker.
+- `naga::valid::Capabilities` is **not** derived from anything `wgpu` exposes.
+  `wgpu-naga-bridge::features_to_naga_capabilities(features, downlevel)`
+  does it, and it is the same mapping the GPU library uses internally — the
+  engine depends on the bridge rather than copying the mapping.
+
+### wgpu 31, shaders
+
+- `ShaderSource::Naga(Cow<'static, naga::Module>)` — the module is handed to
+  the GPU by value, so it is cloned (the `naga-ir` feature exists for this).
+  The module has to be the *same* `naga` crate as the one `wgpu` uses, or the
+  types do not match.
+- `Device::create_shader_module(ShaderModuleDescriptor { label, source })` —
+  two fields only, and it returns the module, not a `Result`.
+- **The GPU library validates the module again**, even when it is given as
+  Naga IR (`create_validator(...).validate(&module)` in `wgpu-core`). The
+  engine's own validation is for the *message* and for failing soft, not for
+  saving work.
+
+### wgpu 31, timestamps
+
+- `Features::TIMESTAMP_QUERY` is enough for `RenderPassDescriptor::timestamp_writes`.
+  The two extra features (`TIMESTAMP_QUERY_INSIDE_ENCODERS`,
+  `TIMESTAMP_QUERY_INSIDE_PASSES`) are only for writing timestamps at
+  arbitrary points, and the latter is **not available on Apple GPUs**.
+- `QuerySetDescriptor { label, ty: QueryType::Timestamp, count }`; a part of
+  a frame needs two slots (start and end).
+- `RenderPassTimestampWrites { query_set, beginning_of_pass_write_index,
+  end_of_pass_write_index }`.
+- `encoder.resolve_query_set(&set, 0..count, &buffer, 0)` — the destination
+  offset must be a multiple of `QUERY_RESOLVE_BUFFER_ALIGNMENT` (256), and the
+  buffer needs the `QUERY_RESOLVE` usage.
+- `queue.get_timestamp_period()` is the **nanoseconds per tick** (1.0 on Metal,
+  1.0 on WebGPU).
+- `buffer.map_async(MapMode::Read, 0..size, callback)` — three arguments, and
+  the callback style; `get_mapped_range(0..size)` returns a `Result`.
+- `device.poll(PollType::wait_indefinitely())` waits for the GPU;
+  `PollType::Poll` does not block.
+- **On Metal the timestamps of a pass are resolved by a *later* command
+  buffer**, and the frame that is resolved is a few frames old. What
+  the samples do and do not measure is in "wgpu 31, the timestamps on
+  Metal, in full" below.
+- What the samples do and do not measure, and why the measurement of a
+  frame that is drawn into the swap chain is sometimes empty, is in
+  "wgpu 31, the timestamps on Metal, in full" below. The note that a
+  same-buffer resolve "gives zeros" was wrong: it was measured with a
+  pass that had no draw commands.
+
+### gf_cellgrid, the facts
+
+- `bytemuck`'s `Pod` and `Zeroable` **derive macros** need the `derive`
+  feature; without it the traits exist but cannot be derived.
+- `glam`'s vector types need glam's `serde` feature before they can travel
+  in an asset file.
+- **The colour convention, settled:** the cells hold packed sRGB RGBA8 with
+  **red in the low byte**, which is what the WGSL side unpacks
+  (architecture.md appendix B). Blending happens in **linear light**
+  (8.9), through the transfer functions in `gf_core::dmath`, so the goldens
+  are the same on every platform.
+- A consequence worth remembering: half coverage between black and white
+  is **188**, not 128. The linear middle is brighter than the sRGB middle,
+  which is the whole point of blending in linear light — and the reason a
+  terminal, which blends in sRGB space, looks different.
+- The cell layout is written down once, in `CELL_FIELDS`, and the WGSL
+  mirror is generated from it. The shader source is composed from that
+  text, so there is no second copy of the struct to drift.
+- `std::mem::offset_of!` is the way to check the offsets of a `repr(C)`
+  struct without unsafe.
+
+### ab_glyph 0.2.32
+
+- **`PxScale` does not mean what it looks like.** The horizontal scale is
+  pixels per **em**, and the vertical scale is pixels per **height of the
+  font** (the ascender plus the descender). Those are different numbers:
+  Iosevka Term's height is 1250 units and its em is 1000, so
+  `PxScale::from(12.0)` draws the glyphs **squashed to 80%**. The baker
+  builds the scale itself, `PxScale { x: per_unit * units_per_em, y:
+  per_unit * height }`, so the glyphs keep their shape.
+- **`OutlinedGlyph::draw` draws the glyph in its own box.** The position
+  of the glyph cancels out: the callback's `(0, 0)` is the top left of
+  the *ink*, not of the cell. The box has to be placed in the cell by
+  hand, using the bounds of the outline.
+- **`Outline.bounds` is already turned the right way up**: `min.y` is the
+  top of the ink (the font's `y_max`) and `max.y` is the bottom. The
+  baseline of the font is at the height zero.
+- `Font::outline(id)` gives the outline in font units, which is what the
+  placement is worked out from. `Font::outline_glyph` gives the same
+  outline, scaled and positioned.
+- The first glyph of a font is the one for a character it does not have,
+  so `font.glyph_id(ch) != GlyphId(0)` is how a character is asked for.
+
+### wgpu 31, the shapes that are not obvious
+
+- `PipelineLayoutDescriptor` has `bind_group_layouts: &[Option<&BindGroupLayout>]`
+  (the layouts are options) and **`immediate_size`**, not
+  `push_constant_ranges`: the push constants are called *immediate data*
+  now.
+- `TextureDescriptor` needs `texture_binding_view_dimension:
+  Option<TextureViewDimension>` — a new field, and it is not optional in
+  practice.
+- `SamplerDescriptor.mipmap_filter` is a `MipmapFilterMode` of its own, not
+  a `FilterMode`.
+- **`TextureFormat` has no `Ord`**, so a cache key that holds a format has
+  to hold its name.
+- `RenderPassDescriptor.multiview_mask` and
+  `RenderPipelineDescriptor.multiview_mask` are `Option<NonZeroU32>`.
+- `PollType::wait_indefinitely()` waits for the GPU; `PollType::Poll` does
+  not block — and on Metal the second one does **not** deliver the
+  callbacks of a finished readback promptly, so the timestamps arrive
+  late.
+
+### wgpu 31, the timestamps on Metal, in full
+
+This is the most expensive set of facts in the project, and they cost
+three slices to get right. Everything here was measured on Metal.
+
+- The samples of a pass live in a **counter sample buffer that belongs to
+  the query set**. Every query set has one of its own, so a query set per
+  frame in flight keeps the frames apart.
+- The samples are written by the **GPU, when the pass has run**: the
+  sample of the start is taken when the vertex stage starts, and the
+  sample of the end when the fragment stage ends.
+- **A resolve in the same command buffer as the pass races the fragment
+  stage.** The resolve can read the samples before they are written, and
+  the end of the pass then comes back as zero. The note that a
+  same-buffer resolve "gives zeros" was measured with a pass that had no
+  draw commands — and such a pass writes no samples at all. Both things
+  are true, and they were confused.
+- **A resolve in a later command buffer is right** — the pass has run by
+  then, and the samples are there.
+- **A window is three frames ahead.** The GPU is about three frames
+  behind the application: the pass of a frame has not run yet when the
+  frame is over. A resolve that reads a frame straight away therefore
+  reads the samples of an *earlier* frame — and the reading is empty, or
+  the time of another frame in it. What came back was the end of the
+  pass *before* the start of it, three frames older.
+- So the timer keeps a **ring of six frames in flight**, each with a
+  query set and buffers of its own, and **each frame resolves the oldest
+  frame of the ring**. Its pass has certainly run, so its samples are
+  certainly there. The reading is a few frames old, which is what a
+  profiler shows anyway.
+- A reading that is not there yet is not shown as zero: the frame before
+  it is shown instead.
+- A readback that is still in flight when its frame comes round again is
+  **cancelled** (`Buffer::unmap`), so the buffer is free and the frame
+  is measured.
+- The resolve is followed by a **compute shader** that normalises the
+  samples, and it is that shader that reads the counter sample buffer.
+- A pass with no draw commands writes no samples on Metal: the samples
+  are taken at the vertex and fragment stage boundaries, and the stages
+  do not run for an empty pass. A frame that only clears measures zero,
+  which is correct but worth knowing.
+- `Queue::present` commits a command buffer of its own, after the
+  command buffer of the frame.
+
+### reading a texture back
+
+- The rows of a copy into a buffer must start at a multiple of **256
+  bytes**, so the rows of the picture that comes back are padded and the
+  padding has to be taken out. `Queue::write_texture` does not have that
+  rule.
+- The swap chain can be read back when its usage has `COPY_SRC`.
+
+### the atlas layout
+
+- The atlas is a **grid of cells**, because that is how the GPU reads it
+  (architecture.md appendix B): the glyph at index *n* is at
+  `(n % cols, n / cols)`, and the pixels of a glyph are **a row apart**,
+  not together. A baked atlas therefore cannot hand out a glyph's
+  coverage as one block, which is why the trait the rasteriser reads
+  coverage through asks for **one pixel at a time**
+  (`GlyphCoverage::coverage_at`).
+- The bake puts the tile of a glyph where `AtlasDesc::position` says, and
+  the loader reads it back with the width of the atlas as the stride.
+
+### the fonts
+
+- Iosevka Term: em 1000, ascender 965, descender 285 — a line box of
+  1250, a quarter taller than the em. A cell of one em has to cut
+  something, so the baker centres the line box in the cell and cuts the
+  top and the bottom equally.
+- The advance is 500 units, half the em, so a cell of six pixels is
+  exactly one glyph wide.
+- Unifont 18.x is an **OTF** built from the bitmaps of the font, and it
+  has the drawing characters Iosevka lacks — here, only U+2800, the
+  blank braille pattern, was needed.
+
+### raw-window-handle 0.6.2
+
+- `HasWindowHandle::window_handle(&self) -> Result<WindowHandle<'_>, HandleError>`
+  and `HasDisplayHandle::display_handle(&self) -> Result<DisplayHandle<'_>, HandleError>`.
+  The traits live in `src/borrowed.rs`; `HasRawWindowHandle` is the old 0.5 style.
+- A trait object may only have **one** non-auto trait, so a window handle
+  that must expose both traits is a concrete type that forwards to them
+  (`gf_platform::window::NativeWindowHandle`).
+
+### directories 6.0.0
+
+- `ProjectDirs::data_dir()`, `config_dir()` and `cache_dir()` return
+  `&Path`, **not** `Option<&Path>`.
+
+### cargo-deny 0.22.3
+
+- `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
+  `no-default-features`, `exclude-dev`, `exclude-unpublished` — there is no
+  `all-targets`.
+- `[licenses] private = { ignore = true }` exempts unpublished workspace
+  members, which is why the engine's own crates (no `license` field yet,
+  open question O12) pass the license policy.
+- `directories` → `dirs-sys` → `option-ext` is **MPL-2.0**; it is allowed
+  explicitly in `deny.toml` with a comment.
+
+## 6. Decisions and deviations to be aware of
+
+- **ADR 0001** — toolchain pin (1.100.1) and edition 2024.
+- **ADR 0002** — layers for the reserved crates: `gf_net` and `gf_script` are
+  L6 leaves, `gf_reflect` is L2 because `gf_world`'s reflection facade is its
+  only consumer. The layer table in architecture.md §4.3 was updated to match.
+- **The spikes of §18 decided three things** that the engine has to build:
+  - **The edge overlay is a switch of its own**, per material or global, and
+    not one of the three modes of §9.3. The shape matching fills the inside
+    of a cell and the edges draw its outline.
+  - **The normal of the G-buffer is `Rgba8Unorm`** with three numbers, not
+    `Rg16Float` with the normal folded: the banding of an eight-bit normal is
+    under the resolution of an eight-bit picture, and the bandwidth is the
+    same. (§8.3 leaves it open; the spike answered it.)
+  - **The camera snaps to a quarter of a cell** and the hysteresis is 0.15
+    (O16, appendix F).
+  - **The text of the UI needs a backplate**, and it has to be about three
+    quarters opaque: over the lit windows of the world, the contrast of the
+    text is 1.0 without one and 8.0 with one at three quarters. The
+    present pass draws several layers in one pass now, and the ones after
+    the world blend over it — the UI layer could not be drawn over anything
+    before that.
+  - **The glyphize reads the block sparsely.** At sixty-five thousand cells it
+    costs 25.7 ms when every texel of a block is read, and 3.4 ms when every
+    third one is — and the look does not need more than one texel a cell
+    pixel (S1e), so the G-buffer is at the resolution of the cells (the
+    supersample of O17 is one) and the block is read with a stride. The
+    candidate list of a material stays small: the shape matching is a quarter
+    of the pass.
+- **Deviation (flagged for the author):** the layer rules now apply to
+  **dev-dependencies** too, which is stricter than the document's wording. It
+  means a lower-layer crate tested through `gf_testing` will need an ADR and
+  an exception entry. This was documented in architecture.md §4.3.
+- **Deviation:** the RNG is implemented in-tree (xoshiro256\*\* + SplitMix64)
+  rather than taken from `rand_xoshiro`, so determinism does not ride on a
+  third-party crate's release cadence. Recorded in `docs/deps.md` under
+  "Deliberately not taken".
+- **Note:** the engine's own licence is still undecided (open question O12).
+  The workspace crates deliberately carry no `license` field.
+
+## 7. First steps for the next session
+
+1. Ask the author whether the default branch has been renamed and the PRs
+   opened; watch CI on all three operating systems. Nothing else should be
+   assumed green until that has happened. **The acceptance of milestone 1
+   says "runs on macOS and Windows", and the Windows half is still open.**
+2. Keep this file updated as each slice lands: the branch table, the test
+   counts and the "next steps" list should reflect reality, not intention.
+3. **Milestone 1 is done** (see the acceptance table in section 4). The risk
+   spikes of architecture.md §18 came first, and **S1 and S8 are done**:
+   - **S1** — does glyphize look good from 2.5D layers? **Done.** The
+     verdict is in `docs/adr/spike-s1.md`: the shape matching and the edges
+     together, the edge overlay as a switch of its own, the format of the
+     normal (§8.3) settled as `Rgba8Unorm`, and the supersample factor
+     (O17) settled as one.
+   - **S8** — camera movement against glyph shimmer. **Done.** The verdict is
+     in `docs/adr/spike-s8.md`: the hysteresis (0.15) does more for the
+     shimmer than the snap, and the camera takes the hybrid of §7.5 — a
+     quarter of a cell (O16).
+   - **S2** — performance at 30k, 65k and 130k cells. **Done.** The verdict
+     is in `docs/adr/spike-s2.md`: the glyphize is seventeen times over its
+     budget as the spike has it, three quarters of the cost is the reading of
+     the block texel by texel, and reading every third texel brings thirty
+     thousand cells inside the budget. The engine's cell size is half the
+     spike's, which helps again.
+   - **S3** — UI readability over a busy world. **Done.** The verdict is in
+     `docs/adr/spike-s3.md`: without a backplate the text is not readable at
+     all (the contrast over the lit windows is 1.0), and the backplate has to
+     be about three quarters opaque to pass the threshold of the
+     accessibility standards. The spike is also the reason the present pass
+     can draw several layers in one pass now — the UI layer could not be
+     drawn over anything before it.
+   Then **M2**: `gf_app`, `gf_sim`, `gf_world`, `gf_assets` (the atlas
+   loader moves there), `gf_input`, the headless runner and the first
+   replay.
+   **The spikes are over** — S1, S2, S3 and S8 are done, and their results
+   are the four ADRs in `docs/adr`. The code of the spike lives on the
+   branch `spike-s1` and is throwaway: it is deleted when the branch is.
+4. What M1.6 settled, and one thing it did not:
+   - **The present pass costs pixels, not cells.** The whole world of
+     sixty-five thousand cells, drawn at once into a picture of 4.7
+     megapixels, takes 2.79 ms. The per-cell cost is the upload: a
+     megabyte of cells a frame. That is where the budget of a cell goes,
+     and it is what spike S2 has to look at when the glyphize pass adds
+     a cost per cell.
+   - **The reading of a frame comes from the frames before it.** The GPU
+     is about three frames behind in a window, so the samples of the
+     frame that was just submitted are not there yet. The timer resolves
+     the oldest frame of its ring. The full story is in section 5.
+   - **Not settled: the DPI change across screens.** The scale factor of
+     the screen is followed, but a window cannot be moved to another
+     display from the command line, so that check is by hand.
+5. Things the earlier slices left open, on purpose:
+   - **The present mode.** `PresentPolicy` is a parameter of
+     `GpuSurface::create`, not a setting. `GraphicsSettings` (appendix F)
+     lists `vsync` as a setting, so the policy will have to reach it
+     through the app layer in M2. The sandbox has `--no-vsync` for the
+     measurements.
+   - **The `#include` preprocessor.** §8.9 mentions one. Every shader until
+     glyphize (M4) is a single file, so it was deferred to M4, where the
+     shaders finally need it. Hot reload from disk is `gf_assets`' job in
+     M2; today the sources are embedded with `include_str!`.
+   - **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
+     blocks of characters the bake draws. When the asset layer arrives, that
+     list becomes a file, and the baker reads it.
+6. **The atlas loader is temporary.** `gf_render::atlas` reads the three
+   files of an atlas by hand, because the renderer owns the upload of the
+   atlases (architecture.md 4.2). The asset layer of M2 (`gf_assets`)
+   replaces it; the file format itself — `gf_cellgrid::AtlasFile`, with
+   its version — is the part that stays.

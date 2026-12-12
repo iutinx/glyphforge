@@ -1,0 +1,2387 @@
+(
+    version: 1,
+    cell_px: (6, 12),
+    weight: "bold",
+    atlas: (
+        cell_px: (6, 12),
+        size_px: (150, 288),
+        glyph_count: 592,
+        cols: 25,
+    ),
+    table: (
+        entries: {
+            ' ': (
+                index: 0,
+                cells: 1,
+            ),
+            '!': (
+                index: 1,
+                cells: 1,
+            ),
+            '"': (
+                index: 2,
+                cells: 1,
+            ),
+            '#': (
+                index: 3,
+                cells: 1,
+            ),
+            '$': (
+                index: 4,
+                cells: 1,
+            ),
+            '%': (
+                index: 5,
+                cells: 1,
+            ),
+            '&': (
+                index: 6,
+                cells: 1,
+            ),
+            '\'': (
+                index: 7,
+                cells: 1,
+            ),
+            '(': (
+                index: 8,
+                cells: 1,
+            ),
+            ')': (
+                index: 9,
+                cells: 1,
+            ),
+            '*': (
+                index: 10,
+                cells: 1,
+            ),
+            '+': (
+                index: 11,
+                cells: 1,
+            ),
+            ',': (
+                index: 12,
+                cells: 1,
+            ),
+            '-': (
+                index: 13,
+                cells: 1,
+            ),
+            '.': (
+                index: 14,
+                cells: 1,
+            ),
+            '/': (
+                index: 15,
+                cells: 1,
+            ),
+            '0': (
+                index: 16,
+                cells: 1,
+            ),
+            '1': (
+                index: 17,
+                cells: 1,
+            ),
+            '2': (
+                index: 18,
+                cells: 1,
+            ),
+            '3': (
+                index: 19,
+                cells: 1,
+            ),
+            '4': (
+                index: 20,
+                cells: 1,
+            ),
+            '5': (
+                index: 21,
+                cells: 1,
+            ),
+            '6': (
+                index: 22,
+                cells: 1,
+            ),
+            '7': (
+                index: 23,
+                cells: 1,
+            ),
+            '8': (
+                index: 24,
+                cells: 1,
+            ),
+            '9': (
+                index: 25,
+                cells: 1,
+            ),
+            ':': (
+                index: 26,
+                cells: 1,
+            ),
+            ';': (
+                index: 27,
+                cells: 1,
+            ),
+            '<': (
+                index: 28,
+                cells: 1,
+            ),
+            '=': (
+                index: 29,
+                cells: 1,
+            ),
+            '>': (
+                index: 30,
+                cells: 1,
+            ),
+            '?': (
+                index: 31,
+                cells: 1,
+            ),
+            '@': (
+                index: 32,
+                cells: 1,
+            ),
+            'A': (
+                index: 33,
+                cells: 1,
+            ),
+            'B': (
+                index: 34,
+                cells: 1,
+            ),
+            'C': (
+                index: 35,
+                cells: 1,
+            ),
+            'D': (
+                index: 36,
+                cells: 1,
+            ),
+            'E': (
+                index: 37,
+                cells: 1,
+            ),
+            'F': (
+                index: 38,
+                cells: 1,
+            ),
+            'G': (
+                index: 39,
+                cells: 1,
+            ),
+            'H': (
+                index: 40,
+                cells: 1,
+            ),
+            'I': (
+                index: 41,
+                cells: 1,
+            ),
+            'J': (
+                index: 42,
+                cells: 1,
+            ),
+            'K': (
+                index: 43,
+                cells: 1,
+            ),
+            'L': (
+                index: 44,
+                cells: 1,
+            ),
+            'M': (
+                index: 45,
+                cells: 1,
+            ),
+            'N': (
+                index: 46,
+                cells: 1,
+            ),
+            'O': (
+                index: 47,
+                cells: 1,
+            ),
+            'P': (
+                index: 48,
+                cells: 1,
+            ),
+            'Q': (
+                index: 49,
+                cells: 1,
+            ),
+            'R': (
+                index: 50,
+                cells: 1,
+            ),
+            'S': (
+                index: 51,
+                cells: 1,
+            ),
+            'T': (
+                index: 52,
+                cells: 1,
+            ),
+            'U': (
+                index: 53,
+                cells: 1,
+            ),
+            'V': (
+                index: 54,
+                cells: 1,
+            ),
+            'W': (
+                index: 55,
+                cells: 1,
+            ),
+            'X': (
+                index: 56,
+                cells: 1,
+            ),
+            'Y': (
+                index: 57,
+                cells: 1,
+            ),
+            'Z': (
+                index: 58,
+                cells: 1,
+            ),
+            '[': (
+                index: 59,
+                cells: 1,
+            ),
+            '\\': (
+                index: 60,
+                cells: 1,
+            ),
+            ']': (
+                index: 61,
+                cells: 1,
+            ),
+            '^': (
+                index: 62,
+                cells: 1,
+            ),
+            '_': (
+                index: 63,
+                cells: 1,
+            ),
+            '`': (
+                index: 64,
+                cells: 1,
+            ),
+            'a': (
+                index: 65,
+                cells: 1,
+            ),
+            'b': (
+                index: 66,
+                cells: 1,
+            ),
+            'c': (
+                index: 67,
+                cells: 1,
+            ),
+            'd': (
+                index: 68,
+                cells: 1,
+            ),
+            'e': (
+                index: 69,
+                cells: 1,
+            ),
+            'f': (
+                index: 70,
+                cells: 1,
+            ),
+            'g': (
+                index: 71,
+                cells: 1,
+            ),
+            'h': (
+                index: 72,
+                cells: 1,
+            ),
+            'i': (
+                index: 73,
+                cells: 1,
+            ),
+            'j': (
+                index: 74,
+                cells: 1,
+            ),
+            'k': (
+                index: 75,
+                cells: 1,
+            ),
+            'l': (
+                index: 76,
+                cells: 1,
+            ),
+            'm': (
+                index: 77,
+                cells: 1,
+            ),
+            'n': (
+                index: 78,
+                cells: 1,
+            ),
+            'o': (
+                index: 79,
+                cells: 1,
+            ),
+            'p': (
+                index: 80,
+                cells: 1,
+            ),
+            'q': (
+                index: 81,
+                cells: 1,
+            ),
+            'r': (
+                index: 82,
+                cells: 1,
+            ),
+            's': (
+                index: 83,
+                cells: 1,
+            ),
+            't': (
+                index: 84,
+                cells: 1,
+            ),
+            'u': (
+                index: 85,
+                cells: 1,
+            ),
+            'v': (
+                index: 86,
+                cells: 1,
+            ),
+            'w': (
+                index: 87,
+                cells: 1,
+            ),
+            'x': (
+                index: 88,
+                cells: 1,
+            ),
+            'y': (
+                index: 89,
+                cells: 1,
+            ),
+            'z': (
+                index: 90,
+                cells: 1,
+            ),
+            '{': (
+                index: 91,
+                cells: 1,
+            ),
+            '|': (
+                index: 92,
+                cells: 1,
+            ),
+            '}': (
+                index: 93,
+                cells: 1,
+            ),
+            '~': (
+                index: 94,
+                cells: 1,
+            ),
+            'Ё': (
+                index: 511,
+                cells: 1,
+            ),
+            'Ђ': (
+                index: 512,
+                cells: 1,
+            ),
+            'Ѓ': (
+                index: 513,
+                cells: 1,
+            ),
+            'Є': (
+                index: 514,
+                cells: 1,
+            ),
+            'Ѕ': (
+                index: 515,
+                cells: 1,
+            ),
+            'І': (
+                index: 516,
+                cells: 1,
+            ),
+            'Ї': (
+                index: 517,
+                cells: 1,
+            ),
+            'Ј': (
+                index: 518,
+                cells: 1,
+            ),
+            'Љ': (
+                index: 519,
+                cells: 1,
+            ),
+            'Њ': (
+                index: 520,
+                cells: 1,
+            ),
+            'Ћ': (
+                index: 521,
+                cells: 1,
+            ),
+            'Ќ': (
+                index: 522,
+                cells: 1,
+            ),
+            'Ѝ': (
+                index: 523,
+                cells: 1,
+            ),
+            'Ў': (
+                index: 524,
+                cells: 1,
+            ),
+            'Џ': (
+                index: 525,
+                cells: 1,
+            ),
+            'А': (
+                index: 526,
+                cells: 1,
+            ),
+            'Б': (
+                index: 527,
+                cells: 1,
+            ),
+            'В': (
+                index: 528,
+                cells: 1,
+            ),
+            'Г': (
+                index: 529,
+                cells: 1,
+            ),
+            'Д': (
+                index: 530,
+                cells: 1,
+            ),
+            'Е': (
+                index: 531,
+                cells: 1,
+            ),
+            'Ж': (
+                index: 532,
+                cells: 1,
+            ),
+            'З': (
+                index: 533,
+                cells: 1,
+            ),
+            'И': (
+                index: 534,
+                cells: 1,
+            ),
+            'Й': (
+                index: 535,
+                cells: 1,
+            ),
+            'К': (
+                index: 536,
+                cells: 1,
+            ),
+            'Л': (
+                index: 537,
+                cells: 1,
+            ),
+            'М': (
+                index: 538,
+                cells: 1,
+            ),
+            'Н': (
+                index: 539,
+                cells: 1,
+            ),
+            'О': (
+                index: 540,
+                cells: 1,
+            ),
+            'П': (
+                index: 541,
+                cells: 1,
+            ),
+            'Р': (
+                index: 542,
+                cells: 1,
+            ),
+            'С': (
+                index: 543,
+                cells: 1,
+            ),
+            'Т': (
+                index: 544,
+                cells: 1,
+            ),
+            'У': (
+                index: 545,
+                cells: 1,
+            ),
+            'Ф': (
+                index: 546,
+                cells: 1,
+            ),
+            'Х': (
+                index: 547,
+                cells: 1,
+            ),
+            'Ц': (
+                index: 548,
+                cells: 1,
+            ),
+            'Ч': (
+                index: 549,
+                cells: 1,
+            ),
+            'Ш': (
+                index: 550,
+                cells: 1,
+            ),
+            'Щ': (
+                index: 551,
+                cells: 1,
+            ),
+            'Ъ': (
+                index: 552,
+                cells: 1,
+            ),
+            'Ы': (
+                index: 553,
+                cells: 1,
+            ),
+            'Ь': (
+                index: 554,
+                cells: 1,
+            ),
+            'Э': (
+                index: 555,
+                cells: 1,
+            ),
+            'Ю': (
+                index: 556,
+                cells: 1,
+            ),
+            'Я': (
+                index: 557,
+                cells: 1,
+            ),
+            'а': (
+                index: 558,
+                cells: 1,
+            ),
+            'б': (
+                index: 559,
+                cells: 1,
+            ),
+            'в': (
+                index: 560,
+                cells: 1,
+            ),
+            'г': (
+                index: 561,
+                cells: 1,
+            ),
+            'д': (
+                index: 562,
+                cells: 1,
+            ),
+            'е': (
+                index: 563,
+                cells: 1,
+            ),
+            'ж': (
+                index: 564,
+                cells: 1,
+            ),
+            'з': (
+                index: 565,
+                cells: 1,
+            ),
+            'и': (
+                index: 566,
+                cells: 1,
+            ),
+            'й': (
+                index: 567,
+                cells: 1,
+            ),
+            'к': (
+                index: 568,
+                cells: 1,
+            ),
+            'л': (
+                index: 569,
+                cells: 1,
+            ),
+            'м': (
+                index: 570,
+                cells: 1,
+            ),
+            'н': (
+                index: 571,
+                cells: 1,
+            ),
+            'о': (
+                index: 572,
+                cells: 1,
+            ),
+            'п': (
+                index: 573,
+                cells: 1,
+            ),
+            'р': (
+                index: 574,
+                cells: 1,
+            ),
+            'с': (
+                index: 575,
+                cells: 1,
+            ),
+            'т': (
+                index: 576,
+                cells: 1,
+            ),
+            'у': (
+                index: 577,
+                cells: 1,
+            ),
+            'ф': (
+                index: 578,
+                cells: 1,
+            ),
+            'х': (
+                index: 579,
+                cells: 1,
+            ),
+            'ц': (
+                index: 580,
+                cells: 1,
+            ),
+            'ч': (
+                index: 581,
+                cells: 1,
+            ),
+            'ш': (
+                index: 582,
+                cells: 1,
+            ),
+            'щ': (
+                index: 583,
+                cells: 1,
+            ),
+            'ъ': (
+                index: 584,
+                cells: 1,
+            ),
+            'ы': (
+                index: 585,
+                cells: 1,
+            ),
+            'ь': (
+                index: 586,
+                cells: 1,
+            ),
+            'э': (
+                index: 587,
+                cells: 1,
+            ),
+            'ю': (
+                index: 588,
+                cells: 1,
+            ),
+            'я': (
+                index: 589,
+                cells: 1,
+            ),
+            'ѐ': (
+                index: 590,
+                cells: 1,
+            ),
+            'ё': (
+                index: 591,
+                cells: 1,
+            ),
+            '─': (
+                index: 95,
+                cells: 1,
+            ),
+            '━': (
+                index: 96,
+                cells: 1,
+            ),
+            '│': (
+                index: 97,
+                cells: 1,
+            ),
+            '┃': (
+                index: 98,
+                cells: 1,
+            ),
+            '┄': (
+                index: 99,
+                cells: 1,
+            ),
+            '┅': (
+                index: 100,
+                cells: 1,
+            ),
+            '┆': (
+                index: 101,
+                cells: 1,
+            ),
+            '┇': (
+                index: 102,
+                cells: 1,
+            ),
+            '┈': (
+                index: 103,
+                cells: 1,
+            ),
+            '┉': (
+                index: 104,
+                cells: 1,
+            ),
+            '┊': (
+                index: 105,
+                cells: 1,
+            ),
+            '┋': (
+                index: 106,
+                cells: 1,
+            ),
+            '┌': (
+                index: 107,
+                cells: 1,
+            ),
+            '┍': (
+                index: 108,
+                cells: 1,
+            ),
+            '┎': (
+                index: 109,
+                cells: 1,
+            ),
+            '┏': (
+                index: 110,
+                cells: 1,
+            ),
+            '┐': (
+                index: 111,
+                cells: 1,
+            ),
+            '┑': (
+                index: 112,
+                cells: 1,
+            ),
+            '┒': (
+                index: 113,
+                cells: 1,
+            ),
+            '┓': (
+                index: 114,
+                cells: 1,
+            ),
+            '└': (
+                index: 115,
+                cells: 1,
+            ),
+            '┕': (
+                index: 116,
+                cells: 1,
+            ),
+            '┖': (
+                index: 117,
+                cells: 1,
+            ),
+            '┗': (
+                index: 118,
+                cells: 1,
+            ),
+            '┘': (
+                index: 119,
+                cells: 1,
+            ),
+            '┙': (
+                index: 120,
+                cells: 1,
+            ),
+            '┚': (
+                index: 121,
+                cells: 1,
+            ),
+            '┛': (
+                index: 122,
+                cells: 1,
+            ),
+            '├': (
+                index: 123,
+                cells: 1,
+            ),
+            '┝': (
+                index: 124,
+                cells: 1,
+            ),
+            '┞': (
+                index: 125,
+                cells: 1,
+            ),
+            '┟': (
+                index: 126,
+                cells: 1,
+            ),
+            '┠': (
+                index: 127,
+                cells: 1,
+            ),
+            '┡': (
+                index: 128,
+                cells: 1,
+            ),
+            '┢': (
+                index: 129,
+                cells: 1,
+            ),
+            '┣': (
+                index: 130,
+                cells: 1,
+            ),
+            '┤': (
+                index: 131,
+                cells: 1,
+            ),
+            '┥': (
+                index: 132,
+                cells: 1,
+            ),
+            '┦': (
+                index: 133,
+                cells: 1,
+            ),
+            '┧': (
+                index: 134,
+                cells: 1,
+            ),
+            '┨': (
+                index: 135,
+                cells: 1,
+            ),
+            '┩': (
+                index: 136,
+                cells: 1,
+            ),
+            '┪': (
+                index: 137,
+                cells: 1,
+            ),
+            '┫': (
+                index: 138,
+                cells: 1,
+            ),
+            '┬': (
+                index: 139,
+                cells: 1,
+            ),
+            '┭': (
+                index: 140,
+                cells: 1,
+            ),
+            '┮': (
+                index: 141,
+                cells: 1,
+            ),
+            '┯': (
+                index: 142,
+                cells: 1,
+            ),
+            '┰': (
+                index: 143,
+                cells: 1,
+            ),
+            '┱': (
+                index: 144,
+                cells: 1,
+            ),
+            '┲': (
+                index: 145,
+                cells: 1,
+            ),
+            '┳': (
+                index: 146,
+                cells: 1,
+            ),
+            '┴': (
+                index: 147,
+                cells: 1,
+            ),
+            '┵': (
+                index: 148,
+                cells: 1,
+            ),
+            '┶': (
+                index: 149,
+                cells: 1,
+            ),
+            '┷': (
+                index: 150,
+                cells: 1,
+            ),
+            '┸': (
+                index: 151,
+                cells: 1,
+            ),
+            '┹': (
+                index: 152,
+                cells: 1,
+            ),
+            '┺': (
+                index: 153,
+                cells: 1,
+            ),
+            '┻': (
+                index: 154,
+                cells: 1,
+            ),
+            '┼': (
+                index: 155,
+                cells: 1,
+            ),
+            '┽': (
+                index: 156,
+                cells: 1,
+            ),
+            '┾': (
+                index: 157,
+                cells: 1,
+            ),
+            '┿': (
+                index: 158,
+                cells: 1,
+            ),
+            '╀': (
+                index: 159,
+                cells: 1,
+            ),
+            '╁': (
+                index: 160,
+                cells: 1,
+            ),
+            '╂': (
+                index: 161,
+                cells: 1,
+            ),
+            '╃': (
+                index: 162,
+                cells: 1,
+            ),
+            '╄': (
+                index: 163,
+                cells: 1,
+            ),
+            '╅': (
+                index: 164,
+                cells: 1,
+            ),
+            '╆': (
+                index: 165,
+                cells: 1,
+            ),
+            '╇': (
+                index: 166,
+                cells: 1,
+            ),
+            '╈': (
+                index: 167,
+                cells: 1,
+            ),
+            '╉': (
+                index: 168,
+                cells: 1,
+            ),
+            '╊': (
+                index: 169,
+                cells: 1,
+            ),
+            '╋': (
+                index: 170,
+                cells: 1,
+            ),
+            '╌': (
+                index: 171,
+                cells: 1,
+            ),
+            '╍': (
+                index: 172,
+                cells: 1,
+            ),
+            '╎': (
+                index: 173,
+                cells: 1,
+            ),
+            '╏': (
+                index: 174,
+                cells: 1,
+            ),
+            '═': (
+                index: 175,
+                cells: 1,
+            ),
+            '║': (
+                index: 176,
+                cells: 1,
+            ),
+            '╒': (
+                index: 177,
+                cells: 1,
+            ),
+            '╓': (
+                index: 178,
+                cells: 1,
+            ),
+            '╔': (
+                index: 179,
+                cells: 1,
+            ),
+            '╕': (
+                index: 180,
+                cells: 1,
+            ),
+            '╖': (
+                index: 181,
+                cells: 1,
+            ),
+            '╗': (
+                index: 182,
+                cells: 1,
+            ),
+            '╘': (
+                index: 183,
+                cells: 1,
+            ),
+            '╙': (
+                index: 184,
+                cells: 1,
+            ),
+            '╚': (
+                index: 185,
+                cells: 1,
+            ),
+            '╛': (
+                index: 186,
+                cells: 1,
+            ),
+            '╜': (
+                index: 187,
+                cells: 1,
+            ),
+            '╝': (
+                index: 188,
+                cells: 1,
+            ),
+            '╞': (
+                index: 189,
+                cells: 1,
+            ),
+            '╟': (
+                index: 190,
+                cells: 1,
+            ),
+            '╠': (
+                index: 191,
+                cells: 1,
+            ),
+            '╡': (
+                index: 192,
+                cells: 1,
+            ),
+            '╢': (
+                index: 193,
+                cells: 1,
+            ),
+            '╣': (
+                index: 194,
+                cells: 1,
+            ),
+            '╤': (
+                index: 195,
+                cells: 1,
+            ),
+            '╥': (
+                index: 196,
+                cells: 1,
+            ),
+            '╦': (
+                index: 197,
+                cells: 1,
+            ),
+            '╧': (
+                index: 198,
+                cells: 1,
+            ),
+            '╨': (
+                index: 199,
+                cells: 1,
+            ),
+            '╩': (
+                index: 200,
+                cells: 1,
+            ),
+            '╪': (
+                index: 201,
+                cells: 1,
+            ),
+            '╫': (
+                index: 202,
+                cells: 1,
+            ),
+            '╬': (
+                index: 203,
+                cells: 1,
+            ),
+            '╭': (
+                index: 204,
+                cells: 1,
+            ),
+            '╮': (
+                index: 205,
+                cells: 1,
+            ),
+            '╯': (
+                index: 206,
+                cells: 1,
+            ),
+            '╰': (
+                index: 207,
+                cells: 1,
+            ),
+            '╱': (
+                index: 208,
+                cells: 1,
+            ),
+            '╲': (
+                index: 209,
+                cells: 1,
+            ),
+            '╳': (
+                index: 210,
+                cells: 1,
+            ),
+            '╴': (
+                index: 211,
+                cells: 1,
+            ),
+            '╵': (
+                index: 212,
+                cells: 1,
+            ),
+            '╶': (
+                index: 213,
+                cells: 1,
+            ),
+            '╷': (
+                index: 214,
+                cells: 1,
+            ),
+            '╸': (
+                index: 215,
+                cells: 1,
+            ),
+            '╹': (
+                index: 216,
+                cells: 1,
+            ),
+            '╺': (
+                index: 217,
+                cells: 1,
+            ),
+            '╻': (
+                index: 218,
+                cells: 1,
+            ),
+            '╼': (
+                index: 219,
+                cells: 1,
+            ),
+            '╽': (
+                index: 220,
+                cells: 1,
+            ),
+            '╾': (
+                index: 221,
+                cells: 1,
+            ),
+            '╿': (
+                index: 222,
+                cells: 1,
+            ),
+            '▀': (
+                index: 223,
+                cells: 1,
+            ),
+            '▁': (
+                index: 224,
+                cells: 1,
+            ),
+            '▂': (
+                index: 225,
+                cells: 1,
+            ),
+            '▃': (
+                index: 226,
+                cells: 1,
+            ),
+            '▄': (
+                index: 227,
+                cells: 1,
+            ),
+            '▅': (
+                index: 228,
+                cells: 1,
+            ),
+            '▆': (
+                index: 229,
+                cells: 1,
+            ),
+            '▇': (
+                index: 230,
+                cells: 1,
+            ),
+            '█': (
+                index: 231,
+                cells: 1,
+            ),
+            '▉': (
+                index: 232,
+                cells: 1,
+            ),
+            '▊': (
+                index: 233,
+                cells: 1,
+            ),
+            '▋': (
+                index: 234,
+                cells: 1,
+            ),
+            '▌': (
+                index: 235,
+                cells: 1,
+            ),
+            '▍': (
+                index: 236,
+                cells: 1,
+            ),
+            '▎': (
+                index: 237,
+                cells: 1,
+            ),
+            '▏': (
+                index: 238,
+                cells: 1,
+            ),
+            '▐': (
+                index: 239,
+                cells: 1,
+            ),
+            '░': (
+                index: 240,
+                cells: 1,
+            ),
+            '▒': (
+                index: 241,
+                cells: 1,
+            ),
+            '▓': (
+                index: 242,
+                cells: 1,
+            ),
+            '▔': (
+                index: 243,
+                cells: 1,
+            ),
+            '▕': (
+                index: 244,
+                cells: 1,
+            ),
+            '▖': (
+                index: 245,
+                cells: 1,
+            ),
+            '▗': (
+                index: 246,
+                cells: 1,
+            ),
+            '▘': (
+                index: 247,
+                cells: 1,
+            ),
+            '▙': (
+                index: 248,
+                cells: 1,
+            ),
+            '▚': (
+                index: 249,
+                cells: 1,
+            ),
+            '▛': (
+                index: 250,
+                cells: 1,
+            ),
+            '▜': (
+                index: 251,
+                cells: 1,
+            ),
+            '▝': (
+                index: 252,
+                cells: 1,
+            ),
+            '▞': (
+                index: 253,
+                cells: 1,
+            ),
+            '▟': (
+                index: 254,
+                cells: 1,
+            ),
+            '⠀': (
+                index: 255,
+                cells: 1,
+            ),
+            '⠁': (
+                index: 256,
+                cells: 1,
+            ),
+            '⠂': (
+                index: 257,
+                cells: 1,
+            ),
+            '⠃': (
+                index: 258,
+                cells: 1,
+            ),
+            '⠄': (
+                index: 259,
+                cells: 1,
+            ),
+            '⠅': (
+                index: 260,
+                cells: 1,
+            ),
+            '⠆': (
+                index: 261,
+                cells: 1,
+            ),
+            '⠇': (
+                index: 262,
+                cells: 1,
+            ),
+            '⠈': (
+                index: 263,
+                cells: 1,
+            ),
+            '⠉': (
+                index: 264,
+                cells: 1,
+            ),
+            '⠊': (
+                index: 265,
+                cells: 1,
+            ),
+            '⠋': (
+                index: 266,
+                cells: 1,
+            ),
+            '⠌': (
+                index: 267,
+                cells: 1,
+            ),
+            '⠍': (
+                index: 268,
+                cells: 1,
+            ),
+            '⠎': (
+                index: 269,
+                cells: 1,
+            ),
+            '⠏': (
+                index: 270,
+                cells: 1,
+            ),
+            '⠐': (
+                index: 271,
+                cells: 1,
+            ),
+            '⠑': (
+                index: 272,
+                cells: 1,
+            ),
+            '⠒': (
+                index: 273,
+                cells: 1,
+            ),
+            '⠓': (
+                index: 274,
+                cells: 1,
+            ),
+            '⠔': (
+                index: 275,
+                cells: 1,
+            ),
+            '⠕': (
+                index: 276,
+                cells: 1,
+            ),
+            '⠖': (
+                index: 277,
+                cells: 1,
+            ),
+            '⠗': (
+                index: 278,
+                cells: 1,
+            ),
+            '⠘': (
+                index: 279,
+                cells: 1,
+            ),
+            '⠙': (
+                index: 280,
+                cells: 1,
+            ),
+            '⠚': (
+                index: 281,
+                cells: 1,
+            ),
+            '⠛': (
+                index: 282,
+                cells: 1,
+            ),
+            '⠜': (
+                index: 283,
+                cells: 1,
+            ),
+            '⠝': (
+                index: 284,
+                cells: 1,
+            ),
+            '⠞': (
+                index: 285,
+                cells: 1,
+            ),
+            '⠟': (
+                index: 286,
+                cells: 1,
+            ),
+            '⠠': (
+                index: 287,
+                cells: 1,
+            ),
+            '⠡': (
+                index: 288,
+                cells: 1,
+            ),
+            '⠢': (
+                index: 289,
+                cells: 1,
+            ),
+            '⠣': (
+                index: 290,
+                cells: 1,
+            ),
+            '⠤': (
+                index: 291,
+                cells: 1,
+            ),
+            '⠥': (
+                index: 292,
+                cells: 1,
+            ),
+            '⠦': (
+                index: 293,
+                cells: 1,
+            ),
+            '⠧': (
+                index: 294,
+                cells: 1,
+            ),
+            '⠨': (
+                index: 295,
+                cells: 1,
+            ),
+            '⠩': (
+                index: 296,
+                cells: 1,
+            ),
+            '⠪': (
+                index: 297,
+                cells: 1,
+            ),
+            '⠫': (
+                index: 298,
+                cells: 1,
+            ),
+            '⠬': (
+                index: 299,
+                cells: 1,
+            ),
+            '⠭': (
+                index: 300,
+                cells: 1,
+            ),
+            '⠮': (
+                index: 301,
+                cells: 1,
+            ),
+            '⠯': (
+                index: 302,
+                cells: 1,
+            ),
+            '⠰': (
+                index: 303,
+                cells: 1,
+            ),
+            '⠱': (
+                index: 304,
+                cells: 1,
+            ),
+            '⠲': (
+                index: 305,
+                cells: 1,
+            ),
+            '⠳': (
+                index: 306,
+                cells: 1,
+            ),
+            '⠴': (
+                index: 307,
+                cells: 1,
+            ),
+            '⠵': (
+                index: 308,
+                cells: 1,
+            ),
+            '⠶': (
+                index: 309,
+                cells: 1,
+            ),
+            '⠷': (
+                index: 310,
+                cells: 1,
+            ),
+            '⠸': (
+                index: 311,
+                cells: 1,
+            ),
+            '⠹': (
+                index: 312,
+                cells: 1,
+            ),
+            '⠺': (
+                index: 313,
+                cells: 1,
+            ),
+            '⠻': (
+                index: 314,
+                cells: 1,
+            ),
+            '⠼': (
+                index: 315,
+                cells: 1,
+            ),
+            '⠽': (
+                index: 316,
+                cells: 1,
+            ),
+            '⠾': (
+                index: 317,
+                cells: 1,
+            ),
+            '⠿': (
+                index: 318,
+                cells: 1,
+            ),
+            '⡀': (
+                index: 319,
+                cells: 1,
+            ),
+            '⡁': (
+                index: 320,
+                cells: 1,
+            ),
+            '⡂': (
+                index: 321,
+                cells: 1,
+            ),
+            '⡃': (
+                index: 322,
+                cells: 1,
+            ),
+            '⡄': (
+                index: 323,
+                cells: 1,
+            ),
+            '⡅': (
+                index: 324,
+                cells: 1,
+            ),
+            '⡆': (
+                index: 325,
+                cells: 1,
+            ),
+            '⡇': (
+                index: 326,
+                cells: 1,
+            ),
+            '⡈': (
+                index: 327,
+                cells: 1,
+            ),
+            '⡉': (
+                index: 328,
+                cells: 1,
+            ),
+            '⡊': (
+                index: 329,
+                cells: 1,
+            ),
+            '⡋': (
+                index: 330,
+                cells: 1,
+            ),
+            '⡌': (
+                index: 331,
+                cells: 1,
+            ),
+            '⡍': (
+                index: 332,
+                cells: 1,
+            ),
+            '⡎': (
+                index: 333,
+                cells: 1,
+            ),
+            '⡏': (
+                index: 334,
+                cells: 1,
+            ),
+            '⡐': (
+                index: 335,
+                cells: 1,
+            ),
+            '⡑': (
+                index: 336,
+                cells: 1,
+            ),
+            '⡒': (
+                index: 337,
+                cells: 1,
+            ),
+            '⡓': (
+                index: 338,
+                cells: 1,
+            ),
+            '⡔': (
+                index: 339,
+                cells: 1,
+            ),
+            '⡕': (
+                index: 340,
+                cells: 1,
+            ),
+            '⡖': (
+                index: 341,
+                cells: 1,
+            ),
+            '⡗': (
+                index: 342,
+                cells: 1,
+            ),
+            '⡘': (
+                index: 343,
+                cells: 1,
+            ),
+            '⡙': (
+                index: 344,
+                cells: 1,
+            ),
+            '⡚': (
+                index: 345,
+                cells: 1,
+            ),
+            '⡛': (
+                index: 346,
+                cells: 1,
+            ),
+            '⡜': (
+                index: 347,
+                cells: 1,
+            ),
+            '⡝': (
+                index: 348,
+                cells: 1,
+            ),
+            '⡞': (
+                index: 349,
+                cells: 1,
+            ),
+            '⡟': (
+                index: 350,
+                cells: 1,
+            ),
+            '⡠': (
+                index: 351,
+                cells: 1,
+            ),
+            '⡡': (
+                index: 352,
+                cells: 1,
+            ),
+            '⡢': (
+                index: 353,
+                cells: 1,
+            ),
+            '⡣': (
+                index: 354,
+                cells: 1,
+            ),
+            '⡤': (
+                index: 355,
+                cells: 1,
+            ),
+            '⡥': (
+                index: 356,
+                cells: 1,
+            ),
+            '⡦': (
+                index: 357,
+                cells: 1,
+            ),
+            '⡧': (
+                index: 358,
+                cells: 1,
+            ),
+            '⡨': (
+                index: 359,
+                cells: 1,
+            ),
+            '⡩': (
+                index: 360,
+                cells: 1,
+            ),
+            '⡪': (
+                index: 361,
+                cells: 1,
+            ),
+            '⡫': (
+                index: 362,
+                cells: 1,
+            ),
+            '⡬': (
+                index: 363,
+                cells: 1,
+            ),
+            '⡭': (
+                index: 364,
+                cells: 1,
+            ),
+            '⡮': (
+                index: 365,
+                cells: 1,
+            ),
+            '⡯': (
+                index: 366,
+                cells: 1,
+            ),
+            '⡰': (
+                index: 367,
+                cells: 1,
+            ),
+            '⡱': (
+                index: 368,
+                cells: 1,
+            ),
+            '⡲': (
+                index: 369,
+                cells: 1,
+            ),
+            '⡳': (
+                index: 370,
+                cells: 1,
+            ),
+            '⡴': (
+                index: 371,
+                cells: 1,
+            ),
+            '⡵': (
+                index: 372,
+                cells: 1,
+            ),
+            '⡶': (
+                index: 373,
+                cells: 1,
+            ),
+            '⡷': (
+                index: 374,
+                cells: 1,
+            ),
+            '⡸': (
+                index: 375,
+                cells: 1,
+            ),
+            '⡹': (
+                index: 376,
+                cells: 1,
+            ),
+            '⡺': (
+                index: 377,
+                cells: 1,
+            ),
+            '⡻': (
+                index: 378,
+                cells: 1,
+            ),
+            '⡼': (
+                index: 379,
+                cells: 1,
+            ),
+            '⡽': (
+                index: 380,
+                cells: 1,
+            ),
+            '⡾': (
+                index: 381,
+                cells: 1,
+            ),
+            '⡿': (
+                index: 382,
+                cells: 1,
+            ),
+            '⢀': (
+                index: 383,
+                cells: 1,
+            ),
+            '⢁': (
+                index: 384,
+                cells: 1,
+            ),
+            '⢂': (
+                index: 385,
+                cells: 1,
+            ),
+            '⢃': (
+                index: 386,
+                cells: 1,
+            ),
+            '⢄': (
+                index: 387,
+                cells: 1,
+            ),
+            '⢅': (
+                index: 388,
+                cells: 1,
+            ),
+            '⢆': (
+                index: 389,
+                cells: 1,
+            ),
+            '⢇': (
+                index: 390,
+                cells: 1,
+            ),
+            '⢈': (
+                index: 391,
+                cells: 1,
+            ),
+            '⢉': (
+                index: 392,
+                cells: 1,
+            ),
+            '⢊': (
+                index: 393,
+                cells: 1,
+            ),
+            '⢋': (
+                index: 394,
+                cells: 1,
+            ),
+            '⢌': (
+                index: 395,
+                cells: 1,
+            ),
+            '⢍': (
+                index: 396,
+                cells: 1,
+            ),
+            '⢎': (
+                index: 397,
+                cells: 1,
+            ),
+            '⢏': (
+                index: 398,
+                cells: 1,
+            ),
+            '⢐': (
+                index: 399,
+                cells: 1,
+            ),
+            '⢑': (
+                index: 400,
+                cells: 1,
+            ),
+            '⢒': (
+                index: 401,
+                cells: 1,
+            ),
+            '⢓': (
+                index: 402,
+                cells: 1,
+            ),
+            '⢔': (
+                index: 403,
+                cells: 1,
+            ),
+            '⢕': (
+                index: 404,
+                cells: 1,
+            ),
+            '⢖': (
+                index: 405,
+                cells: 1,
+            ),
+            '⢗': (
+                index: 406,
+                cells: 1,
+            ),
+            '⢘': (
+                index: 407,
+                cells: 1,
+            ),
+            '⢙': (
+                index: 408,
+                cells: 1,
+            ),
+            '⢚': (
+                index: 409,
+                cells: 1,
+            ),
+            '⢛': (
+                index: 410,
+                cells: 1,
+            ),
+            '⢜': (
+                index: 411,
+                cells: 1,
+            ),
+            '⢝': (
+                index: 412,
+                cells: 1,
+            ),
+            '⢞': (
+                index: 413,
+                cells: 1,
+            ),
+            '⢟': (
+                index: 414,
+                cells: 1,
+            ),
+            '⢠': (
+                index: 415,
+                cells: 1,
+            ),
+            '⢡': (
+                index: 416,
+                cells: 1,
+            ),
+            '⢢': (
+                index: 417,
+                cells: 1,
+            ),
+            '⢣': (
+                index: 418,
+                cells: 1,
+            ),
+            '⢤': (
+                index: 419,
+                cells: 1,
+            ),
+            '⢥': (
+                index: 420,
+                cells: 1,
+            ),
+            '⢦': (
+                index: 421,
+                cells: 1,
+            ),
+            '⢧': (
+                index: 422,
+                cells: 1,
+            ),
+            '⢨': (
+                index: 423,
+                cells: 1,
+            ),
+            '⢩': (
+                index: 424,
+                cells: 1,
+            ),
+            '⢪': (
+                index: 425,
+                cells: 1,
+            ),
+            '⢫': (
+                index: 426,
+                cells: 1,
+            ),
+            '⢬': (
+                index: 427,
+                cells: 1,
+            ),
+            '⢭': (
+                index: 428,
+                cells: 1,
+            ),
+            '⢮': (
+                index: 429,
+                cells: 1,
+            ),
+            '⢯': (
+                index: 430,
+                cells: 1,
+            ),
+            '⢰': (
+                index: 431,
+                cells: 1,
+            ),
+            '⢱': (
+                index: 432,
+                cells: 1,
+            ),
+            '⢲': (
+                index: 433,
+                cells: 1,
+            ),
+            '⢳': (
+                index: 434,
+                cells: 1,
+            ),
+            '⢴': (
+                index: 435,
+                cells: 1,
+            ),
+            '⢵': (
+                index: 436,
+                cells: 1,
+            ),
+            '⢶': (
+                index: 437,
+                cells: 1,
+            ),
+            '⢷': (
+                index: 438,
+                cells: 1,
+            ),
+            '⢸': (
+                index: 439,
+                cells: 1,
+            ),
+            '⢹': (
+                index: 440,
+                cells: 1,
+            ),
+            '⢺': (
+                index: 441,
+                cells: 1,
+            ),
+            '⢻': (
+                index: 442,
+                cells: 1,
+            ),
+            '⢼': (
+                index: 443,
+                cells: 1,
+            ),
+            '⢽': (
+                index: 444,
+                cells: 1,
+            ),
+            '⢾': (
+                index: 445,
+                cells: 1,
+            ),
+            '⢿': (
+                index: 446,
+                cells: 1,
+            ),
+            '⣀': (
+                index: 447,
+                cells: 1,
+            ),
+            '⣁': (
+                index: 448,
+                cells: 1,
+            ),
+            '⣂': (
+                index: 449,
+                cells: 1,
+            ),
+            '⣃': (
+                index: 450,
+                cells: 1,
+            ),
+            '⣄': (
+                index: 451,
+                cells: 1,
+            ),
+            '⣅': (
+                index: 452,
+                cells: 1,
+            ),
+            '⣆': (
+                index: 453,
+                cells: 1,
+            ),
+            '⣇': (
+                index: 454,
+                cells: 1,
+            ),
+            '⣈': (
+                index: 455,
+                cells: 1,
+            ),
+            '⣉': (
+                index: 456,
+                cells: 1,
+            ),
+            '⣊': (
+                index: 457,
+                cells: 1,
+            ),
+            '⣋': (
+                index: 458,
+                cells: 1,
+            ),
+            '⣌': (
+                index: 459,
+                cells: 1,
+            ),
+            '⣍': (
+                index: 460,
+                cells: 1,
+            ),
+            '⣎': (
+                index: 461,
+                cells: 1,
+            ),
+            '⣏': (
+                index: 462,
+                cells: 1,
+            ),
+            '⣐': (
+                index: 463,
+                cells: 1,
+            ),
+            '⣑': (
+                index: 464,
+                cells: 1,
+            ),
+            '⣒': (
+                index: 465,
+                cells: 1,
+            ),
+            '⣓': (
+                index: 466,
+                cells: 1,
+            ),
+            '⣔': (
+                index: 467,
+                cells: 1,
+            ),
+            '⣕': (
+                index: 468,
+                cells: 1,
+            ),
+            '⣖': (
+                index: 469,
+                cells: 1,
+            ),
+            '⣗': (
+                index: 470,
+                cells: 1,
+            ),
+            '⣘': (
+                index: 471,
+                cells: 1,
+            ),
+            '⣙': (
+                index: 472,
+                cells: 1,
+            ),
+            '⣚': (
+                index: 473,
+                cells: 1,
+            ),
+            '⣛': (
+                index: 474,
+                cells: 1,
+            ),
+            '⣜': (
+                index: 475,
+                cells: 1,
+            ),
+            '⣝': (
+                index: 476,
+                cells: 1,
+            ),
+            '⣞': (
+                index: 477,
+                cells: 1,
+            ),
+            '⣟': (
+                index: 478,
+                cells: 1,
+            ),
+            '⣠': (
+                index: 479,
+                cells: 1,
+            ),
+            '⣡': (
+                index: 480,
+                cells: 1,
+            ),
+            '⣢': (
+                index: 481,
+                cells: 1,
+            ),
+            '⣣': (
+                index: 482,
+                cells: 1,
+            ),
+            '⣤': (
+                index: 483,
+                cells: 1,
+            ),
+            '⣥': (
+                index: 484,
+                cells: 1,
+            ),
+            '⣦': (
+                index: 485,
+                cells: 1,
+            ),
+            '⣧': (
+                index: 486,
+                cells: 1,
+            ),
+            '⣨': (
+                index: 487,
+                cells: 1,
+            ),
+            '⣩': (
+                index: 488,
+                cells: 1,
+            ),
+            '⣪': (
+                index: 489,
+                cells: 1,
+            ),
+            '⣫': (
+                index: 490,
+                cells: 1,
+            ),
+            '⣬': (
+                index: 491,
+                cells: 1,
+            ),
+            '⣭': (
+                index: 492,
+                cells: 1,
+            ),
+            '⣮': (
+                index: 493,
+                cells: 1,
+            ),
+            '⣯': (
+                index: 494,
+                cells: 1,
+            ),
+            '⣰': (
+                index: 495,
+                cells: 1,
+            ),
+            '⣱': (
+                index: 496,
+                cells: 1,
+            ),
+            '⣲': (
+                index: 497,
+                cells: 1,
+            ),
+            '⣳': (
+                index: 498,
+                cells: 1,
+            ),
+            '⣴': (
+                index: 499,
+                cells: 1,
+            ),
+            '⣵': (
+                index: 500,
+                cells: 1,
+            ),
+            '⣶': (
+                index: 501,
+                cells: 1,
+            ),
+            '⣷': (
+                index: 502,
+                cells: 1,
+            ),
+            '⣸': (
+                index: 503,
+                cells: 1,
+            ),
+            '⣹': (
+                index: 504,
+                cells: 1,
+            ),
+            '⣺': (
+                index: 505,
+                cells: 1,
+            ),
+            '⣻': (
+                index: 506,
+                cells: 1,
+            ),
+            '⣼': (
+                index: 507,
+                cells: 1,
+            ),
+            '⣽': (
+                index: 508,
+                cells: 1,
+            ),
+            '⣾': (
+                index: 509,
+                cells: 1,
+            ),
+            '⣿': (
+                index: 510,
+                cells: 1,
+            ),
+        },
+        fallback: Some('?'),
+    ),
+    image: "atlas_bold.png",
+    descriptors: "desc_bold.bin",
+    fallback_glyphs: 1,
+)

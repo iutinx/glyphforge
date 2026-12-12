@@ -1,5 +1,8 @@
 # Cargo build output
 /target
+# The spikes are workspaces of their own, and they build into their own
+# directories (docs/architecture.md 18).
+spikes/*/target/
 **/*.rs.bk
 
 # Project build outputs (architecture.md 13.10)
