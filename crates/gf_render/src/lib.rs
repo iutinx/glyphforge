@@ -26,6 +26,7 @@
 //! Must not: mutate sim state. Data flows one way — sim, then extract,
 //! then render.
 
+pub mod cell_fx;
 pub mod error;
 pub mod extract;
 pub mod gbuffer;
@@ -45,6 +46,7 @@ pub mod viewer;
 #[cfg(test)]
 mod device_tests;
 
+pub use cell_fx::{CellFxParams, CellFxPass, CellFxRecordCtx, CellFxUniforms};
 pub use error::RenderError;
 pub use extract::{
     ExtractCtx, ExtractedCamera, ExtractedLight, ExtractedSprite, ExtractedTileLayer, RenderWorld,

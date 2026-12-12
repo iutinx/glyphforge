@@ -3047,3 +3047,104 @@ fn half_f16_bits(v: f32) -> u16 {
         sign | (exp_u16 << 10) | mant
     }
 }
+
+#[test]
+fn cell_fx_wave_and_protected_immunity_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let grid = UVec2::new(8, 2);
+    let mut cells = vec![
+        gf_cellgrid::GpuCell {
+            glyph: 1,
+            fg: 0xffff_ffff,
+            bg: 0xff00_0000,
+            flags: 0,
+        };
+        16
+    ];
+    // Mark cell (3, 0) as non-default glyph and (0, 1) as PROTECTED.
+    cells[3].glyph = 42;
+    cells[8].glyph = 99;
+    cells[8].flags = gf_cellgrid::CellFlags::PROTECTED.bits();
+
+    let in_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cell_fx_test_in"),
+        size: 16 * 16,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&in_buf, 0, bytemuck::cast_slice(&cells));
+
+    let mut pass = crate::CellFxPass::new(&context).expect("cell_fx shader validates");
+
+    // 1) reduce_motion = true bypasses wave completely.
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let params = crate::CellFxParams {
+        wave_amp_cells: 2.0,
+        wave_freq: 1.0,
+        wave_speed: 0.0,
+        dissolve: 0.0,
+        seed: 1,
+    };
+    let reduced = gf_world::GraphicsSettings {
+        reduce_motion: true,
+        ..Default::default()
+    };
+    let passthrough = pass.record_or_passthrough(
+        queue,
+        &mut enc,
+        &crate::CellFxRecordCtx {
+            cells_in: &in_buf,
+            grid,
+            params: &params,
+            settings: &reduced,
+            time_secs: 0.0,
+            timer: None,
+            part: 0,
+        },
+    );
+    assert!(std::ptr::eq(passthrough, &raw const in_buf));
+
+    // 2) Active wave shifts row 1 (phase = 1.0 -> sin(1)*2 = 1.68 -> round = 2)
+    // while PROTECTED cell at (0, 1) stays glyph 99.
+    let active = gf_world::GraphicsSettings::default();
+    let _ = pass.record_or_passthrough(
+        queue,
+        &mut enc,
+        &crate::CellFxRecordCtx {
+            cells_in: &in_buf,
+            grid,
+            params: &params,
+            settings: &active,
+            time_secs: 0.0,
+            timer: None,
+            part: 0,
+        },
+    );
+    let out_buf = pass.output_buffer().expect("output buffer allocated");
+
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cell_fx_readback"),
+        size: 16 * 16,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    enc.copy_buffer_to_buffer(out_buf, 0, &readback, 0, 16 * 16);
+    queue.submit([enc.finish()]);
+
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let data = slice.get_mapped_range().expect("mapped range");
+    let out_cells: &[gf_cellgrid::GpuCell] = bytemuck::cast_slice(&data);
+    // Row 0 has phase = 0 -> dx = 0 -> (3, 0) keeps glyph 42.
+    assert_eq!(out_cells[3].glyph, 42);
+    // Row 1 cell (0, 1) is PROTECTED -> keeps glyph 99.
+    assert_eq!(out_cells[8].glyph, 99);
+    assert_eq!(out_cells[8].flags, gf_cellgrid::CellFlags::PROTECTED.bits());
+}
