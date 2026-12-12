@@ -870,21 +870,22 @@ Each glyph has a precomputed **descriptor** `GlyphDesc` (baked by `gf_fontbake`)
 Weights are per-material parameters (data):
 
 ```ron
-// assets/materials/water.glyphmat.ron  (sketch)
-GlyphMaterial(
+// assets/materials/water.glyphmat.ron  (v1 shape; see docs/formats/glyph_material.md)
+(
     version: 1,
     id: "water",
     mode: ShapeMatch,
-    candidates: ["o", "O", "0", "|", "'", ".", "~", ":", "*", "✦"],
-    ramp: [" ", ".", ":", "~", "o", "O", "@"],
-    edge_glyphs: ["|", "/", "-", "\\"],
-    color: ColorRule(
+    ramp: " .:~oO@",
+    edge_glyphs: "|/-\\",
+    candidates: "oO0|'.~:*✦",
+    edge_overlay: true,
+    color: (
         fg: FromScene(boost: 1.1, saturate: 1.0),
         bg: Darken(0.15),
+        palette: None,
     ),
     glow: 0.4,
-    animation: Some(Shimmer(speed: 2.0, amount: 0.15)),
-    weights: Weights(mean: 1.0, shape: 0.6, edge: 0.8),
+    weights: (mean: 1.0, shape: 0.6, edge: 0.8),
 )
 ```
 
@@ -1057,7 +1058,7 @@ Theme(
 | Sprite sheet + animation | RON + PNG | blob | `gf_world`/`gf_render` |
 | Glyph set | RON | blob | `gf_cellgrid` |
 | Font atlas + glyph desc | produced by `gf_fontbake` | blob | `gf_cellgrid` |
-| Glyph material | RON | blob | `gf_render` |
+| Glyph material | RON | blob | `gf_cellgrid` (ADR 0004) |
 | Scene | RON | blob | `gf_world` |
 | Prefab | RON | blob | `gf_world` |
 | UI theme | RON | blob | `gf_ui` |

@@ -50,8 +50,9 @@ pub fn write_image(path: &Path, size_px: UVec2, image: &[u8]) -> Result<(), Bake
 /// Returns an error when the file cannot be written, or when the atlas
 /// cannot be written as RON.
 pub fn write_atlas_file(path: &Path, file: &AtlasFile) -> Result<(), BakeError> {
-    let text = ron::ser::to_string_pretty(file, ron::ser::PrettyConfig::default())
-        .map_err(|source| BakeError::Format { source })?;
+    let config = ron::ser::PrettyConfig::new().new_line("\n");
+    let text =
+        ron::ser::to_string_pretty(file, config).map_err(|source| BakeError::Format { source })?;
     std::fs::write(path, text).map_err(|source| BakeError::Write {
         path: path.to_path_buf(),
         source,

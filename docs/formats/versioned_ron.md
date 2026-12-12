@@ -70,3 +70,8 @@ The step is a pure function, so it is tested with a sample file of the
 version it reads. The samples live in `tests/data/` of the crate that owns
 the format, one file per version, and a test holds each of them to the step
 that reads it.
+
+## Format pages
+
+- [Glyph set files (`*.glyphset.ron`)](glyph_set.md)
+- [Glyph material files (`*.glyphmat.ron`)](glyph_material.md)

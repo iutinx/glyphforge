@@ -1,0 +1,11 @@
+(
+    version: 1,
+    fallback: Some('?'),
+    entries: [
+        Range(name: "ascii", start: ' ', end: '~'),
+        Range(name: "box drawing", start: '\u{2500}', end: '\u{257f}'),
+        Range(name: "block elements", start: '\u{2580}', end: '\u{259f}'),
+        Range(name: "braille", start: '\u{2800}', end: '\u{28ff}'),
+        Range(name: "cyrillic", start: '\u{0401}', end: '\u{0451}'),
+    ],
+)

@@ -26,6 +26,7 @@ pub mod color;
 pub mod desc;
 pub mod glyph_set;
 pub mod layer;
+pub mod material;
 pub mod raster;
 pub mod snapshot;
 pub mod tables;
@@ -35,8 +36,15 @@ pub use buffer::CellBuffer;
 pub use cell::{CELL_FIELDS, Cell, CellFlags, GpuCell};
 pub use color::Rgba8;
 pub use desc::GlyphDesc;
-pub use glyph_set::{CodePointRange, GlyphRamp, GlyphSet, GlyphSetId, GlyphTag};
+pub use glyph_set::{
+    CodePointRange, GLYPH_SET_FILE_VERSION, GlyphRamp, GlyphSet, GlyphSetEntry, GlyphSetFile,
+    GlyphSetId, GlyphSetLoader, GlyphTag,
+};
 pub use layer::{CellLayerDesc, GridSizing, LayerBlend, LayerFxMask, grid_dimensions, grid_origin};
+pub use material::{
+    BgRule, ColorRule, FgRule, GLYPH_MATERIAL_FILE_VERSION, GlyphMaterialAsset, GlyphMaterialFile,
+    GlyphMaterialLoader, GlyphMode, MaterialWarning, ResolvedGlyphMaterial, Weights,
+};
 pub use raster::{GlyphCoverage, RgbaImage, rasterize};
 pub use snapshot::{to_colour_text, to_text};
 pub use tables::{BoxStyle, box_style, is_block_element, is_box_drawing};
