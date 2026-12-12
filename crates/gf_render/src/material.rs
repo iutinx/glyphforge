@@ -64,6 +64,8 @@ pub struct GpuMaterial {
     pub bg_param: [f32; 4],
     /// Mode C weights: `[mean, shape, edge, 0.0]`.
     pub weights: [f32; 4],
+    /// Material animation & temporal stability: `[shimmer_speed, shimmer_amplitude, stability, 0.0]`.
+    pub animation: [f32; 4],
 }
 
 impl Default for GpuMaterial {
@@ -100,6 +102,7 @@ impl MaterialRegistry {
             },
             glow: 0.0,
             weights: Weights::default(),
+            animation: gf_cellgrid::MaterialAnimation::default(),
         };
         let mut id_to_slot = BTreeMap::new();
         id_to_slot.insert(placeholder.id.clone(), PLACEHOLDER_MATERIAL_ID);
@@ -247,6 +250,12 @@ fn pack_material(mat: &ResolvedGlyphMaterial, warnings: &mut Vec<(String, String
 
     gpu.glow = mat.glow;
     gpu.weights = [mat.weights.mean, mat.weights.shape, mat.weights.edge, 0.0];
+    gpu.animation = [
+        mat.animation.shimmer_speed,
+        mat.animation.shimmer_amplitude,
+        mat.animation.stability,
+        0.0,
+    ];
     gpu
 }
 
@@ -332,7 +341,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(GpuMaterial, fg_param), 448);
         assert_eq!(std::mem::offset_of!(GpuMaterial, bg_param), 464);
         assert_eq!(std::mem::offset_of!(GpuMaterial, weights), 480);
-        assert_eq!(size_of::<GpuMaterial>(), 496);
+        assert_eq!(size_of::<GpuMaterial>(), 512);
     }
 
     #[test]
@@ -348,6 +357,7 @@ mod tests {
             color: ColorRule::default(),
             glow: 0.0,
             weights: Weights::default(),
+            animation: gf_cellgrid::MaterialAnimation::default(),
         };
         let slot = reg.register(stone);
         assert_eq!(slot, 1);
@@ -370,6 +380,7 @@ mod tests {
             color: ColorRule::default(),
             glow: 0.0,
             weights: Weights::default(),
+            animation: gf_cellgrid::MaterialAnimation::default(),
         };
         reg.register(huge);
         let table = reg.to_gpu_table();

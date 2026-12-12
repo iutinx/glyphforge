@@ -28,6 +28,7 @@ pub mod glyph_set;
 pub mod glyphize;
 pub mod layer;
 pub mod material;
+pub mod palette;
 pub mod raster;
 pub mod snapshot;
 pub mod tables;
@@ -48,7 +49,12 @@ pub use glyphize::{
 pub use layer::{CellLayerDesc, GridSizing, LayerBlend, LayerFxMask, grid_dimensions, grid_origin};
 pub use material::{
     BgRule, ColorRule, FgRule, GLYPH_MATERIAL_FILE_VERSION, GlyphMaterialAsset, GlyphMaterialFile,
-    GlyphMaterialLoader, GlyphMode, MaterialWarning, ResolvedGlyphMaterial, Weights,
+    GlyphMaterialLoader, GlyphMode, MaterialAnimation, MaterialWarning, ResolvedGlyphMaterial,
+    Weights,
+};
+pub use palette::{
+    MAX_PALETTE_COLORS, PALETTE_FILE_VERSION, PaletteAsset, PaletteFile, PaletteLoader,
+    quantize_linear,
 };
 pub use raster::{GlyphCoverage, RgbaImage, rasterize};
 pub use snapshot::{to_colour_text, to_text};

@@ -1919,6 +1919,7 @@ fn glyphize_mode_a_and_placeholder_on_gpu() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     let mat_table = crate::MaterialTable::new(device);
     mat_table.upload(queue, &mut reg);
@@ -2085,6 +2086,7 @@ fn glyphize_mode_b_and_edge_overlay_on_gpu() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     mat_table.upload(queue, &mut reg);
 
@@ -2135,6 +2137,7 @@ fn glyphize_mode_b_and_edge_overlay_on_gpu() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     mat_table.upload(queue, &mut reg_b);
 
@@ -2261,6 +2264,7 @@ fn glyphize_mode_c_shape_match_and_tie_break_on_gpu() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     let mat_table = crate::MaterialTable::new(device);
     mat_table.upload(queue, &mut reg);
@@ -2401,6 +2405,7 @@ fn glyphize_color_rules_and_emissive_on_gpu() {
         },
         glow: 0.2,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     let mat_table = crate::MaterialTable::new(device);
     mat_table.upload(queue, &mut reg);
@@ -2527,6 +2532,7 @@ fn glyphize_temporal_stability_and_static_frame_on_gpu() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     let mat_table = crate::MaterialTable::new(device);
     mat_table.upload(queue, &mut reg);
@@ -2674,6 +2680,7 @@ fn glyphize_cpu_gpu_parity() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     reg.register(gf_cellgrid::ResolvedGlyphMaterial {
         id: "m2_edge".to_owned(),
@@ -2685,6 +2692,7 @@ fn glyphize_cpu_gpu_parity() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     reg.register(gf_cellgrid::ResolvedGlyphMaterial {
         id: "m3_shape".to_owned(),
@@ -2696,6 +2704,7 @@ fn glyphize_cpu_gpu_parity() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     reg.register(gf_cellgrid::ResolvedGlyphMaterial {
         id: "m4_glow".to_owned(),
@@ -2711,6 +2720,7 @@ fn glyphize_cpu_gpu_parity() {
         },
         glow: 0.2,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
 
     let settings = gf_cellgrid::GlyphizeSettings {
@@ -2892,6 +2902,7 @@ fn glyphize_ten_frame_static_flicker_free() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     let mat_table = crate::MaterialTable::new(device);
     mat_table.upload(queue, &mut reg);
@@ -2971,6 +2982,7 @@ fn glyphize_perf_30k_cells() {
         color: gf_cellgrid::ColorRule::default(),
         glow: 0.0,
         weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation::default(),
     });
     let mat_table = crate::MaterialTable::new(device);
     mat_table.upload(queue, &mut reg);
@@ -3459,9 +3471,7 @@ fn ui_layer_unaffected_by_glow_and_crt_on_gpu() {
                 },
             )
             .expect("post_final");
-        let ui_pipe = present_pass
-            .blended_pipeline(format)
-            .expect("ui pipeline");
+        let ui_pipe = present_pass.blended_pipeline(format).expect("ui pipeline");
         ui_layer.draw_over(ui_pipe, &mut enc, out.view(), None);
         queue.submit([enc.finish()]);
         out.read(&context).expect("readback")
@@ -3500,4 +3510,201 @@ fn ui_layer_unaffected_by_glow_and_crt_on_gpu() {
         &img_on[world_idx..world_idx + 4],
         "world pixels must reflect glow + CRT"
     );
+}
+
+#[test]
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+fn glyphize_palette_and_shimmer_cpu_gpu_parity() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [8_u32, 8_u32];
+    let cols = 4_u32;
+    let rows = 2_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+
+    let mut lit_cpu = vec![[0.0_f32; 4]; (size.x * size.y) as usize];
+    let mut depth_cpu = vec![1.0_f32; (size.x * size.y) as usize];
+    let mut mat_cpu = vec![1_u16; (size.x * size.y) as usize];
+    for y in 0..size.y {
+        for x in 0..size.x {
+            let idx = (y * size.x + x) as usize;
+            let t = (x as f32) / (size.x as f32);
+            lit_cpu[idx] = [0.2 + 0.6 * t, 0.3, 0.8 - 0.5 * t, 1.0];
+            depth_cpu[idx] = 2.0;
+            mat_cpu[idx] = 1;
+        }
+    }
+
+    let mut reg = crate::MaterialRegistry::new(0);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "shimmer_water".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![1, 2, 3, 4, 5],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+        animation: gf_cellgrid::MaterialAnimation {
+            shimmer_speed: 4.0,
+            shimmer_amplitude: 0.25,
+            stability: 0.0,
+        },
+    });
+
+    let mut palette_colors = [gf_cellgrid::Rgba8::BLACK; 32];
+    palette_colors[0] = gf_cellgrid::Rgba8::new(16, 32, 64, 255);
+    palette_colors[1] = gf_cellgrid::Rgba8::new(64, 192, 240, 255);
+    palette_colors[2] = gf_cellgrid::Rgba8::new(240, 240, 255, 255);
+
+    let settings = gf_cellgrid::GlyphizeSettings {
+        reset_history: true,
+        time_secs: 1.25,
+        palette_colors,
+        palette_len: 3,
+        ..gf_cellgrid::GlyphizeSettings::default()
+    };
+
+    let cpu_buf = gf_cellgrid::reference_glyphize(
+        &gf_cellgrid::GlyphizeInputs {
+            width: size.x,
+            height: size.y,
+            cell_px,
+            lit: &lit_cpu,
+            depth: &depth_cpu,
+            material: &mat_cpu,
+            emissive: &[],
+            materials: reg.as_slice(),
+            placeholder_glyph: 0,
+            descriptors: &[],
+            prev_cells: None,
+            prev_history: None,
+        },
+        &settings,
+    );
+
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader");
+    let world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+
+    let lit_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("parity_lit"),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: crate::LIT_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let lit_f16: Vec<u16> = lit_cpu.iter().flat_map(|c| c.map(half_f16_bits)).collect();
+    queue.write_texture(
+        lit_tex.as_image_copy(),
+        bytemuck::cast_slice(&lit_f16),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let gbuffer = GBuffer::new(device, size);
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Depth).as_image_copy(),
+        bytemuck::cast_slice(&depth_cpu),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 4),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&mat_cpu),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let uniforms = crate::GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        size.x,
+        size.y,
+        cell_px,
+        u32::try_from(reg.len()).unwrap_or(1),
+    );
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pass.record(
+        queue,
+        &mut enc,
+        &crate::GlyphizeRecordCtx {
+            lit_view: &lit_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: gbuffer.view(GBufferTarget::Emissive),
+            material_table: mat_table.buffer(),
+            descriptors: None,
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("m5g_parity_readback"),
+        size: u64::from(cols * rows) * 16,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    enc.copy_buffer_to_buffer(
+        world_cells.current(),
+        0,
+        &readback,
+        0,
+        u64::from(cols * rows) * 16,
+    );
+    queue.submit([enc.finish()]);
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let mapped = slice.get_mapped_range().expect("mapped");
+    let gpu_cells: &[gf_cellgrid::GpuCell] = bytemuck::cast_slice(&mapped);
+
+    let cpu_gpu_cells: &[gf_cellgrid::GpuCell] = bytemuck::cast_slice(cpu_buf.as_bytes());
+    assert_eq!(gpu_cells.len(), cpu_gpu_cells.len());
+    for (i, (g, c)) in gpu_cells.iter().zip(cpu_gpu_cells.iter()).enumerate() {
+        assert_eq!(g.glyph, c.glyph, "glyph mismatch at cell {i}");
+        assert_eq!(g.fg, c.fg, "palette fg mismatch at cell {i}");
+        assert_eq!(g.bg, c.bg, "palette bg mismatch at cell {i}");
+    }
 }

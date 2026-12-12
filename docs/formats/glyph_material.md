@@ -22,7 +22,7 @@ each character into an atlas index via `GlyphTable`:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `version` | `u32` | yes | Format version (`1`). |
+| `version` | `u32` | yes | Format version (`2`; `1` is migrated automatically). |
 | `id` | `String` | yes | Unique material identifier (e.g. `"water"`, `"stone"`). |
 | `mode` | `GlyphMode` | yes | `Ramp` (Mode A), `EdgeRamp` (Mode B), or `ShapeMatch` (Mode C). |
 | `ramp` | `String` | yes | Ordered ramp of glyphs, darkest first. |
@@ -32,11 +32,11 @@ each character into an atlas index via `GlyphTable`:
 | `color` | `ColorRule` | no | Foreground rule (`FromScene(boost, saturate)` or `Flat(Rgba8)`), background rule (`Darken(f32)`, `Flat(Rgba8)` or `Transparent`), and `palette: Option<String>`. |
 | `glow` | `f32` | no | Emissive glow strength (`0.0`..`1.0`). |
 | `weights` | `Weights` | no | Mode C squared-error weights `(mean, shape, edge)`. |
+| `animation` | `MaterialAnimation` | no | `(shimmer_speed, shimmer_amplitude, stability)` for animated materials (v2+). |
 
-### Seams and deferred fields
+### Seams
 
-- `color.palette` is a seam for palette quantisation and must remain `None` in M4.
-- `animation` (such as water shimmer) is deferred to M5 and is absent from version 1.
+- `color.palette` is supported via `PaletteFile` (`docs/formats/palette.md`) and global `GraphicsSettings.palette_quant`.
 
 ## Example
 
@@ -61,4 +61,5 @@ each character into an atlas index via `GlyphTable`:
 
 ## Changelog
 
-- **Version 1:** initial format (`version`, `id`, `mode`, `ramp`, `edge_glyphs`, `candidates`, `edge_overlay`, `color`, `glow`, `weights`). Migration chain is empty.
+- **Version 1:** initial format (`version`, `id`, `mode`, `ramp`, `edge_glyphs`, `candidates`, `edge_overlay`, `color`, `glow`, `weights`).
+- **Version 2 (M5g):** added optional `animation: MaterialAnimation` (`shimmer_speed`, `shimmer_amplitude`, `stability`) with `v1 -> v2` migration.

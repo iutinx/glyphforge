@@ -19,7 +19,7 @@ use crate::atlas::GlyphTable;
 use crate::color::Rgba8;
 
 /// The version of the glyph material file format.
-pub const GLYPH_MATERIAL_FILE_VERSION: u32 = 1;
+pub const GLYPH_MATERIAL_FILE_VERSION: u32 = 2;
 
 /// Which algorithm selects a cell's glyph for a material
 /// (docs/architecture.md 9.3).
@@ -111,6 +111,28 @@ impl Default for Weights {
     }
 }
 
+/// Per-material animation and temporal stability settings (added in v2).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaterialAnimation {
+    /// Temporal shimmer frequency in radians/sec (`0.0` = static).
+    pub shimmer_speed: f32,
+    /// Luma perturbation amplitude before glyph selection (`0.0` = none).
+    pub shimmer_amplitude: f32,
+    /// Temporal stability multiplier on hysteresis (`1.0` = steady, `0.0` = free boil).
+    pub stability: f32,
+}
+
+impl Default for MaterialAnimation {
+    fn default() -> Self {
+        Self {
+            shimmer_speed: 0.0,
+            shimmer_amplitude: 0.0,
+            stability: 1.0,
+        }
+    }
+}
+
 /// A glyph material as it is written to disk.
 ///
 /// The file starts with `version: 1` (`docs/formats/glyph_material.md`).
@@ -145,6 +167,9 @@ pub struct GlyphMaterialFile {
     /// Weights for Mode C shape matching.
     #[serde(default)]
     pub weights: Weights,
+    /// Per-material shimmer animation and temporal stability (v2+).
+    #[serde(default)]
+    pub animation: MaterialAnimation,
 }
 
 impl Default for GlyphMaterialFile {
@@ -160,6 +185,7 @@ impl Default for GlyphMaterialFile {
             color: ColorRule::default(),
             glow: 0.0,
             weights: Weights::default(),
+            animation: MaterialAnimation::default(),
         }
     }
 }
@@ -216,6 +242,8 @@ pub struct ResolvedGlyphMaterial {
     pub glow: f32,
     /// Shape-matching weights.
     pub weights: Weights,
+    /// Per-material shimmer animation and temporal stability.
+    pub animation: MaterialAnimation,
 }
 
 impl GlyphMaterialAsset {
@@ -255,6 +283,7 @@ impl GlyphMaterialAsset {
             color: self.file.color.clone(),
             glow: self.file.glow,
             weights: self.file.weights,
+            animation: self.file.animation,
         };
         (resolved, warnings)
     }
@@ -292,11 +321,23 @@ fn resolve_list(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GlyphMaterialLoader;
 
+fn migrate_v1_to_v2(bytes: &[u8]) -> Result<Vec<u8>, AssetError> {
+    let text = std::str::from_utf8(bytes).map_err(|error| AssetError::Parse {
+        path: std::path::PathBuf::from("material_v1.ron"),
+        message: error.to_string(),
+    })?;
+    let migrated = text.replacen("version: 1", "version: 2", 1);
+    Ok(migrated.into_bytes())
+}
+
 impl GlyphMaterialLoader {
-    /// The migration chain for glyph material files (empty at version 1).
+    /// The migration chain for glyph material files (`v1 -> v2`).
     #[must_use]
     pub const fn migrations() -> &'static [gf_assets::Migration] {
-        &[]
+        &[gf_assets::Migration {
+            from: 1,
+            migrate: migrate_v1_to_v2,
+        }]
     }
 }
 
@@ -403,8 +444,18 @@ mod tests {
     }
 
     #[test]
-    fn migration_chain_is_empty_at_version_one() {
-        assert!(GlyphMaterialLoader::migrations().is_empty());
+    fn migration_chain_upgrades_v1_to_v2() {
+        assert_eq!(GlyphMaterialLoader::migrations().len(), 1);
+        let migrated: GlyphMaterialFile = read_versioned(
+            sample_v1_bytes(),
+            Path::new("material_v1.ron"),
+            GlyphMaterialLoader::migrations(),
+            true,
+            &["id", "mode", "ramp"],
+        )
+        .expect("v1 sample migrates cleanly to v2");
+        assert_eq!(migrated.version, 2);
+        assert_eq!(migrated.animation, MaterialAnimation::default());
     }
 
     #[test]
