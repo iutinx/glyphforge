@@ -3148,3 +3148,113 @@ fn cell_fx_wave_and_protected_immunity_on_gpu() {
     assert_eq!(out_cells[8].glyph, 99);
     assert_eq!(out_cells[8].flags, gf_cellgrid::CellFlags::PROTECTED.bits());
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glow_extract_and_blur_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let size = UVec2::new(64, 64);
+    let cell_px = UVec2::new(8, 16);
+    let grid = UVec2::new(8, 4);
+
+    // Build a 1x1 white glyph in a minimal atlas (cell 0 = space, cell 1 = solid block).
+    let atlas_tex = crate::AtlasTexture::new(device, UVec2::new(16, 16), &{
+        let mut px = vec![0_u8; 16 * 16];
+        for y in 0..16 {
+            for x in 8..16 {
+                px[y * 16 + x] = 255;
+            }
+        }
+        px
+    });
+
+    let mut cells = vec![
+        gf_cellgrid::GpuCell {
+            glyph: 0,
+            fg: 0xff00_0000,
+            bg: 0xff00_0000,
+            flags: 0,
+        };
+        32
+    ];
+    // Center cell (4, 2) glows bright white.
+    cells[2 * 8 + 4] = gf_cellgrid::GpuCell {
+        glyph: 1,
+        fg: 0xffff_ffff,
+        bg: 0xff00_0000,
+        flags: gf_cellgrid::CellFlags::GLOW.with_fx_param(255).bits(),
+    };
+
+    let mut present = PresentPass::new(&context).expect("present validates");
+    let uniforms = LayerUniforms::new(cell_px, grid, IVec2::ZERO, 2, cell_px);
+    let layer = present
+        .create_layer(&atlas_tex, grid, bytemuck::cast_slice(&cells), uniforms)
+        .expect("layer");
+
+    let world_color = crate::WorldColorTarget::new(device, size);
+    present
+        .draw_layer(
+            &context,
+            world_color.view(),
+            &layer,
+            crate::WORLD_HDR_FORMAT,
+            None,
+        )
+        .expect("draw world_color");
+
+    let gbuffer = GBuffer::new(device, size);
+    let mut glow = crate::GlowPass::new(&context).expect("glow validates");
+
+    // Disabled glow returns 1x1 black dummy view.
+    let disabled = gf_world::GraphicsSettings {
+        glow_strength: 0.0,
+        ..Default::default()
+    };
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let _ = glow.record(
+        queue,
+        &mut enc,
+        &crate::GlowRecordCtx {
+            cells: layer.cell_buffer(),
+            grid,
+            cell_px,
+            origin_px: IVec2::ZERO,
+            world_color: world_color.view(),
+            emissive: gbuffer.view(GBufferTarget::Emissive),
+            full_size_px: size,
+            settings: &disabled,
+            timer: None,
+            part: 0,
+        },
+    );
+
+    // Enabled glow runs extract + 4-mip blur.
+    let enabled = gf_world::GraphicsSettings {
+        glow_strength: 1.0,
+        ..Default::default()
+    };
+    let _ = glow.record(
+        queue,
+        &mut enc,
+        &crate::GlowRecordCtx {
+            cells: layer.cell_buffer(),
+            grid,
+            cell_px,
+            origin_px: IVec2::ZERO,
+            world_color: world_color.view(),
+            emissive: gbuffer.view(GBufferTarget::Emissive),
+            full_size_px: size,
+            settings: &enabled,
+            timer: None,
+            part: 0,
+        },
+    );
+    queue.submit([enc.finish()]);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+}

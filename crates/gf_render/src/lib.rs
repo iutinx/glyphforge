@@ -30,6 +30,7 @@ pub mod cell_fx;
 pub mod error;
 pub mod extract;
 pub mod gbuffer;
+pub mod glow;
 pub mod glyphize;
 pub mod lighting;
 pub mod material;
@@ -53,6 +54,7 @@ pub use extract::{
     extract,
 };
 pub use gbuffer::{GBuffer, GBufferTarget};
+pub use glow::{GlowPass, GlowRecordCtx, WORLD_HDR_FORMAT, WorldColorTarget};
 pub use glyphize::{GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, WorldCellBuffers};
 pub use lighting::{
     FrameLights, GpuLight, LIT_FORMAT, LightingPass, LightingUniforms, LitTarget, MAX_LIGHTS,
