@@ -508,9 +508,9 @@ mod tests {
 
         let disk_ron =
             std::fs::read(dir.join("glyphs_regular.ron")).expect("the baked RON is on disk");
+        let config = ron::ser::PrettyConfig::new().new_line("\n");
         let expected_ron =
-            ron::ser::to_string_pretty(&baked.file, ron::ser::PrettyConfig::default())
-                .expect("the baked file serialises");
+            ron::ser::to_string_pretty(&baked.file, config).expect("the baked file serialises");
         assert_eq!(
             expected_ron.as_bytes(),
             disk_ron.as_slice(),

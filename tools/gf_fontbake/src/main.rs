@@ -128,8 +128,8 @@ fn run() -> anyhow::Result<()> {
 
             if options.check {
                 check_image(&image_path, baked.file.atlas.size_px, &baked.image)?;
-                let text =
-                    ron::ser::to_string_pretty(&baked.file, ron::ser::PrettyConfig::default())?;
+                let config = ron::ser::PrettyConfig::new().new_line("\n");
+                let text = ron::ser::to_string_pretty(&baked.file, config)?;
                 check_file(&atlas_path, text.as_bytes())?;
                 check_file(
                     &descriptor_path,
