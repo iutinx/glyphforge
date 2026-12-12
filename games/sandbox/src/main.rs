@@ -360,14 +360,14 @@ mod tests {
             SandboxOptions::parse(["--view", "shiny"].into_iter().map(ToString::to_string));
         assert!(options.is_err(), "a view that is not one of the six");
 
-        // The six walk round in a ring.
+        // The seven walk round in a ring.
         let mut mode = Mode::Picture;
         let walked = std::iter::from_fn(|| {
             let current = mode;
             mode = mode.next();
             Some(current)
         })
-        .take(7)
+        .take(8)
         .collect::<Vec<_>>();
         assert_eq!(
             walked,
@@ -377,6 +377,7 @@ mod tests {
                 Mode::Normal,
                 Mode::Depth,
                 Mode::Material,
+                Mode::Emissive,
                 Mode::Lit,
                 Mode::Picture,
             ]

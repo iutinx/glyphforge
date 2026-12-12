@@ -123,6 +123,7 @@ struct FragmentOut {
     @location(1) normal: vec4<f32>,
     @location(2) depth: f32,
     @location(3) material: u32,
+    @location(4) emissive: vec4<f32>,
 };
 
 @fragment
@@ -150,5 +151,6 @@ fn fs_main(surface: Varying) -> FragmentOut {
     out.normal = unpack_rgba8(surface.normal);
     out.depth = surface.depth;
     out.material = surface.material;
+    out.emissive = vec4<f32>(0.0, 0.0, 0.0, 0.0);
     return out;
 }

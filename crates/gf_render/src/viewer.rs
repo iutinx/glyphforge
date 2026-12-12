@@ -46,6 +46,8 @@ pub enum ViewMode {
     Material,
     /// The world lit, the way the lighting pass left it.
     Lit,
+    /// The emissive glow source of the G-buffer.
+    Emissive,
 }
 
 impl ViewMode {
@@ -58,6 +60,7 @@ impl ViewMode {
             Self::Depth => 2,
             Self::Material => 3,
             Self::Lit => 4,
+            Self::Emissive => 5,
         }
     }
 

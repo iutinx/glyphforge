@@ -133,6 +133,73 @@ impl fmt::Display for ShaderError {
 
 impl std::error::Error for ShaderError {}
 
+/// Expands `#include "path"` directives recursively with cycle detection
+/// (docs/architecture.md 8.9).
+///
+/// # Errors
+///
+/// Returns [`ShaderError`] when an included file cannot be resolved or when an
+/// include cycle is detected.
+pub fn preprocess_includes<F>(name: &str, source: &str, resolver: &F) -> Result<String, ShaderError>
+where
+    F: Fn(&str) -> Option<String> + ?Sized,
+{
+    let mut stack = vec![name.to_owned()];
+    preprocess_recursive(name, source, resolver, &mut stack)
+}
+
+fn preprocess_recursive<F>(
+    name: &str,
+    source: &str,
+    resolver: &F,
+    stack: &mut Vec<String>,
+) -> Result<String, ShaderError>
+where
+    F: Fn(&str) -> Option<String> + ?Sized,
+{
+    let mut out = String::with_capacity(source.len());
+    for (idx, line) in source.lines().enumerate() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("#include") {
+            let rest = rest.trim();
+            if let Some(path) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                if stack.iter().any(|p| p == path) {
+                    return Err(ShaderError {
+                        name: name.to_owned(),
+                        location: None,
+                        message: format!(
+                            "include cycle at line {}: `{path}` already included",
+                            idx + 1
+                        ),
+                    });
+                }
+                let included = resolver(path).ok_or_else(|| ShaderError {
+                    name: name.to_owned(),
+                    location: None,
+                    message: format!("missing include at line {}: `{path}`", idx + 1),
+                })?;
+                stack.push(path.to_owned());
+                let expanded = preprocess_recursive(path, &included, resolver, stack)?;
+                stack.pop();
+                out.push_str("// begin include: ");
+                out.push_str(path);
+                out.push('\n');
+                out.push_str(&expanded);
+                if !expanded.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("// end include: ");
+                out.push_str(path);
+                out.push('\n');
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 /// Validates a WGSL source.
 ///
 /// # Errors
@@ -195,6 +262,27 @@ impl ShaderLibrary {
         let shader = validate(name, source, caps)?;
         self.shaders.insert(name.to_string(), Arc::new(shader));
         Ok(())
+    }
+
+    /// Expands `#include "path"` directives via `resolver`, validates, and
+    /// stores the shader under `name` (keeping the previous working version on
+    /// failure).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an include is missing/cyclic or if validation fails.
+    pub fn update_with_includes<F>(
+        &mut self,
+        name: &str,
+        source: &str,
+        caps: ShaderCaps,
+        resolver: &F,
+    ) -> Result<(), ShaderError>
+    where
+        F: Fn(&str) -> Option<String> + ?Sized,
+    {
+        let expanded = preprocess_includes(name, source, resolver)?;
+        self.update(name, &expanded, caps)
     }
 
     /// The shader under that name.
@@ -306,5 +394,51 @@ mod tests {
         assert_eq!(library.len(), 2);
         assert!(library.get("a").is_some());
         assert!(library.get("missing").is_none());
+    }
+
+    #[test]
+    fn includes_expand_recursively_and_validate() {
+        let mut library = ShaderLibrary::new();
+        let main = r#"
+#include "vertex.wgsl"
+#include "fragment.wgsl"
+"#;
+        let resolver = |path: &str| -> Option<String> {
+            match path {
+                "vertex.wgsl" => Some(
+                    "@vertex\nfn vs_main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }\n"
+                        .to_owned(),
+                ),
+                "fragment.wgsl" => Some("#include \"color.wgsl\"\n@fragment\nfn fs_main() -> @location(0) vec4<f32> { return base_color(); }\n".to_owned()),
+                "color.wgsl" => Some("fn base_color() -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }\n".to_owned()),
+                _ => None,
+            }
+        };
+        library
+            .update_with_includes("main", main, caps(), &resolver)
+            .expect("included shader validates");
+        assert!(library.get("main").is_some());
+    }
+
+    #[test]
+    fn missing_include_reports_error() {
+        let resolver = |_: &str| -> Option<String> { None };
+        let err = preprocess_includes("main", "#include \"nope.wgsl\"\n", &resolver)
+            .expect_err("missing include must fail");
+        assert!(err.message().contains("nope.wgsl"));
+    }
+
+    #[test]
+    fn include_cycle_reports_error() {
+        let resolver = |path: &str| -> Option<String> {
+            match path {
+                "a.wgsl" => Some("#include \"b.wgsl\"\n".to_owned()),
+                "b.wgsl" => Some("#include \"a.wgsl\"\n".to_owned()),
+                _ => None,
+            }
+        };
+        let err = preprocess_includes("main", "#include \"a.wgsl\"\n", &resolver)
+            .expect_err("cycle must fail");
+        assert!(err.message().contains("cycle"));
     }
 }

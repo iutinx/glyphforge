@@ -1,10 +1,13 @@
 //! The uploads: the atlas of glyphs, and the cells of a layer.
 
+use std::num::NonZeroU64;
+
+use gf_cellgrid::GlyphDesc;
 use gf_core::glam::UVec2;
 use wgpu::{
-    Device, Extent3d, Origin3d, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
-    TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor,
+    Buffer, BufferDescriptor, BufferUsages, Device, Extent3d, Origin3d, Queue,
+    TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
 };
 
 /// The atlas of glyphs, on the GPU.
@@ -100,4 +103,43 @@ pub fn upload_cells(queue: &Queue, buffer: &wgpu::Buffer, cells: &[u8]) {
         return;
     }
     queue.write_buffer(buffer, 0, cells);
+}
+
+/// Baked [`GlyphDesc`] shape descriptors uploaded to the GPU for Mode C
+/// shape matching.
+pub struct GlyphDescBuffer {
+    buffer: Buffer,
+    count: u32,
+}
+
+impl GlyphDescBuffer {
+    /// Uploads `descriptors` to a GPU storage buffer.
+    #[must_use]
+    pub fn new(device: &Device, queue: &Queue, descriptors: &[GlyphDesc]) -> Self {
+        let count = u32::try_from(descriptors.len()).unwrap_or(0);
+        let byte_len = descriptors.len().max(1) * size_of::<GlyphDesc>();
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("glyph.desc"),
+            size: NonZeroU64::new(u64::try_from(byte_len).unwrap_or(48))
+                .map_or(48, NonZeroU64::get),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !descriptors.is_empty() {
+            queue.write_buffer(&buffer, 0, bytemuck::cast_slice(descriptors));
+        }
+        Self { buffer, count }
+    }
+
+    /// The underlying storage buffer.
+    #[must_use]
+    pub const fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    /// Number of descriptors in the buffer.
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.count
+    }
 }

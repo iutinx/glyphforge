@@ -34,15 +34,19 @@ use gf_app::{App, FrameStage, Plugin};
 use gf_assets::{AssetEvent, Handle};
 use gf_cellgrid::atlas::{AtlasAsset, AtlasLoader};
 use gf_cellgrid::buffer::CellBuffer;
+use gf_cellgrid::glyphize::GlyphizeSettings;
 use gf_cellgrid::layer::{GridSizing, grid_dimensions, grid_origin};
+use gf_cellgrid::material::{GlyphMaterialAsset, GlyphMaterialLoader};
 use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::config::GpuConfig;
 use gf_gpu::{AcquireOutcome, FrameTimer, GpuContext, GpuError, GpuSurface, PresentPolicy};
 use gf_input::{Actions, Bindings, BindingsLoader};
 use gf_render::{
-    AtlasTexture, GBuffer, GBufferTarget, Layer, LayerUniforms, LightingPass, LitTarget,
-    PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, SheetAsset, SheetLoader,
-    SheetTexture, Sheets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass, build_scene,
+    AtlasTexture, GBuffer, GBufferTarget, GlyphDescBuffer, GlyphizePass, GlyphizeRecordCtx,
+    GlyphizeUniforms, Layer, LayerUniforms, LightingPass, LitTarget, MaterialRegistry,
+    MaterialTable, PresentPass, RenderError, RenderWorld, SceneFrame, ScenePass, SheetAsset,
+    SheetLoader, SheetTexture, Sheets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass,
+    WorldCellBuffers, build_scene,
 };
 use gf_world::components::{Light25, LightKind, Sprite, TickInput, Transform25};
 use gf_world::ecs::{Query, Res, ResMut, Stored};
@@ -129,6 +133,8 @@ pub enum Mode {
     Depth,
     /// Which material the surfaces are: one colour per material.
     Material,
+    /// The emissive glow source of the G-buffer.
+    Emissive,
     /// The world lit, the way the lighting pass left it.
     Lit,
 }
@@ -143,7 +149,7 @@ pub enum Source {
 }
 
 impl Mode {
-    /// The one that comes after this one, round the six of them.
+    /// The one that comes after this one, round the seven of them.
     #[must_use]
     pub fn next(self) -> Self {
         match self {
@@ -151,7 +157,8 @@ impl Mode {
             Self::Albedo => Self::Normal,
             Self::Normal => Self::Depth,
             Self::Depth => Self::Material,
-            Self::Material => Self::Lit,
+            Self::Material => Self::Emissive,
+            Self::Emissive => Self::Lit,
             Self::Lit => Self::Picture,
         }
     }
@@ -166,12 +173,13 @@ impl Mode {
             Self::Normal => Some((Source::Target(GBufferTarget::Normal), ViewMode::Normal)),
             Self::Depth => Some((Source::Target(GBufferTarget::Depth), ViewMode::Depth)),
             Self::Material => Some((Source::Target(GBufferTarget::Material), ViewMode::Material)),
+            Self::Emissive => Some((Source::Target(GBufferTarget::Emissive), ViewMode::Emissive)),
             Self::Lit => Some((Source::Lit, ViewMode::Lit)),
         }
     }
 
     /// A mode from the name the command line says, or nothing when the
-    /// name is not one of the six.
+    /// name is not one of the seven.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         match name {
@@ -180,6 +188,7 @@ impl Mode {
             "normal" => Some(Self::Normal),
             "depth" => Some(Self::Depth),
             "material" => Some(Self::Material),
+            "emissive" => Some(Self::Emissive),
             "lit" => Some(Self::Lit),
             _ => None,
         }
@@ -285,6 +294,7 @@ impl Plugin for SandboxPlugin {
         app.assets_mut().add_loader(Box::new(BindingsLoader));
         app.assets_mut().add_loader(Box::new(TilesetLoader));
         app.assets_mut().add_loader(Box::new(SheetLoader));
+        app.assets_mut().add_loader(Box::new(GlyphMaterialLoader));
 
         let state = Rc::new(RefCell::new(State::new(self)));
 
@@ -294,6 +304,7 @@ impl Plugin for SandboxPlugin {
         load_atlas(app, &mut state.borrow_mut(), WORLD_CELL);
         load_look(app, &mut state.borrow_mut());
         load_bindings(app, &mut state.borrow_mut());
+        load_materials(app, &mut state.borrow_mut());
         if let Some(tileset) = load_tileset(app, &mut state.borrow_mut()) {
             // The demo scene: a camera, and the layers of tiles that
             // name the tileset. It is spawned once, and it does not
@@ -382,6 +393,7 @@ fn walk_wanderer(mut sprites: Query<&mut Sprite>, tick: Res<TickInput>) {
 }
 
 /// Everything the plugin owns.
+#[allow(clippy::struct_excessive_bools)]
 struct State {
     /// The atlas of the glyphs, on the CPU.
     atlas: Option<AtlasAsset>,
@@ -409,6 +421,12 @@ struct State {
     /// Whether the sheets changed on disk, or are new: the texture of
     /// them has to be made again.
     sheets_dirty: bool,
+    /// Handles to the demo glyph materials, in slot order.
+    material_handles: Vec<Handle<GlyphMaterialAsset>>,
+    /// Loaded glyph materials, in slot order.
+    materials: Vec<GlyphMaterialAsset>,
+    /// Whether the materials or atlas changed and the GPU table needs upload.
+    materials_dirty: bool,
     /// The projection the world is drawn with.
     projection: Projection25,
     /// What the extract handed over, for the Render stage.
@@ -458,6 +476,9 @@ impl State {
             sheets: Sheets::new(),
             sheet_handle: None,
             sheets_dirty: false,
+            material_handles: Vec::new(),
+            materials: Vec::new(),
+            materials_dirty: false,
             projection: PROJECTION,
             render_world: None,
             mode: plugin.mode,
@@ -493,6 +514,20 @@ struct Gpu {
     lighting: LightingPass,
     /// The pass that shows one target of the G-buffer.
     view: ViewPass,
+    /// The compute pass that turns the lit world into glyphs.
+    glyphize: GlyphizePass,
+    /// The GPU material table.
+    material_table: MaterialTable,
+    /// Number of materials currently uploaded in `material_table`.
+    material_count: u32,
+    /// Baked glyph shape descriptors on the GPU.
+    descriptors: Option<GlyphDescBuffer>,
+    /// Ping-pong GPU-owned world cell buffers.
+    world_cells: Option<WorldCellBuffers>,
+    /// Present layers bound directly to `world_cells` (one per ping-pong slot).
+    world_layers: Option<[Layer; 2]>,
+    /// Grid dimensions of `world_layers`.
+    world_grid: UVec2,
     /// The targets the scene pass draws into.
     gbuffer: Option<GBuffer>,
     /// The lit world, what the lighting pass leaves.
@@ -524,14 +559,15 @@ impl Gpu {
             present_mode = ?surface.present_mode(),
             "surface ready"
         );
-        // Three measured parts: the scene pass, the lighting pass, and
-        // the pass that draws the cells.
-        let timer = FrameTimer::new(&context, 3);
+        // Four measured parts: scene, lighting, glyphize, and present.
+        let timer = FrameTimer::new(&context, 4);
         tracing::info!(gpu_timestamps = timer.is_gpu(), "the frame is measured");
         let pass = PresentPass::new(&context)?;
         let scene = ScenePass::new(&context)?;
         let lighting = LightingPass::new(&context)?;
         let view = ViewPass::new(&context)?;
+        let glyphize = GlyphizePass::new(&context)?;
+        let material_table = MaterialTable::new(context.device());
         // The sheets start empty: one layer of one transparent pixel,
         // which is what an empty store builds.
         let sheets = SheetTexture::new(context.device(), context.queue(), &Sheets::new());
@@ -543,6 +579,13 @@ impl Gpu {
             scene,
             lighting,
             view,
+            glyphize,
+            material_table,
+            material_count: 1,
+            descriptors: None,
+            world_cells: None,
+            world_layers: None,
+            world_grid: UVec2::ZERO,
             gbuffer: None,
             lit: None,
             sheets,
@@ -635,6 +678,35 @@ fn load_bindings(app: &mut App, state: &mut State) {
     state.bindings_handle = Some(handle);
 }
 
+fn load_materials(app: &mut App, state: &mut State) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/materials");
+    if let Err(error) = app.assets_mut().watch(&dir) {
+        tracing::error!(%error, "the materials directory cannot be watched");
+    }
+    let names = [
+        "default.glyphmat.ron",
+        "grass.glyphmat.ron",
+        "stone.glyphmat.ron",
+        "water.glyphmat.ron",
+        "earth.glyphmat.ron",
+        "wall.glyphmat.ron",
+        "wanderer.glyphmat.ron",
+    ];
+    state.material_handles.clear();
+    state.materials.clear();
+    for name in names {
+        let path = dir.join(name);
+        let handle = app.assets_mut().load::<GlyphMaterialAsset>(&path);
+        if let Some(asset) = app.assets().get(&handle).cloned() {
+            state.materials.push(asset);
+        } else {
+            tracing::warn!(path = %path.display(), "material failed to load; using default");
+        }
+        state.material_handles.push(handle);
+    }
+    state.materials_dirty = true;
+}
+
 /// Reads the tileset of the map through the asset server.
 ///
 /// The file of it is watched, so that the map changes while the game
@@ -712,6 +784,7 @@ fn install_bindings(app: &mut App, bindings: &Bindings, state: &mut State) {
 /// This is the First stage of the frame: the consumers of an asset
 /// update at the start of it (docs/architecture.md 11.6), so that the
 /// rest of the frame draws with what is there now.
+#[allow(clippy::too_many_lines)]
 fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
     app.assets_mut().poll();
 
@@ -720,6 +793,7 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
     let mut atlas_changed = false;
     let mut tileset_changed = false;
     let mut sheet_changed = false;
+    let mut materials_changed = false;
     {
         let state = state.borrow_mut();
         for event in app.assets_mut().drain_events() {
@@ -738,6 +812,8 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
                         tileset_changed = true;
                     } else if state.sheet_handle.as_ref().is_some_and(|h| h.id() == id) {
                         sheet_changed = true;
+                    } else if state.material_handles.iter().any(|h| h.id() == id) {
+                        materials_changed = true;
                     }
                 }
                 AssetEvent::Failed { path, message } => {
@@ -799,6 +875,21 @@ fn refresh(app: &mut App, state: &Rc<RefCell<State>>) {
             let id = handle.id();
             state.sheets.insert(id, sheet);
             state.sheets_dirty = true;
+        }
+    }
+    if materials_changed {
+        let mut state = state.borrow_mut();
+        let handles = state.material_handles.clone();
+        let mut updated = Vec::with_capacity(handles.len());
+        for handle in handles {
+            if let Some(mat) = app.assets().get::<GlyphMaterialAsset>(&handle).cloned() {
+                updated.push(mat);
+            }
+        }
+        if !updated.is_empty() {
+            state.materials = updated;
+            state.materials_dirty = true;
+            tracing::info!("the glyph materials were loaded again");
         }
     }
 
@@ -869,19 +960,19 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     };
 
     let reading = reading(app.world(), app.input(), state);
-    let buffer = match state.mode {
-        Mode::Picture => demo(
+    let buffer = if state.world.is_some() {
+        demo(
             atlas.table(),
             &state.look,
             world,
             visible,
             state.frame,
             &reading,
-        ),
-        // The view of the world is behind the reading: the rest of the
-        // cells are empty, and an empty cell lets what is under it show
-        // through.
-        _ => reading_only(atlas.table(), &state.look, world, &reading),
+        )
+    } else {
+        // The glyphized world or debug view sits behind the HUD reading;
+        // empty cells let what is under them show through.
+        reading_only(atlas.table(), &state.look, world, &reading)
     };
     let uniforms = LayerUniforms::new(
         state.cell_px,
@@ -1001,6 +1092,7 @@ fn upload_cells(gpu: &mut Gpu, cell_px: UVec2, picture: &Picture) -> bool {
 ///
 /// This is the Render stage. The GPU side is made the first time the
 /// window has a handle, and the surface is made again when it is lost.
+#[allow(clippy::too_many_lines)]
 fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     let window = *app.window_state();
     // The state is a plain borrow of the guard, so that the fields of
@@ -1081,9 +1173,41 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
             atlas.file.atlas.size_px,
             atlas.coverage(),
         ));
+        gpu.descriptors = Some(GlyphDescBuffer::new(
+            gpu.context.device(),
+            gpu.context.queue(),
+            &atlas.descriptors,
+        ));
         gpu.layer = None;
+        gpu.world_layers = None;
         state.atlas_dirty = false;
+        state.materials_dirty = true;
         tracing::info!(?state.cell_px, "the atlas is uploaded");
+    }
+
+    if state.materials_dirty
+        && let Some(atlas) = state.atlas.as_ref()
+    {
+        let fallback_glyph = atlas
+            .table()
+            .lookup_or_fallback('?')
+            .map_or(0, |entry| entry.index);
+        let mut reg = MaterialRegistry::new(fallback_glyph);
+        for mat_asset in &state.materials {
+            let (resolved, warnings) = mat_asset.resolve(atlas.table());
+            for w in warnings {
+                tracing::warn!(
+                    material = %w.material_id,
+                    field = w.field,
+                    ch = %w.character,
+                    "material character missing from atlas"
+                );
+            }
+            reg.register(resolved);
+        }
+        gpu.material_table.upload(gpu.context.queue(), &mut reg);
+        gpu.material_count = u32::try_from(reg.len()).unwrap_or(1);
+        state.materials_dirty = false;
     }
 
     let Some(picture) = state.picture.take() else {
@@ -1093,17 +1217,25 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
 
     // The draw.
     let outcome = if showing_world {
-        // The view of the world: the scene pass draws the extract into
-        // the G-buffer, the lighting pass lights it, the view puts one
-        // of the two on the screen, and the reading of the frame sits
-        // over it.
         let Some(format) = gpu.surface.as_ref().map(GpuSurface::format) else {
             return;
         };
         draw_world_view(gpu, &frame, &rendered, format, state.mode, window_px)
+    } else if state.world.is_none() {
+        let Some(format) = gpu.surface.as_ref().map(GpuSurface::format) else {
+            return;
+        };
+        draw_glyphized_world(
+            gpu,
+            &frame,
+            &rendered,
+            format,
+            window_px,
+            state.cell_px,
+            &picture.uniforms,
+        )
     } else {
-        // The picture of cells, as it has always been drawn: one layer,
-        // drawn over a cleared window.
+        // `--world` benchmark mode: draw the CPU-uploaded cell buffer directly.
         let Some(surface) = gpu.surface.as_mut() else {
             return;
         };
@@ -1241,6 +1373,141 @@ fn draw_world_view(
     {
         return Err(format!("could not draw the reading over the view: {error}"));
     }
+    Ok(())
+}
+
+/// Runs Scene -> Lighting -> Glyphize -> Present (GPU-owned world cells + HUD).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn draw_glyphized_world(
+    gpu: &mut Gpu,
+    frame: &SceneFrame,
+    render: &RenderWorld,
+    format: wgpu::TextureFormat,
+    window_px: UVec2,
+    cell_px: UVec2,
+    layer_uniforms: &LayerUniforms,
+) -> Result<(), String> {
+    let Some(surface) = gpu.surface.as_mut() else {
+        return Ok(());
+    };
+    let Some(view) = surface.view() else {
+        return Ok(());
+    };
+    let Some(hud_layer) = gpu.layer.as_ref() else {
+        return Ok(());
+    };
+    let Some(atlas_tex) = gpu.atlas_texture.as_ref() else {
+        return Ok(());
+    };
+
+    if gpu.gbuffer.as_ref().is_none_or(|g| g.size() != window_px) {
+        gpu.gbuffer = Some(GBuffer::new(gpu.context.device(), window_px));
+    }
+    let Some(gbuffer) = gpu.gbuffer.as_mut() else {
+        return Ok(());
+    };
+    if gpu.lit.as_ref().is_none_or(|l| l.size() != window_px) {
+        gpu.lit = Some(LitTarget::new(gpu.context.device(), window_px));
+    }
+    let Some(lit) = gpu.lit.as_mut() else {
+        return Ok(());
+    };
+
+    let cols = (window_px.x / cell_px.x.max(1)).max(1);
+    let rows = (window_px.y / cell_px.y.max(1)).max(1);
+    let grid = UVec2::new(cols, rows);
+    let world_cells = gpu
+        .world_cells
+        .get_or_insert_with(|| WorldCellBuffers::new(gpu.context.device(), cols, rows));
+    world_cells.resize(gpu.context.device(), cols, rows);
+
+    if gpu.world_layers.is_none() || gpu.world_grid != grid {
+        let l0 = gpu
+            .pass
+            .create_external_layer(atlas_tex, grid, world_cells.buffer_at(0), *layer_uniforms)
+            .map_err(|e| format!("world layer 0: {e}"))?;
+        let l1 = gpu
+            .pass
+            .create_external_layer(atlas_tex, grid, world_cells.buffer_at(1), *layer_uniforms)
+            .map_err(|e| format!("world layer 1: {e}"))?;
+        gpu.world_layers = Some([l0, l1]);
+        gpu.world_grid = grid;
+    }
+
+    if let Err(error) = gpu.scene.draw(
+        &gpu.context,
+        gbuffer,
+        frame,
+        &gpu.sheets,
+        Some(&gpu.timer),
+        0,
+    ) {
+        return Err(format!("could not draw the scene: {error}"));
+    }
+    let camera = render.camera.unwrap_or_default();
+    if let Err(error) = gpu.lighting.draw(
+        &gpu.context,
+        gbuffer,
+        lit,
+        &camera,
+        &render.lights,
+        Some(&gpu.timer),
+        1,
+    ) {
+        return Err(format!("could not draw the lighting: {error}"));
+    }
+
+    let settings = GlyphizeSettings {
+        sample_stride: if cell_px.x >= 12 { 3 } else { 1 },
+        reset_history: world_cells.needs_reset(),
+        ..GlyphizeSettings::default()
+    };
+    let uniforms = GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        window_px.x,
+        window_px.y,
+        [cell_px.x, cell_px.y],
+        gpu.material_count,
+    );
+
+    let mut encoder =
+        gpu.context
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("glyphize"),
+            });
+    gpu.glyphize.record(
+        gpu.context.queue(),
+        &mut encoder,
+        &GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: gbuffer.view(GBufferTarget::Emissive),
+            material_table: gpu.material_table.buffer(),
+            descriptors: gpu.descriptors.as_ref().map(GlyphDescBuffer::buffer),
+            world_cells,
+            uniforms,
+        },
+        Some((&gpu.timer, 2)),
+    );
+    gpu.context.queue().submit([encoder.finish()]);
+
+    let world_layers = gpu.world_layers.as_ref().expect("world layers created");
+    let world_layer = &world_layers[world_cells.front_index()];
+    if let Err(error) = gpu.pass.draw_layers(
+        &gpu.context,
+        view,
+        &[world_layer, hud_layer],
+        format,
+        Some(&gpu.timer),
+        3,
+    ) {
+        return Err(format!("could not present glyphized world: {error}"));
+    }
+    world_cells.swap_history();
     Ok(())
 }
 
@@ -1662,5 +1929,46 @@ mod tests {
         assert_eq!(at_two.k_height, PROJECTION.k_height);
         assert_eq!(at_two.depth_a, PROJECTION.depth_a);
         assert_eq!(at_two.depth_b, PROJECTION.depth_b);
+    }
+
+    #[test]
+    fn demo_materials_load_and_resolve_cleanly() {
+        let mut server = gf_assets::AssetServer::new().strict();
+        server.add_loader(Box::new(AtlasLoader));
+        server.add_loader(Box::new(GlyphMaterialLoader));
+
+        let atlas_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/fonts/bake/6x12/glyphs_regular.ron");
+        let atlas_handle = server.load::<AtlasAsset>(&atlas_path);
+        let _ = server.drain_events();
+        let table = server
+            .get::<AtlasAsset>(&atlas_handle)
+            .expect("default atlas loads")
+            .table()
+            .clone();
+
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/materials");
+        let names = [
+            "default.glyphmat.ron",
+            "grass.glyphmat.ron",
+            "stone.glyphmat.ron",
+            "water.glyphmat.ron",
+            "earth.glyphmat.ron",
+            "wall.glyphmat.ron",
+            "wanderer.glyphmat.ron",
+        ];
+        for name in names {
+            let path = dir.join(name);
+            let handle = server.load::<GlyphMaterialAsset>(&path);
+            let events = server.drain_events();
+            let asset = server
+                .get::<GlyphMaterialAsset>(&handle)
+                .unwrap_or_else(|| panic!("{name} failed to load: {events:?}"));
+            let (_resolved, warnings) = asset.resolve(&table);
+            assert!(
+                warnings.is_empty(),
+                "{name} had missing glyphs in default atlas: {warnings:?}"
+            );
+        }
     }
 }

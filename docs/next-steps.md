@@ -34,7 +34,7 @@ of §8.
 | **M1** window, GPU, cell grid | done | `main` (`m1-platform`) |
 | **M2** app model, sim, assets | done **except the gamepad half of the input layer** | `main` (`m2-app-sim`) |
 | **M3** 2.5D scene to G-buffer, lighting | done **except the painted layers** (deferred by the author, 2026-12-11) | `main` (`m3-scene`) |
-| **M4** glyphize v1 | **in progress (M4a)** | `m4-glyphize` |
+| **M4** glyphize v1 | **done (M4a–M4i)** | `m4-glyphize` |
 
 What the tree holds now, because M4 builds on all of it:
 
@@ -341,6 +341,7 @@ first.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-12 | M4b–M4i | `gf_cellgrid::reference_glyphize` (Modes A/B/C, color rules, hysteresis, motion gating); `gf_render` `MaterialRegistry`/`MaterialTable`, `GlyphizePass` + `glyphize.wgsl`, `GlyphDescBuffer`, `GBufferTarget::Emissive`, `WorldCellBuffers` ping-pong, `PresentPass::create_external_layer`; `gf_gpu::shader` `#include` preprocessor; `assets/materials/*.glyphmat.ron` + `sandbox` live glyphized world; CPU/GPU 100% parity test, 10-frame flicker test, 30k-cell perf test, ADR 0005. | 518 |
 | 2026-12-12 | M4a | `GlyphMaterialFile`/`Asset`/`Loader`/`resolve` in `gf_cellgrid` (ADR 0004); `GlyphSet` preserves authored order + `GlyphSetFile`/`Loader` + `default.glyphset.ron`; `gf_fontbake` reads the file with `--glyph-set` and matches the bake on disk byte-for-byte; format pages and docs updated. | 495 |
 | 2026-12-11 | — | The branches pushed: `m3-scene` (this note) and `m2-app-sim` (the five close-out commits its remote was missing). The pull request is the step that makes the jobs run. | 483 |
 | 2026-12-11 | — | The first slice given its files (§3.3, in the format §19.2 asks for), and the first decision given its second way: the tileset and the sheets are also precedents, so the rule is stated under the examples. | 483 |

@@ -1,0 +1,16 @@
+(
+    version: 1,
+    id: "default",
+    mode: Ramp,
+    ramp: " .:-=+*#%@",
+    edge_glyphs: "|/-\\",
+    candidates: "",
+    edge_overlay: false,
+    color: (
+        fg: FromScene(boost: 1.0, saturate: 1.0),
+        bg: Darken(0.1),
+        palette: None,
+    ),
+    glow: 0.0,
+    weights: (mean: 1.0, shape: 0.6, edge: 0.8),
+)
