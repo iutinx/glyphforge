@@ -3333,3 +3333,171 @@ fn free_glyph_draws_subcell_quad_on_gpu() {
     );
     assert!(outside[0].abs() < 1e-6, "outside pixel should remain clear");
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn ui_layer_unaffected_by_glow_and_crt_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let size = UVec2::new(64, 64);
+    let cell_px = UVec2::new(8, 16);
+    let grid = UVec2::new(8, 4);
+
+    let atlas_tex = crate::AtlasTexture::new(device, UVec2::new(16, 16), &{
+        let mut px = vec![0_u8; 16 * 16];
+        for y in 0..16 {
+            for x in 8..16 {
+                px[y * 16 + x] = 255;
+            }
+        }
+        px
+    });
+
+    // World layer with bright glowing cell at (1, 1) right next to UI cell at (2, 1).
+    let mut world_cells = vec![
+        gf_cellgrid::GpuCell {
+            glyph: 0,
+            fg: 0xff00_0000,
+            bg: 0xff00_0000,
+            flags: 0,
+        };
+        32
+    ];
+    world_cells[8 + 1] = gf_cellgrid::GpuCell {
+        glyph: 1,
+        fg: 0xffff_ffff,
+        bg: 0xff00_0000,
+        flags: gf_cellgrid::CellFlags::GLOW.with_fx_param(255).bits(),
+    };
+
+    // Protected UI layer with an opaque cell at (2, 1) and transparent everywhere else.
+    let mut ui_cells = vec![
+        gf_cellgrid::GpuCell {
+            glyph: 0,
+            fg: 0x0000_0000,
+            bg: 0x0000_0000,
+            flags: 0,
+        };
+        32
+    ];
+    ui_cells[8 + 2] = gf_cellgrid::GpuCell {
+        glyph: 1,
+        fg: 0xffff_ff00,
+        bg: 0xff22_1100,
+        flags: gf_cellgrid::CellFlags::PROTECTED.bits(),
+    };
+
+    let mut present = PresentPass::new(&context).expect("present");
+    let u = LayerUniforms::new(cell_px, grid, IVec2::ZERO, 2, cell_px);
+    let world_layer = present
+        .create_layer(&atlas_tex, grid, bytemuck::cast_slice(&world_cells), u)
+        .expect("world layer");
+    let ui_layer = present
+        .create_layer(&atlas_tex, grid, bytemuck::cast_slice(&ui_cells), u)
+        .expect("ui layer");
+
+    let world_color = crate::WorldColorTarget::new(device, size);
+    present
+        .draw_layer(
+            &context,
+            world_color.view(),
+            &world_layer,
+            crate::WORLD_HDR_FORMAT,
+            None,
+        )
+        .expect("world_color");
+
+    let gbuffer = GBuffer::new(device, size);
+    let mut glow = crate::GlowPass::new(&context).expect("glow");
+    let mut post = crate::PostFinalPass::new(&context).expect("post");
+
+    let render_final = |glow_pass: &mut crate::GlowPass,
+                        post_pass: &mut crate::PostFinalPass,
+                        present_pass: &mut PresentPass,
+                        settings: &gf_world::GraphicsSettings|
+     -> Vec<u8> {
+        let out = crate::Offscreen::new(device, size);
+        let format = out.format();
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let glow_view = glow_pass.record(
+            queue,
+            &mut enc,
+            &crate::GlowRecordCtx {
+                cells: world_layer.cell_buffer(),
+                grid,
+                cell_px,
+                origin_px: IVec2::ZERO,
+                world_color: world_color.view(),
+                emissive: gbuffer.view(GBufferTarget::Emissive),
+                full_size_px: size,
+                settings,
+                timer: None,
+                part: 0,
+            },
+        );
+        post_pass
+            .record(
+                queue,
+                &mut enc,
+                &crate::PostFinalRecordCtx {
+                    target: out.view(),
+                    format,
+                    resolution_px: size,
+                    world_color: world_color.view(),
+                    glow: glow_view,
+                    depth: gbuffer.view(GBufferTarget::Depth),
+                    settings,
+                    params: &crate::PostFinalParams::default(),
+                    time_secs: 0.0,
+                    timer: None,
+                    part: 0,
+                },
+            )
+            .expect("post_final");
+        let ui_pipe = present_pass
+            .blended_pipeline(format)
+            .expect("ui pipeline");
+        ui_layer.draw_over(ui_pipe, &mut enc, out.view(), None);
+        queue.submit([enc.finish()]);
+        out.read(&context).expect("readback")
+    };
+
+    let off = gf_world::GraphicsSettings {
+        glow_strength: 0.0,
+        crt: false,
+        ..Default::default()
+    };
+    let on = gf_world::GraphicsSettings {
+        glow_strength: 1.5,
+        crt: true,
+        ..Default::default()
+    };
+
+    let img_off = render_final(&mut glow, &mut post, &mut present, &off);
+    let img_on = render_final(&mut glow, &mut post, &mut present, &on);
+
+    // Inside UI cell (2, 1) -> x in 16..24, y in 16..32: must be bit-identical!
+    for y in 16..32 {
+        for x in 16..24 {
+            let idx = (y * usize::try_from(size.x).unwrap_or(0) + x) * 4;
+            assert_eq!(
+                &img_off[idx..idx + 4],
+                &img_on[idx..idx + 4],
+                "UI pixel ({x}, {y}) must be unaffected by glow/CRT"
+            );
+        }
+    }
+
+    // Outside UI cell, at (6, 16) in the world: must differ when glow + CRT are active.
+    let world_idx = (16 * usize::try_from(size.x).unwrap_or(0) + 6) * 4;
+    assert_ne!(
+        &img_off[world_idx..world_idx + 4],
+        &img_on[world_idx..world_idx + 4],
+        "world pixels must reflect glow + CRT"
+    );
+}
