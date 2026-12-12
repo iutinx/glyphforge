@@ -1,104 +1,75 @@
-//! What the bake draws: the characters of the engine's default glyph set.
+//! What the bake draws: reading the glyph set file for the font baker.
 //!
-//! The set is a list of blocks of code points. It is written down here
-//! rather than in a file, because the asset format for glyph sets belongs
-//! to the app layer, which arrives in milestone 2
-//! (docs/architecture.md 9.9, 11.5).
+//! The character list lives in a versioned RON file
+//! (`assets/fonts/glyph_sets/default.glyphset.ron` by default), so the
+//! runtime and the baker share one source of truth (docs/architecture.md 9.9).
 
-/// A block of characters, and what the block is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Block {
-    /// The first character of the block.
-    pub start: char,
-    /// The last character of the block.
-    pub end: char,
-    /// What the block is for, for the logs.
-    pub name: &'static str,
-}
+use std::path::Path;
 
-impl Block {
-    /// A block of characters.
-    #[must_use]
-    pub const fn new(start: char, end: char, name: &'static str) -> Self {
-        Self { start, end, name }
-    }
+use anyhow::Context as _;
+use gf_cellgrid::glyph_set::{GlyphSet, GlyphSetFile, GlyphSetId};
 
-    /// How many characters the block holds.
-    #[must_use]
-    pub fn len(self) -> usize {
-        let start = u32::from(self.start);
-        let end = u32::from(self.end);
-        if end < start {
-            0
-        } else {
-            (end - start) as usize + 1
-        }
-    }
+/// The default glyph set, relative to the fonts directory.
+pub const DEFAULT_GLYPH_SET: &str = "glyph_sets/default.glyphset.ron";
 
-    /// Whether the block holds no characters at all.
-    #[must_use]
-    pub fn is_empty(self) -> bool {
-        self.len() == 0
-    }
-}
-
-/// The characters the engine draws with.
+/// Loads a glyph set file in strict mode.
 ///
-/// The blocks are in the order the glyphs are baked in, so the first
-/// block holds the glyphs with the lowest indices.
-pub const BLOCKS: &[Block] = &[
-    Block::new(' ', '~', "ascii"),
-    Block::new('\u{2500}', '\u{257f}', "box drawing"),
-    Block::new('\u{2580}', '\u{259f}', "block elements"),
-    Block::new('\u{2800}', '\u{28ff}', "braille"),
-    Block::new('\u{0401}', '\u{0451}', "cyrillic"),
-];
-
-/// The characters of the manifest, in order.
+/// # Errors
 ///
-/// The space comes first: it is the blank glyph, and the atlas gives it
-/// the first tile (docs/architecture.md 8.4, appendix B).
-#[must_use]
-pub fn characters() -> Vec<char> {
-    let mut characters = Vec::new();
-    for block in BLOCKS {
-        for code in u32::from(block.start)..=u32::from(block.end) {
-            if let Some(ch) = char::from_u32(code) {
-                characters.push(ch);
-            }
-        }
-    }
-    characters
+/// Returns an error if the file cannot be read, cannot be parsed, has an
+/// unknown version, or contains unknown fields.
+pub fn load(path: &Path) -> anyhow::Result<GlyphSet> {
+    let bytes =
+        std::fs::read(path).with_context(|| format!("cannot read glyph set {}", path.display()))?;
+    let file = GlyphSetFile::read(&bytes, path, true)
+        .with_context(|| format!("invalid glyph set {}", path.display()))?;
+    Ok(file.to_set(GlyphSetId::default()))
 }
 
-/// How many characters the manifest holds.
-#[must_use]
-pub fn count() -> usize {
-    BLOCKS.iter().map(|block| block.len()).sum()
+/// The characters of a glyph set file, in bake order (the space first).
+///
+/// # Errors
+///
+/// Returns an error if the glyph set file cannot be loaded.
+pub fn characters(path: &Path) -> anyhow::Result<Vec<char>> {
+    let set = load(path)?;
+    Ok(set.characters().to_vec())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+
+    fn default_set_path() -> PathBuf {
+        let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        path.pop();
+        path.pop();
+        path.push("assets/fonts");
+        path.push(DEFAULT_GLYPH_SET);
+        path
+    }
 
     #[test]
     fn the_manifest_starts_with_the_space() {
         // The space is the blank glyph, and it has the first tile.
-        let characters = characters();
+        let characters = characters(&default_set_path()).expect("default glyph set loads");
         assert_eq!(characters.first(), Some(&' '));
     }
 
     #[test]
     fn the_manifest_has_no_character_twice() {
+        let characters = characters(&default_set_path()).expect("default glyph set loads");
         let mut seen = std::collections::BTreeSet::new();
-        for ch in characters() {
+        for ch in characters {
             assert!(seen.insert(ch), "the character appears twice: {ch:?}");
         }
     }
 
     #[test]
     fn the_manifest_covers_what_the_engine_draws() {
-        let characters = characters();
+        let characters = characters(&default_set_path()).expect("default glyph set loads");
         assert!(characters.contains(&'@'), "ascii");
         assert!(characters.contains(&'\u{2554}'), "box drawing");
         assert!(characters.contains(&'\u{2593}'), "block elements");
@@ -108,14 +79,19 @@ mod tests {
     }
 
     #[test]
-    fn the_count_matches_the_characters() {
-        assert_eq!(count(), characters().len());
-    }
-
-    #[test]
-    fn a_block_that_runs_backwards_is_empty() {
-        let block = Block::new('z', 'a', "backwards");
-        assert!(block.is_empty());
-        assert_eq!(block.len(), 0);
+    fn cyrillic_comes_after_braille() {
+        let characters = characters(&default_set_path()).expect("default glyph set loads");
+        let braille_end = characters
+            .iter()
+            .position(|&ch| ch == '\u{28ff}')
+            .expect("braille end");
+        let cyrillic_start = characters
+            .iter()
+            .position(|&ch| ch == '\u{0401}')
+            .expect("cyrillic start");
+        assert!(
+            cyrillic_start > braille_end,
+            "the bake order puts cyrillic after braille"
+        );
     }
 }

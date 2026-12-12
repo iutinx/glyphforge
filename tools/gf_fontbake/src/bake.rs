@@ -13,7 +13,6 @@ use tracing::{info, warn};
 
 use crate::descriptor;
 use crate::font::LoadedFont;
-use crate::manifest;
 
 /// The character drawn for the ones no font has.
 pub const FALLBACK_GLYPH: char = '?';
@@ -146,12 +145,11 @@ pub struct Baked {
 ///
 /// The first glyph of the atlas is the blank one, which the space uses
 /// (docs/architecture.md 8.4, appendix B). The glyphs follow in the
-/// order of the manifest.
+/// order of `characters`.
 #[must_use]
-pub fn bake(chain: &FontChain, cell_px: UVec2) -> Baked {
+pub fn bake(chain: &FontChain, cell_px: UVec2, characters: &[char]) -> Baked {
     check_metrics(&chain.primary, cell_px);
 
-    let characters = manifest::characters();
     let mut table = GlyphTable::new().with_fallback(FALLBACK_GLYPH);
     let mut tiles: Vec<Vec<u8>> = Vec::with_capacity(characters.len());
     let mut descriptors: Vec<GlyphDesc> = Vec::with_capacity(characters.len());
@@ -163,7 +161,7 @@ pub fn bake(chain: &FontChain, cell_px: UVec2) -> Baked {
     tiles.push(blank.clone());
     descriptors.push(descriptor::describe(&blank, cell_px));
 
-    for ch in characters {
+    for &ch in characters {
         if ch == ' ' {
             table.insert(ch, GlyphEntry { index: 0, cells: 1 });
             continue;
@@ -359,25 +357,31 @@ mod tests {
         }
     }
 
+    fn default_characters() -> Vec<char> {
+        crate::manifest::characters(&fonts_dir().join(crate::manifest::DEFAULT_GLYPH_SET))
+            .expect("the default glyph set loads")
+    }
+
     #[test]
     fn the_atlas_holds_every_character_of_the_manifest() {
         let chain = chain("regular");
-        let baked = bake(&chain, UVec2::new(6, 12));
+        let characters = default_characters();
+        let baked = bake(&chain, UVec2::new(6, 12), &characters);
         assert_eq!(
             baked.file.table.len(),
-            manifest::characters().len(),
+            characters.len(),
             "every character has a glyph"
         );
         assert_eq!(
             baked.file.atlas.glyph_count,
-            u32::try_from(manifest::characters().len()).unwrap_or(0)
+            u32::try_from(characters.len()).unwrap_or(0)
         );
     }
 
     #[test]
     fn the_first_glyph_is_the_blank_one() {
         let chain = chain("regular");
-        let baked = bake(&chain, UVec2::new(6, 12));
+        let baked = bake(&chain, UVec2::new(6, 12), &default_characters());
         let space = baked.file.table.lookup(' ').expect("the space is there");
         assert_eq!(space.index, 0);
         assert_eq!(baked.descriptors[0].mean, 0, "the blank glyph has no ink");
@@ -387,7 +391,7 @@ mod tests {
     fn the_image_is_as_big_as_the_layout_says() {
         let chain = chain("regular");
         let cell = UVec2::new(6, 12);
-        let baked = bake(&chain, cell);
+        let baked = bake(&chain, cell, &default_characters());
         assert_eq!(
             baked.image.len(),
             (baked.file.atlas.size_px.x * baked.file.atlas.size_px.y) as usize
@@ -398,7 +402,7 @@ mod tests {
     #[test]
     fn every_glyph_is_inside_the_atlas() {
         let chain = chain("regular");
-        let baked = bake(&chain, UVec2::new(6, 12));
+        let baked = bake(&chain, UVec2::new(6, 12), &default_characters());
         let last = baked.file.atlas.glyph_count - 1;
         assert!(baked.file.atlas.position(last).is_some());
         assert!(baked.file.atlas.position(last + 1).is_none());
@@ -407,8 +411,9 @@ mod tests {
     #[test]
     fn the_bake_is_the_same_every_time() {
         let chain = chain("regular");
-        let first = bake(&chain, UVec2::new(10, 20));
-        let second = bake(&chain, UVec2::new(10, 20));
+        let characters = default_characters();
+        let first = bake(&chain, UVec2::new(10, 20), &characters);
+        let second = bake(&chain, UVec2::new(10, 20), &characters);
         assert_eq!(first.image, second.image);
         assert_eq!(first.descriptors, second.descriptors);
         assert_eq!(first.file, second.file);
@@ -453,7 +458,7 @@ mod tests {
         // A change of the font, of the rasteriser or of the placement
         // shows up here.
         let chain = chain("regular");
-        let baked = bake(&chain, UVec2::new(6, 12));
+        let baked = bake(&chain, UVec2::new(6, 12), &default_characters());
 
         for (ch, expected) in [
             (
@@ -483,10 +488,41 @@ mod tests {
     fn the_characters_of_the_fallback_font_are_used() {
         // The braille patterns are in Unifont, and the bake says so.
         let chain = chain("regular");
-        let baked = bake(&chain, UVec2::new(6, 12));
+        let baked = bake(&chain, UVec2::new(6, 12), &default_characters());
         assert!(
             baked.file.fallback_glyphs > 0,
             "some characters came from the fallback font"
+        );
+    }
+
+    #[test]
+    fn the_bake_matches_the_files_on_disk() {
+        let chain = chain("regular");
+        let baked = bake(&chain, UVec2::new(6, 12), &default_characters());
+        let dir = fonts_dir().join("bake/6x12");
+
+        let disk_image =
+            crate::output::read_image(&dir.join(&baked.file.image), baked.file.atlas.size_px)
+                .expect("the baked image is on disk");
+        assert_eq!(baked.image, disk_image, "6x12 regular image matches disk");
+
+        let disk_ron =
+            std::fs::read(dir.join("glyphs_regular.ron")).expect("the baked RON is on disk");
+        let expected_ron =
+            ron::ser::to_string_pretty(&baked.file, ron::ser::PrettyConfig::default())
+                .expect("the baked file serialises");
+        assert_eq!(
+            expected_ron.as_bytes(),
+            disk_ron.as_slice(),
+            "6x12 regular RON matches disk"
+        );
+
+        let disk_desc =
+            std::fs::read(dir.join(&baked.file.descriptors)).expect("the descriptors are on disk");
+        assert_eq!(
+            bytemuck::cast_slice::<GlyphDesc, u8>(&baked.descriptors),
+            disk_desc.as_slice(),
+            "6x12 regular descriptors match disk"
         );
     }
 }

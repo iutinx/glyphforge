@@ -4,11 +4,12 @@
 //! gf_fontbake [options]
 //!
 //! Options:
-//!   --fonts <dir>    Where the fonts are (default: assets/fonts)
-//!   --out <dir>      Where the bake is written (default: <fonts>/bake)
-//!   --cell <w>x<h>   A cell size to bake; may be given more than once
-//!   --check          Check the files that are there instead of writing
-//!   --help           Show this message
+//!   --fonts <dir>      Where the fonts are (default: assets/fonts)
+//!   --out <dir>        Where the bake is written (default: <fonts>/bake)
+//!   --glyph-set <file> The glyph set file (default: <fonts>/glyph_sets/default.glyphset.ron)
+//!   --cell <w>x<h>     A cell size to bake; may be given more than once
+//!   --check            Check the files that are there instead of writing
+//!   --help             Show this message
 //! ```
 //!
 //! The bake is offline: the runtime loads what this writes
@@ -22,19 +23,21 @@ use gf_core::glam::UVec2;
 use gf_core::logging;
 use tracing::{info, warn};
 
-use gf_fontbake::bake::{FontChain, bake};
+use gf_fontbake::bake::{FALLBACK_GLYPH, FontChain, bake};
 use gf_fontbake::font::LoadedFont;
+use gf_fontbake::manifest;
 use gf_fontbake::output;
 
 const USAGE: &str = "\
 Usage: gf_fontbake [options]
 
 Options:
-  --fonts <dir>    Where the fonts are (default: assets/fonts)
-  --out <dir>      Where the bake is written (default: <fonts>/bake)
-  --cell <w>x<h>   A cell size to bake; may be given more than once
-  --check          Check the files that are there instead of writing them
-  --help           Show this message";
+  --fonts <dir>      Where the fonts are (default: assets/fonts)
+  --out <dir>        Where the bake is written (default: <fonts>/bake)
+  --glyph-set <file> The glyph set file (default: <fonts>/glyph_sets/default.glyphset.ron)
+  --cell <w>x<h>     A cell size to bake; may be given more than once
+  --check            Check the files that are there instead of writing them
+  --help             Show this message";
 
 /// The cell sizes the engine bakes: the world cells and the interface
 /// cells, each in the two sizes of a screen (docs/architecture.md 8.7).
@@ -72,6 +75,7 @@ const FONT_SPECS: &[FontSpec] = &[
 struct Options {
     fonts: PathBuf,
     out: PathBuf,
+    glyph_set: PathBuf,
     cells: Vec<UVec2>,
     check: bool,
 }
@@ -95,10 +99,19 @@ fn run() -> anyhow::Result<()> {
     };
 
     let chains = load_fonts(&options.fonts)?;
+    let glyph_set = manifest::load(&options.glyph_set)?;
+    if let Some(fallback) = glyph_set.fallback()
+        && fallback != FALLBACK_GLYPH
+    {
+        anyhow::bail!(
+            "glyph set {} has fallback {fallback:?}, but the baker uses {FALLBACK_GLYPH:?}",
+            options.glyph_set.display()
+        );
+    }
 
     for cell_px in &options.cells {
         for chain in &chains {
-            let baked = bake(chain, *cell_px);
+            let baked = bake(chain, *cell_px, glyph_set.characters());
             let directory = options.out.join(cell_name(*cell_px));
             let image_path = directory.join(&baked.file.image);
             let atlas_path = directory.join(format!("glyphs_{}.ron", chain.weight));
@@ -188,6 +201,7 @@ fn cell_name(cell_px: UVec2) -> String {
 fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Option<Options>> {
     let mut fonts: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
+    let mut glyph_set: Option<PathBuf> = None;
     let mut cells: Vec<UVec2> = Vec::new();
     let mut check = false;
 
@@ -204,6 +218,10 @@ fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Option<Options>> 
                 let value = args.next().context("--out needs a directory")?;
                 out = Some(PathBuf::from(value));
             }
+            "--glyph-set" => {
+                let value = args.next().context("--glyph-set needs a file")?;
+                glyph_set = Some(PathBuf::from(value));
+            }
             "--cell" => {
                 let value = args.next().context("--cell needs a size")?;
                 cells.push(parse_cell(&value)?);
@@ -214,6 +232,7 @@ fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Option<Options>> 
 
     let fonts = fonts.unwrap_or_else(|| PathBuf::from("assets/fonts"));
     let out = out.unwrap_or_else(|| fonts.join("bake"));
+    let glyph_set = glyph_set.unwrap_or_else(|| fonts.join(manifest::DEFAULT_GLYPH_SET));
     if cells.is_empty() {
         cells = CELL_SIZES.to_vec();
     }
@@ -221,6 +240,7 @@ fn parse(args: impl Iterator<Item = String>) -> anyhow::Result<Option<Options>> 
     Ok(Some(Options {
         fonts,
         out,
+        glyph_set,
         cells,
         check,
     }))
@@ -258,7 +278,19 @@ mod tests {
         assert_eq!(options.cells.len(), 4);
         assert_eq!(options.fonts, PathBuf::from("assets/fonts"));
         assert_eq!(options.out, PathBuf::from("assets/fonts/bake"));
+        assert_eq!(
+            options.glyph_set,
+            PathBuf::from("assets/fonts/glyph_sets/default.glyphset.ron")
+        );
         assert!(!options.check);
+    }
+
+    #[test]
+    fn a_custom_glyph_set_path_is_read() {
+        let options = parse_args(&["--glyph-set", "custom.glyphset.ron"])
+            .expect("the arguments are fine")
+            .expect("there is no usage request");
+        assert_eq!(options.glyph_set, PathBuf::from("custom.glyphset.ron"));
     }
 
     #[test]

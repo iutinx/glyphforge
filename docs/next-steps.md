@@ -16,27 +16,25 @@ updated: 2026-12-11
 > prove. [[progress]] is the log of what happened; this is what happens next.
 > The design is [[architecture]]; the open questions are its §20.
 
-> [!warning] Everything below is verified on macOS only
-> Continuous integration has **never run**. Until the jobs of [[architecture]]
-> §16 have run on macOS, Windows and Linux, nothing in this note is
-> cross-platform, the determinism goldens included. See [[progress]] §2.
+> [!note] CI verified on macOS, Ubuntu and Windows
+> The M0–M3 stack was merged into `main` (`a3e9994`), and CI passed on all
+> three operating systems (fmt/clippy, cargo-deny, layer rules, and tests).
 
 ---
 
 ## 1. Where the project stands
 
-Branch `m3-scene`, pushed. The last code commit is `a3ce8e5` — the sprites,
-which closed M3 — and the commits after it are the documents; the newest of
-them is the top row of §8. The 483 tests of [[progress]] §1 are green on
-macOS; nothing should be called green anywhere else until CI has run.
+Branch `m4-glyphize`, off `main` (`a3e9994`), where M0–M3 are merged and
+green in CI. M4a is the active slice; the newest log entry is the top row
+of §8.
 
 | Milestone | State | Where |
 |---|---|---|
-| **M0** foundations | done | `m0-workspace-skeleton`, the GitHub default branch |
-| **M1** window, GPU, cell grid | done, macOS only | `m1-platform` |
-| **M2** app model, sim, assets | done **except the gamepad half of the input layer** | `m2-app-sim` |
-| **M3** 2.5D scene to G-buffer, lighting | done **except the painted layers** (deferred by the author, 2026-12-11) | `m3-scene` |
-| **M4** glyphize v1 | **next** | — |
+| **M0** foundations | done | `main` (`m0-workspace-skeleton` + `m0-gf-core`) |
+| **M1** window, GPU, cell grid | done | `main` (`m1-platform`) |
+| **M2** app model, sim, assets | done **except the gamepad half of the input layer** | `main` (`m2-app-sim`) |
+| **M3** 2.5D scene to G-buffer, lighting | done **except the painted layers** (deferred by the author, 2026-12-11) | `main` (`m3-scene`) |
+| **M4** glyphize v1 | **in progress (M4a)** | `m4-glyphize` |
 
 What the tree holds now, because M4 builds on all of it:
 
@@ -66,28 +64,11 @@ What is **not** there, and M4 is where it arrives:
 
 ---
 
-## 2. The three things to clear before M4
+## 2. The two remaining pre-M8 items (CI is cleared)
 
-None of these is on the M4 path, and the first is one click. All three are
-cheap to do and expensive to leave, and they are the reason M4 should not be
-started in the dark.
-
-1. **CI has never run — but it is one pull request away.** The workflow file
-   is on the default branch (`m0-workspace-skeleton`, since the first commit
-   `3f9c4c2`), and `on: pull_request:` has **no branch filter**, so GitHub
-   runs the jobs for a pull request into **any** base branch. `main` is needed
-   only by the `push` trigger. The reason the jobs have never run — **0 runs**,
-   checked against the API on 2026-12-11 — is that **no pull request has ever
-   been opened**.
-   The first one is
-   `https://github.com/iutinx/glyphforge/compare/m0-workspace-skeleton...m0-gf-core?expand=1`;
-   the rest of the stack follows, and an M4 slice is verified by a PR into
-   `m3-scene`. The full history is in [[progress]] §2.
-   > [!important] Nothing is cross-platform until a job has run
-   > Until then every number in this file is a macOS number, and the
-   > determinism goldens are one machine's goldens. There is no Windows
-   > machine here, so this is the only way that half of the acceptance is
-   > checked at all.
+1. ~~**CI has never run**~~ — **Done (2026-12-12):** the M0–M3 stack is
+   merged into `main` (`a3e9994`), and CI runs and passes on macOS, Ubuntu
+   and Windows.
 2. **The gamepad half of the input layer.** `gf_platform` does not poll a
    stick, so `gilrs` is still in "planned, not yet added" in [[deps]] and the
    bindings file has no gamepad bindings. This is the one unmet item of M2's
@@ -131,13 +112,11 @@ picture made of characters**.
 Every slice is one commit on one branch, and every slice ends with the
 checklist of [[architecture]] §19.4.
 
-The branch of M4 is `m4-glyphize`, off `m3-scene`, and the stack is linear:
-`m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` → `m2-app-sim` →
-`m3-scene` → `m4-glyphize`. A slice is verified by a pull request into
-`m3-scene`, which runs the jobs today (§2) — it does not wait for `main`:
+The branch of M4 is `m4-glyphize`, off `main`, and M4 slices are verified
+by pull requests into `main`:
 
 ```sh
-git switch -c m4-glyphize m3-scene
+git switch -c m4-glyphize main
 ```
 
 ### 3.3 The first slice in files
@@ -196,14 +175,10 @@ ADR before or with the slice that lands it. The house rule: a numbered ADR is
    | the tileset | `gf_render` | what the scene pass writes — world content |
    | the sprite sheet | `gf_render` | the frames of an actor — world content |
 
-   The rule under the examples is that a file lives with the crate that owns
-   the thing it describes, and a material describes glyphs, ramps and
-   colours — cell-grid concepts. **Recommendation: the type, the file, the
-   loader and the CPU reference in `gf_cellgrid`**; `gf_render` owns the
-   registry, the table upload and the pass. The other way is honest too: keep
-   §11.2 and put the reference in `gf_render` with it, which breaks §9.7
-   instead. Either way one line of [[architecture]] changes, and the ADR says
-   which and why.
+   **Settled (2026-12-12, ADR 0004): `gf_cellgrid` owns the type, the file,
+   the loader, `resolve`, and (in M4b) `reference_glyphize`**; `gf_render`
+   owns the registry, the table upload and the pass. `docs/architecture.md`
+   §11.2 has been updated.
 2. **Characters or indices.** A material is authored as **characters** (the
    ramps, the candidate lists), and the loader resolves each character to an
    atlas index through the glyph table. The GPU table holds indices, never
@@ -366,6 +341,7 @@ first.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-12 | M4a | `GlyphMaterialFile`/`Asset`/`Loader`/`resolve` in `gf_cellgrid` (ADR 0004); `GlyphSet` preserves authored order + `GlyphSetFile`/`Loader` + `default.glyphset.ron`; `gf_fontbake` reads the file with `--glyph-set` and matches the bake on disk byte-for-byte; format pages and docs updated. | 495 |
 | 2026-12-11 | — | The branches pushed: `m3-scene` (this note) and `m2-app-sim` (the five close-out commits its remote was missing). The pull request is the step that makes the jobs run. | 483 |
 | 2026-12-11 | — | The first slice given its files (§3.3, in the format §19.2 asks for), and the first decision given its second way: the tileset and the sheets are also precedents, so the rule is stated under the examples. | 483 |
 | 2026-12-11 | — | This note extended: the CI blocker re-read (a pull request runs the jobs on any base), the branch of M4 named, the ADR index completed. | 483 |

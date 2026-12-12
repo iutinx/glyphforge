@@ -1,0 +1,16 @@
+(
+    version: 1,
+    id: "water",
+    mode: ShapeMatch,
+    ramp: " .:~oO@",
+    edge_glyphs: "|/-\\",
+    candidates: "oO0|'.~:*✦",
+    edge_overlay: true,
+    color: (
+        fg: FromScene(boost: 1.1, saturate: 1.0),
+        bg: Darken(0.15),
+        palette: None,
+    ),
+    glow: 0.4,
+    weights: (mean: 1.0, shape: 0.6, edge: 0.8),
+)
