@@ -107,6 +107,28 @@ pub fn demo(
     buffer
 }
 
+/// Builds the buffer of a view of the world: the reading at the top,
+/// and nothing else.
+///
+/// The window shows a target of the G-buffer, and the cells sit over it
+/// as the reading of the frame. Every cell of the buffer but the
+/// reading's row is empty, and an empty cell lets what is under it show
+/// through (docs/architecture.md 8.6).
+#[must_use]
+pub fn reading_only(table: &GlyphTable, look: &Look, world: UVec2, reading: &str) -> CellBuffer {
+    let mut buffer = CellBuffer::new(world.x, world.y);
+    write(
+        &mut buffer,
+        table,
+        1,
+        0,
+        reading,
+        look.foreground,
+        look.background,
+    );
+    buffer
+}
+
 /// Fills the whole buffer with one colour.
 fn fill(buffer: &mut CellBuffer, table: &GlyphTable, colour: Rgba8) {
     let glyph = table.lookup(' ').map_or(0, |entry| entry.index);

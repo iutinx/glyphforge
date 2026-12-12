@@ -21,6 +21,9 @@ gf_input.workspace = true
 gf_platform.workspace = true
 gf_render.workspace = true
 gf_world.workspace = true
+# The types of the textures a pass draws into, named by the sandbox's
+# own code that arranges the passes of a frame.
+wgpu.workspace = true
 png.workspace = true
 ron.workspace = true
 serde.workspace = true

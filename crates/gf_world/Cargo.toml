@@ -14,6 +14,8 @@ workspace = true
 # The ECS behind the facade, so that a swap of it stays local.
 bevy_ecs.workspace = true
 gf_assets.workspace = true
+# The colour of a light, the one the tileset and the cells use too.
+gf_cellgrid.workspace = true
 gf_core.workspace = true
 gf_sim.workspace = true
 serde.workspace = true

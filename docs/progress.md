@@ -8,8 +8,44 @@ Updated 2026-12-10, at the end of the session that closed milestone 2: the
 sandbox is a plugin of the app now, and the gamepad half of the input layer
 and the scene of milestone 3 are what is left of it.
 
+Updated again the same day: the first slice of milestone 3 is in. The
+projection of the world and the extract of it are done (the branch
+`m3-scene`); the scene pass that draws the extract is the next slice of
+the milestone.
+
+Updated a third time, the same day still: the scene pass is in. The
+world is drawn into the G-buffer, the extract stage of the app runs,
+and the window shows a view of the G-buffer on a key (the branch
+`m3-scene`); the lighting pass, the sprites, and the debug G-buffer
+viewer's key are what is left of the milestone — the viewer's key came
+with this slice.
+
+Updated a fourth time, the next day: the lighting pass is in, and the
+milestone's acceptance is met — the four views were already there, and
+now a lamp walks the demo map and the world is lit by it. The sprites
+are the next slice of the milestone, and painted layers are deferred
+(by the author's decision, recorded in section 7).
+
+Updated a fifth time, the same day: the sprites are in. A sprite sheet
+is a file and an image, the sheets share one array texture, and the
+tiles and the sprites are painted in one far-first order. With that,
+the milestone's own list — the scene pass for the tile layers and the
+sprites, the G-buffer, the lighting, the camera and the projection
+presets, the depth sorting, the debug viewer — is done, and only the
+painted layers are left out of it.
+
 The M1 plan is summarised in section 4 below. The version agreed with the
 author also lives at `~/.opencode/plan/glyphforge-m1-plan.md`.
+
+Updated a sixth time, 2026-12-11, in a session that worked in the documents.
+The forward look is `docs/next-steps.md` now, and section 7 lost two notes
+that M2 and M3 had overtaken. The CI blocker of section 2 was re-read and is
+smaller than it was: the workflow file has been on the default branch since
+the first commit, and `on: pull_request:` has no branch filter, so a pull
+request into **any** base branch runs the jobs — `main` is only the `push`
+trigger's. With that, the branches were pushed: `m3-scene` (the two commits
+of the documents) and `m2-app-sim` (the five commits of the close-out that
+its remote was missing). The first pull request is the step that remains.
 
 ## 1. Where the repository stands
 
@@ -26,9 +62,10 @@ installs itself.
 | Branch | Commits | Contents |
 |---|---|---|
 | `m0-workspace-skeleton` | `3f9c4c2`, `6b3daf4` | Workspace skeleton, layer enforcement, CI, ADRs 0001/0002, `serde_json` security bump. **This is GitHub's default branch, because `main` never existed.** |
-| `m0-gf-core` | `0d658ec` | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
+| `m0-gf-core` | `0d658ec`, `854cd93` (serde off the yanked 1.0.229; merged forward through m1, m2, m3) | `gf_core`: ids, time, errors, logging, `dmath`, `random` |
 | `m1-platform` | `71e22a9` (platform), `904bfbd` (GPU context), `b416652` (GPU surface), `f50f39a` (shaders and timing), `2e43cf9` (cell grid), `d6202bf` (fonts and baker), `abfca8e`…`abe7ec9` (the renderer), `b0342cd`…`2936202` (the close-out), `a02be09` (the cells of a layer), `16db606` (the spikes) | `gf_platform`: window, event loop, traits; `gf_gpu`: context, surface lifecycle, shaders, pipeline cache, frame timing, headless smoke test; `gf_cellgrid`: the cell grid and the CPU rasteriser; `gf_fontbake`: the fonts and the atlases. The sandbox opens a real window, presents frames through it, and draws a picture with the baked glyphs |
 | `m2-app-sim` | fourteen commits: `7f1c732` (the asset layer), `2073a6f` (the atlas through it), `457ad5f` (the docs), `0cb97e9` (the clock, the input, the schedule), `cce8983` (the hash and the replay), `01581c3` (the docs), `243038d` (the fixed-point numbers), `5f6a10e` (the identities), `f4dcf4e` (the ECS facade and the components), `84302ab` (the camera), `61021ce` (the docs), `ae64ee6` (the actions, the bindings, the contexts), `5dd720a` (the mapper), `c8436b8` (the docs) — plus `84896af` (the app), `6766ab2` (the hash of the world), `bb00016` (the harness and the first replay), `907f372` (the colours of the picture) and the docs — plus the close-out: `5a87816` (the test of the timestamps), `0b95eef` (the data of a file read from its bytes), `8b7fb2c` (the SimDriver stage and the errors of a stage), `5190e09` (the sandbox as a plugin) and the docs | `gf_assets`: the asset server, the handles, the loader registry, the versioned file reader with its migration chain, and the watcher of the files. The atlas of the cell grid is loaded through it now, and the sandbox watches its own atlas and its own colours. `gf_sim`: the clock, the input of a tick, the schedule, the hash of the state, the replay and the allocator of the identities. `gf_world`: the ECS behind the engine's own paths, the components, the camera and the hash of the world. `gf_input`: the actions, the bindings, the contexts and the mapper. `gf_app`: the app, the plugins, the stages of the frame and the headless runner. `gf_testing`: the headless harness, the golden helpers and the first replay. The sandbox is a plugin of the app now, and the bindings of it are a file. **Milestone 2, done.** |
+| `m3-scene` | `fb2f13f` (the projection, and the record of the tick before), `be33c45` (the extract, and the record at the boundary of the tick), `c9d3213` (the G-buffer, and the scene pass that draws it), `23e3068` (the sandbox as a scene, and the key of the view), `a93313d` (the light as a transform), `1eb0a33` (the inverse of the projection), `b4b7b3d` (the lighting pass, and the lit view), `58c407a` (the lamp that walks), `f66fb6a` (the sprite sheet), `4965ecd` (the sprites among the tiles), `724f5a6` (the wanderer) | `gf_world`: `Projection25` with the four presets of the document, `PreviousTransform`, which the app records at the boundary of every tick, and the **inverse** of the projection — the depth and the place of a pixel together say where in the world it is. `gf_render`: the extract (the camera, the layers, the sprites far-ones-first, the lights, interpolated between the ticks); the **G-buffer** (albedo, normal, depth as a colour attachment, material, each with its own clear); the **scene pass** (a tile is a parallelogram of forty-four bytes and a sprite of sixty-eight, far ones first, all four targets in one pass); the **tileset**; the **debug view**; the **lighting pass** — one fullscreen draw over the albedo, the normal and the depth, into the `lit` target in `Rgba16Float`, with the ambient light and the point lights of a bounded list; and the **sprite sheet** — a versioned RON and a PNG, whose sheets share one 2D array texture. The sandbox: the demo scene, the extract stage running, the key of the view (six things: the cells, the four targets, the lit world), the lamp that walks the map, and the wanderer, a sprite of two frames. **Milestone 3, five of its slices.** |
 | `spike-s1` | `dbacb48`…`b059a63` (nineteen commits) | The throwaway code of the four spikes: a 2.5D scene, a deferred shade pass, the glyphize with its three modes, a live window, the measure of the shimmer, the measure of the performance, and the check of the readability of the UI. **The code is deleted** (the last commit); the branch is never merged. Its result is the four ADRs — `spike-s1.md`, `spike-s2.md`, `spike-s3.md` and `spike-s8.md` — which are on `m1-platform` |
 
 The stack is linear: `m0-workspace-skeleton` → `m0-gf-core` → `m1-platform` →
@@ -74,25 +111,38 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 382 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 112 edges)"
+cargo test --workspace                                 # 483 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 116 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
 Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 14; `gf_assets` 30;
-`gf_sim` 38; `gf_world` 22; `gf_input` 23; `gf_app` 13; `gf_testing` 6;
-`sandbox` 10.
+`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 76; `gf_assets` 30;
+`gf_sim` 38; `gf_world` 46; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
+`sandbox` 23.
 
 ## 2. Blocked on the author (still open)
 
-CI has **never run** (0 workflow runs). The workflow triggers on pushes to
-`main` and on pull requests, and `main` does not exist.
+CI has **never run** (0 workflow runs, checked against the API on
+2026-12-11). The reason is not `main`: the workflow file has been on the
+default branch since the first commit (`3f9c4c2`), and `on: pull_request:`
+has **no branch filter**, so a pull request into any base branch runs the
+jobs. What has never happened is that a pull request was opened. Only the
+`push` trigger needs `main`.
 
-1. Settings → Branches → rename the default branch `m0-workspace-skeleton`
-   to `main`.
-2. Open the PR: `https://github.com/iutinx/glyphforge/compare/main...m0-gf-core?expand=1`
-3. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`.
+1. Open the PR `m0-workspace-skeleton...m0-gf-core`:
+   `https://github.com/iutinx/glyphforge/compare/m0-workspace-skeleton...m0-gf-core?expand=1`
+   and watch the jobs. That is the whole unblock.
+2. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`, and
+   the rest of the stack the same way.
+3. Settings → Branches → rename the default branch `m0-workspace-skeleton`
+   to `main`, so the `push` trigger fires and the repository has a normal
+   default. This is wanted, but it is **not** a precondition for CI.
+
+The branches are pushed (2026-12-11): `m3-scene` and `m2-app-sim` are in sync
+with their remotes, and the remote of `m2-app-sim` carries the five
+close-out commits it was missing — so a pull request for it shows the branch
+as it is, not the branch as the remote had left it.
 
 Watch the jobs through the public API (no `gh` installed):
 
@@ -756,8 +806,51 @@ three slices to get right. Everything here was measured on Metal.
 - **The world has an entity of its own** — the one of the resources —
   and a query for the entity itself finds that one as well.
 
-### cargo-deny 0.22.3
+### the lighting pass, the facts
 
+- **The position of a fragment is in pixels, not in clip space.**
+  `@builtin(position)` means the clip position in the vertex stage and
+  the window position in the fragment stage: the origin is the top left
+  and the y grows down, so the texel of a fragment is its own position.
+  The lighting shader spent an afternoon reading the wrong texel before
+  this was clear.
+- **The world position of a pixel comes from the inverse of the
+  projection.** The depth is `dy·depth_a + dz·depth_b` and the screen
+  place is `dy·k_depth + dz·k_height`; the 2×2 solve is exact for all
+  four presets (the determinants are −0.875, 0.25, −1 and −0.85575).
+  A projection with neither a depth nor a height has no inverse.
+- **A `vec4` in a uniform or a storage struct sits on a sixteen byte
+  edge**, so a Rust struct that mirrors a WGSL one has to be laid out
+  with the `vec4`s first and the scalars after, and the offsets are
+  pinned by a test rather than trusted.
+- **The lit target is `Rgba16Float` and comes back as two bytes a
+  channel**; a readback of it needs a half-float decode, which the
+  device test carries.
+- **The `Rgba16Float` target binds as a float texture** with the same
+  layout the other float targets use, filterable or not.
+
+### the sprite sheets, the facts
+
+- **A sheet is an asset of the renderer, like the tileset.** The data
+  and the loader are in `gf_render`, the image is a PNG, and the GPU
+  upload is the renderer's (docs/architecture.md 11.2).
+- **The frames of a sheet are a grid, and the columns are read out of
+  the image.** The file does not say how many frames fit in a row: the
+  loader divides the width of the image by the size of a frame, and the
+  asset carries the answer.
+- **The sheets share one 2D array texture**, one layer a sheet, so that
+  every sprite is in one draw call and the painter's order holds. The
+  texture is the size of the largest sheet; a smaller sheet sits in the
+  corner of its layer and the rest of the layer is transparent.
+- **The v of a frame runs against the v of the quad.** A texture's
+  first row is the top of the image, and a sprite stands from its feet
+  up, so the base of the sprite is the bottom of the frame — `1 - sy`.
+- **A sprite is cut out, not blended.** The pixels whose alpha is under
+  half are discarded, so a pixel of the picture belongs to one surface
+  and the depth, the normal and the material of the G-buffer stay
+  coherent.
+
+### cargo-deny 0.22.3
 - `[graph]` accepts `targets`, `exclude`, `features`, `all-features`,
   `no-default-features`, `exclude-dev`, `exclude-unpublished` — there is no
   `all-targets`.
@@ -818,6 +911,21 @@ three slices to get right. Everything here was measured on Metal.
     dependency the engine does not own.
   - **The camera snaps to a quarter of a cell** and the hysteresis is
     0.15 (S8), and both are in `gf_world` now.
+  - **The light is a transform.** The light keeps what it is — the kind,
+    the reach, the brightness, the colour — and stands where its
+    `Transform25` says, the way a sprite and a layer do. The reasons are
+    the interpolation between the ticks and the hash of the world, which
+    is over the transforms: a light that could not move smoothly and
+    that the hash could not see was a light the simulation did not own.
+  - **The emissive target is not in the G-buffer yet.** §8.3 lists it and
+    §9.1 has the glyphize read it, but the scene pass writes four
+    targets and the only consumer is the glyphize. It arrives with the
+    glyphize, and the lighting adds no emissive of its own.
+  - **Painted layers are deferred** (the author's decision, 2026-12-11).
+    §7.3 and §17 name three kinds of source layer — tiles, sprites and
+    painted layers — and the acceptance of M3 names only the views and
+    the lighting. A painted layer needs a texture-set asset and a
+    per-pixel depth of its own, so it is not in this milestone.
 - **Deviation (flagged for the author):** the layer rules now apply to
   **dev-dependencies** too, which is stricter than the document's wording. It
   means a lower-layer crate tested through `gf_testing` will need an ADR and
@@ -830,6 +938,12 @@ three slices to get right. Everything here was measured on Metal.
   The workspace crates deliberately carry no `license` field.
 
 ## 7. First steps for the next session
+
+> **The forward look is `docs/next-steps.md` now.** It holds the slices of
+> milestone 4, the decisions they settle and the loose ends. This section
+> stays as the record of how the project got here, and the branch table,
+> the test counts and the acceptance tables above are the parts to keep
+> current.
 
 1. Ask the author whether the default branch has been renamed and the PRs
    opened; watch CI on all three operating systems. Nothing else should be
@@ -894,6 +1008,157 @@ three slices to get right. Everything here was measured on Metal.
    **The spikes are over** — S1, S2, S3 and S8 are done, and their results
    are the four ADRs in `docs/adr`. The code of the spike lives on the
    branch `spike-s1` and is throwaway: it is deleted when the branch is.
+
+   **M3a is done** (the branch `m3-scene`): the projection
+   (`Projection25` with its presets, in `gf_world`) and the extract (in
+   `gf_render`): the sprites sorted far-ones-first with ties by
+   identity, culled against the picture, interpolated between the
+   ticks in whole sub-units; the record of the transforms at the
+   boundary of the tick, which the app does. Two conventions the
+   extract settles, which the scene pass leans on:
+   - **The picture is in the space of the projection, and the camera's
+     own ground point is its bottom left corner.** The world ahead of
+     the camera is up the screen, which is the negative y of the
+     projection, so the picture reaches up from the camera; the ground
+     level of a side-on world sits at its bottom edge.
+   - **A sprite stands up in the world.** Its size is how wide and how
+     tall it is (the width along x, the height up), so the depth of it
+     is the depth of where it stands. A sprite that lies flat on the
+     ground is a different component, when one is needed.
+   The next slice of M3 is the scene pass: the G-buffer, the tile
+   layers drawn into it, and the wiring of the app's Extract stage,
+   which has sat empty since milestone 2. It is done now, and this is
+    what it settles:
+    - **The G-buffer is the window, and its clear values are values of
+      their own.** The albedo clears to transparent; the normal to the
+      encoded face-up one, because the ground that is not drawn is
+      flat; the depth to zero, because what is not drawn is as near as
+      the camera itself; the material to none. The formats are the ones
+      §8.3 names and the spikes settled: `Rgba8UnormSrgb`,
+      `Rgba8Unorm`, `R32Float` as a colour attachment — there is no
+      hardware depth buffer, the painter's order rules — and
+      `R16Uint`.
+    - **A tile is a parallelogram of forty-four bytes.** The instance
+      carries the near corner and the two edges of the tile's ground
+      square, in the space of the projection, so every preset is the
+      same shape to the shader; the depth is the near corner's, and how
+      much deeper the far edge is, which the GPU interpolates — the
+      depth is linear in the forward axis, and the interpolation is
+      exact. The offsets are checked by the tests, the way the layer
+      uniforms are.
+    - **The painter's order is one sort, on the CPU.** The instances
+      are sorted far-first with a stable sort, so ties keep the order
+      the builder made them in — the layers in the order of their
+      identities, the tiles of a layer row by row. A ground tiling of
+      one-unit tiles never overlaps itself; what overlaps is a raised
+      tile over the rows behind it, and the depth of the projection
+      decides which one wins (a device test holds a raised tile over
+      the ground tile two rows behind it).
+    - **The v1 tileset is flat, and tile zero draws nothing.** One
+      versioned RON: per tile, a colour, a normal (default face-up), a
+      material and a height offset. The textures of tiles come with
+      the sprites and the painted layers, where the atlas machinery is
+      needed anyway. A layer whose tileset is not loaded, or whose
+      tile the tileset does not have, is left out, with one warning,
+      not one every frame.
+    - **The debug view is a pass of its own, and the material target
+      is read, not sampled.** A target of whole numbers (`R16Uint`)
+      binds as a texture of whole numbers, so the viewer has two
+      fragment stages: one that samples a target of floats, one that
+      reads texels. The window starts on the world, and the key of the
+      view (`v`) walks the picture of cells and the four views.
+    - **The extract stage runs.** The sandbox registers a system at
+      `FrameStage::Extract` that runs `gf_render::extract` with the
+      projection the game picked, the size of the window and
+      `clock.alpha()`, and hands the `RenderWorld` to its Render
+      stage. The headless run extracts too, with nothing to cull
+      against.
+    - **The picture of the demo is drawn.** The sandbox window shows
+      the world of the demo scene in each of the four views (`cargo
+      run -p sandbox`, `--view albedo|normal|depth|material`): the
+      gradient of the depth runs up the screen, the lake is a hole in
+      it, the raised tiles are where they should be, and the material
+      view is one colour per material, with the boundaries where the
+      map has them. The device test covers every pixel of all four
+      targets of a small scene, exact but for the encoding of the
+      colour, which is held to two.
+
+    The lighting pass came next, and it is what the acceptance of the
+    milestone names. It settles this:
+    - **The light is a transform.** A light had its own place in the
+      component, and nothing else in the world does; now the light keeps
+      what it is (the kind, the reach, the brightness, the colour) and
+      stands where its `Transform25` says, so it interpolates between
+      the ticks and the hash of the world sees it move.
+    - **The inverse of the projection is what the lighting reads.** The
+      depth the G-buffer holds is `dy·depth_a + dz·depth_b`, and the
+      place of the pixel holds `dy·k_depth + dz·k_height`: two equations
+      in the two things the depth cannot say alone. The solve is in
+      `gf_world`, tested with no GPU, and a projection with neither a
+      depth nor a height says `None` rather than lighting with a place
+      that is not a place.
+    - **The shading is Lambert + ambient + point, in one fullscreen
+      draw**, over the albedo, the normal and the depth, into the `lit`
+      target in `Rgba16Float` (§8.3). No PBR and no shadows, both
+      deferred by §7.4. The lights are a bounded list of two `vec4`s in
+      a storage buffer, in the order of their identities; the ambient
+      lights are summed into one term.
+    - **The fragment position is in pixels, not clip space.** The texel
+      of a fragment is its own position; the projection-space place of
+      the pixel is the texel plus half a pixel, with the y turned down
+      from the top of the picture. This cost the slice an afternoon.
+    - **The debug view has six things to show**, and the last is the lit
+      world, brought down from HDR by a tone map (the view carries an
+      exposure).
+    - **The lamp walks the demo map**, a pure function of the tick the
+      `TickInput` carries. It reads that resource and not the reading's
+      own counter: two systems that read and write the same resource are
+      ambiguous in the ECS, and the order of an ambiguous pair is not a
+      promise.
+    - **The world is drawn in physical pixels.** The projection is in
+      pixels per unit and the picture is in physical pixels, so the
+      sandbox scales the projection by the scale factor of the screen —
+      without it the world filled three fifths of the window on this
+      Retina screen (§8.7).
+
+    The sprites came next, and they are in now. What they settle:
+    - **A sprite sheet is a file and an image.** A versioned RON with
+      the size of a frame, how many frames, the material and the
+      normal, and a PNG of RGB or RGBA beside it. The frames are a grid,
+      the width of the image over the size of a frame, the way the
+      atlas is (appendix B).
+    - **All the sheets share one texture**, a 2D array with one layer a
+      sheet, in the order of their identities. That is not thrift: the
+      painter's order is the only depth there is, so every sprite has
+      to be in one draw call, and one draw call binds one texture. The
+      texture is the size of the largest sheet and a smaller one sits
+      in the corner of its layer, padded.
+    - **A sprite stands up.** Its near corner is where it stands, its
+      right edge is its width along x and its up edge is its height,
+      and its depth is the depth of where it stands. Its colour comes
+      from the frame; its normal (the camera's way) and its material
+      from the sheet.
+    - **Cut out, not blended.** The pixels the frame does not cover are
+      discarded, so a pixel of the picture belongs to one surface and
+      the G-buffer stays coherent.
+    - **The tiles and the sprites are one list, sorted far-first
+      together.** The device test holds a raised tile over the sprite
+      behind it: the tile wins the pixels they share. Two passes would
+      draw the sprite after every tile, and it would win where it
+      should not.
+    - **The v of the frame runs against the v of the quad.** The image
+      has its first row at the top and a sprite stands from its feet
+      up, so the base of the sprite is the bottom of the frame. The
+      wanderer was upside down before that was clear.
+
+    The milestone's own list is done: the scene pass for the tile layers
+    and the sprites, the G-buffer, the lighting, the camera and the
+    projection presets, the depth sorting, the debug viewer. **The
+    painted layers are the one thing left out of it, deferred** (the
+    author's decision): they are in §7.3 and §17, they are not in the
+    acceptance sentence, and they need a texture-set pipeline and a
+    per-pixel depth of their own. The next milestone is **M4, the
+    glyphize** — the critical one.
 4. What M1.6 settled, and one thing it did not:
    - **The present pass costs pixels, not cells.** The whole world of
      sixty-five thousand cells, drawn at once into a picture of 4.7
@@ -919,10 +1184,16 @@ three slices to get right. Everything here was measured on Metal.
      shaders finally need it. Hot reload from disk is `gf_assets`' job in
      M2; today the sources are embedded with `include_str!`.
    - **The glyph set is a list in the tool.** `gf_fontbake::manifest` holds the
-     blocks of characters the bake draws. When the asset layer arrives, that
-     list becomes a file, and the baker reads it.
-6. **The atlas loader is temporary.** `gf_render::atlas` reads the three
-   files of an atlas by hand, because the renderer owns the upload of the
-   atlases (architecture.md 4.2). The asset layer of M2 (`gf_assets`)
-   replaces it; the file format itself — `gf_cellgrid::AtlasFile`, with
-   its version — is the part that stays.
+     blocks of characters the bake draws. The asset layer of M2 arrived and
+     the list did not move with it, because the glyph set is a file of the
+     glyphize, not of the asset layer: it is the first slice of M4
+     (`docs/next-steps.md` M4a) that turns it into a versioned file the
+     baker reads.
+6. **The atlas loader is temporary.** *Superseded: this was done in M2, and
+   the note is kept for the record.* `gf_render::atlas` used to read the
+   three files of an atlas by hand, because the renderer owns the upload of
+   the atlases (architecture.md 4.2). The asset layer of M2 replaced it:
+   the loader is `gf_cellgrid::atlas::AtlasLoader` now, and `gf_render` has
+   no `atlas` module at all — it keeps the GPU upload. The file format
+   itself — `gf_cellgrid::AtlasFile`, with its version — is the part that
+   stayed.

@@ -1,0 +1,18 @@
+// The sprite sheet of the sandbox: the wanderer who walks the map.
+//
+// Edit this file while the sandbox runs and the picture of the wanderer
+// changes: the file is watched, like the tileset and the colours are.
+//
+// The image is a grid of frames: the first frame is at the left, the
+// next one to its right, and so on. The wanderer has two frames, one
+// with the feet apart and one with them together, and the simulation
+// walks between them.
+
+(
+    version: 1,
+    image: "wanderer.png",
+    frame: (16, 24),
+    frames: 2,
+    material: 6,
+    normal: (x: 0.0, y: -1.0, z: 0.0),
+)
