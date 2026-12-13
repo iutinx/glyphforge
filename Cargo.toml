@@ -22,11 +22,14 @@ bevy_ecs = "0.20.1"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cargo_metadata = "0.23.1"
 directories = "6.0.0"
-egui = { version = "0.38.0", features = ["bytemuck", "serde", "ron"] }
+# Gamepad polling and hot-plug (architecture.md 12.1).
+gilrs = "0.11.2"
+egui = { version = "0.38.0", features = ["bytemuck", "default_fonts", "serde", "ron"] }
 egui-winit = { version = "0.38.0", default-features = false, features = ["bytemuck", "clipboard", "wayland", "x11"] }
 egui_dock = { version = "0.23.0", features = ["serde"] }
 gf_app = { path = "crates/gf_app", version = "0.1.0" }
 gf_assets = { path = "crates/gf_assets", version = "0.1.0" }
+gf_audio = { path = "crates/gf_audio", version = "0.1.0" }
 gf_cellgrid = { path = "crates/gf_cellgrid", version = "0.1.0" }
 gf_core = { path = "crates/gf_core", version = "0.1.0" }
 gf_editor = { path = "crates/gf_editor", version = "0.1.0" }
@@ -42,6 +45,8 @@ gf_world = { path = "crates/gf_world", version = "0.1.0" }
 # its transcendental functions deterministic across platforms. `serde` lets
 # the vector types travel in the asset files.
 glam = { version = "0.34.3", features = ["libm", "serde"] }
+# Audio playback, mixer tracks, and crossfades (architecture.md 12.2).
+kira = "0.12.6"
 libm = "0.2.16"
 naga = "31.0.1"
 # The watcher of the files, so that a change to an asset is noticed while

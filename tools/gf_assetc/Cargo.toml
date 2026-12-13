@@ -11,3 +11,14 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+anyhow.workspace = true
+gf_assets.workspace = true
+gf_cellgrid.workspace = true
+gf_core.workspace = true
+gf_input.workspace = true
+gf_ui.workspace = true
+gf_world.workspace = true
+png.workspace = true
+ron.workspace = true
+serde.workspace = true
+tracing.workspace = true

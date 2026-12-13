@@ -186,8 +186,9 @@ impl EguiWgpuRenderer {
         })
     }
 
-    /// Applies `egui::TexturesDelta` updates (allocations, sub-region writes, and frees).
-    pub fn apply_textures_delta(&mut self, context: &GpuContext, delta: &egui::TexturesDelta) {
+    /// Applies `egui::TexturesDelta` updates (allocations, sub-region writes, and frees)
+    /// and clears the delta so `epaint`'s drop check is satisfied.
+    pub fn apply_textures_delta(&mut self, context: &GpuContext, delta: &mut egui::TexturesDelta) {
         let device = context.device();
         let queue = context.queue();
 
@@ -285,6 +286,7 @@ impl EguiWgpuRenderer {
         for id in &delta.free {
             self.textures.remove(id);
         }
+        delta.clear();
     }
 
     /// Registers an engine-owned [`TextureView`] as a zero-copy `egui::TextureId`.
@@ -723,7 +725,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let output = egui_ctx.run_ui(raw_input, |ui| {
+            let mut output = egui_ctx.run_ui(raw_input, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     #[allow(clippy::cast_precision_loss)]
                     ui.image((
@@ -733,7 +735,7 @@ mod tests {
                 });
             });
 
-            renderer.apply_textures_delta(&context, &output.textures_delta);
+            renderer.apply_textures_delta(&context, &mut output.textures_delta);
             let primitives = egui_ctx.tessellate(output.shapes, output.pixels_per_point);
 
             let editor_out = Offscreen::new_with_format(

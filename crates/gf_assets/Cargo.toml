@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 gf_core.workspace = true
 notify.workspace = true
+postcard.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true

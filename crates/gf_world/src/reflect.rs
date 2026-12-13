@@ -13,10 +13,72 @@ use gf_reflect::{
 
 use crate::camera::{Camera25, CameraSnap};
 use crate::components::{
-    Collider, Identity, Light25, LightKind, Material, PreviousTransform, Sprite, TileLayer,
+    Collider, Identity, Light25, LightKind, Material, Name, PreviousTransform, Sprite, TileLayer,
     Transform25,
 };
 use crate::ecs::{Component, Entity, Mutable, Resource, World};
+
+impl Reflect for Name {
+    fn type_info() -> &'static TypeInfo {
+        static FIELDS: &[FieldInfo] = &[FieldInfo {
+            name: "name",
+            attrs: FieldAttrs {
+                min: None,
+                max: None,
+                step: None,
+                unit: None,
+                readonly: false,
+                hidden: false,
+                affects_sim: false,
+            },
+        }];
+        static INFO: TypeInfo = TypeInfo {
+            type_name: "Name",
+            fields: FIELDS,
+        };
+        &INFO
+    }
+
+    fn to_reflect(&self) -> ReflectValue {
+        ReflectValue::Struct(vec![("name", ReflectValue::String(self.0.clone()))])
+    }
+
+    fn apply_reflect(&mut self, value: &ReflectValue) -> Result<(), ReflectError> {
+        match value {
+            ReflectValue::Struct(entries) => {
+                for (name, val) in entries {
+                    self.apply_field(name, val)?;
+                }
+                Ok(())
+            }
+            _ => Err(ReflectError::TypeMismatch {
+                type_name: "Name",
+                field: "self",
+                expected: "Name",
+            }),
+        }
+    }
+
+    fn apply_field(&mut self, field: &str, value: &ReflectValue) -> Result<(), ReflectError> {
+        match field {
+            "name" => match value {
+                ReflectValue::String(s) => {
+                    self.0.clone_from(s);
+                    Ok(())
+                }
+                _ => Err(ReflectError::TypeMismatch {
+                    type_name: "Name",
+                    field: "name",
+                    expected: "String",
+                }),
+            },
+            other => Err(ReflectError::UnknownField {
+                type_name: "Name",
+                field: other.to_owned(),
+            }),
+        }
+    }
+}
 
 impl Reflect for Identity {
     fn type_info() -> &'static TypeInfo {
@@ -638,6 +700,7 @@ impl TypeRegistry {
     pub fn with_core_components() -> Self {
         let mut registry = Self::new();
         registry.register_component::<Identity>();
+        registry.register_component::<Name>();
         registry.register_component::<Transform25>();
         registry.register_component::<PreviousTransform>();
         registry.register_component::<Sprite>();

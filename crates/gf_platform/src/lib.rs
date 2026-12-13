@@ -28,6 +28,7 @@ pub mod dirs;
 pub mod error;
 pub mod events;
 pub mod fs;
+pub mod gamepad;
 pub mod input;
 pub mod platform;
 pub mod window;

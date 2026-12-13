@@ -76,9 +76,52 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-# Deferred until the relevant crates exist (architecture.md 16.1):
-#   - golden cell-buffer tests on a software GPU (M4)
-#   - shader validation (M1)
-#   - cross-platform state-hash comparison (M2)
-#   - asset validation via gf_assetc (M2)
-#   - release builds and packaging (M8)
+  assets-validate:
+    name: asset validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+      - name: Validate sandbox assets
+        run: cargo run -p gf_assetc -- validate games/sandbox
+      - name: Validate vertical_slice assets
+        run: cargo run -p gf_assetc -- validate games/vertical_slice
+
+  build-release:
+    name: release (${{ matrix.os }})
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            bin: target/release/vertical_slice
+          - os: windows-latest
+            platform: win
+            bin: target/release/vertical_slice.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.1
+      - name: Build packed assets
+        run: cargo run -p gf_assetc -- build games/vertical_slice --out dist/assets --platform ${{ matrix.platform }} --profile release
+      - name: Build release binary (macOS)
+        if: matrix.platform == 'mac'
+        run: cargo build --release -p vertical_slice
+      - name: Build release binary (Windows static CRT)
+        if: matrix.platform == 'win'
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release -p vertical_slice
+      - name: Package bundle
+        run: cargo run -p gf_cli -- package --name vertical_slice --display-name GlyphforgeSlice --bin ${{ matrix.bin }} --assets dist/assets/assets.gfpack --out dist/bundle --platform ${{ matrix.platform }}
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: vertical_slice-${{ matrix.platform }}
+          path: dist/bundle/

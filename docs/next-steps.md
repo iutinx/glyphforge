@@ -37,7 +37,7 @@ passing tests**.
 | **M5** effects | done (`M5a–M5h`) | `m5-effects` |
 | **M6** game UI toolkit | done (`S4 + M6a–M6i`) | `m6-ui` |
 | **M7** editor E1 + E2 | **done** (`S5 + M7a–M7i`) | `m7-editor` |
-| **M8** vertical slice & packaging | planned | after M7 + Pre-M8 |
+| **M8** vertical slice & packaging | **in progress** (`Pre-M8` + `S7` done; GPU/app/assets wiring pending) | `m8-vertical-slice` |
 
 What the tree provides as M7 begins:
 
@@ -117,7 +117,7 @@ Authoring)** as the v1 editor target.
 | **S4** | taffy vs custom integer layout (§10.3, D14) | M6 | **Done (`docs/adr/spike-s4.md`, ADR 0006)** |
 | **S5** | does `egui` share a `wgpu` device with the engine? | M7 | **Done (`docs/adr/spike-s5.md`, ADR 0007)** |
 | **S6** | is a toy sim bit-identical across the three OSes? | CI | **Done (`docs/adr/spike-s6.md`)** |
-| **S7** | does the toolchain and packaging work end to end? | **M8** | Open: build, sign/notarize (macOS), installer/zip (Windows) via CI |
+| **S7** | does the toolchain and packaging work end to end? | **M8** | **Done (`docs/adr/spike-s7.md`, `gf_cli package`)** |
 
 ---
 

@@ -62,7 +62,7 @@ pub const LEAF_LAYER: u8 = 6;
 
 /// Crates that must stay free of GPU, window and editor dependencies
 /// (the hard rule in CLAUDE.md).
-pub const GPU_FREE_CRATES: &[&str] = &["gf_cellgrid", "gf_sim", "gf_ui", "gf_world"];
+pub const GPU_FREE_CRATES: &[&str] = &["gf_cellgrid", "gf_reflect", "gf_sim", "gf_ui", "gf_world"];
 
 /// Direct dependencies forbidden for [`GPU_FREE_CRATES`].
 pub const BANNED_FOR_GPU_FREE: &[&str] = &[

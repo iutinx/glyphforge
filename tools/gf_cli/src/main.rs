@@ -5,16 +5,19 @@
 //! gf_cli help      show usage
 //! ```
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Context as _;
 use gf_cli::layering;
+use gf_cli::package::{PackageConfig, PackagePlatform, package_bundle};
 
 const USAGE: &str = "\
 Usage: gf_cli <command>
 
 Commands:
   layers    Check the crate layer rules (default)
+  package   Assemble a macOS .app/.zip or Windows .zip release bundle
   help      Show this message";
 
 fn main() -> ExitCode {
@@ -31,6 +34,7 @@ fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None | Some("layers") => check_layers(),
+        Some("package") => run_package(&args[1..]),
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
             Ok(())
@@ -63,4 +67,77 @@ fn check_layers() -> anyhow::Result<()> {
     }
     eprintln!("\nSee docs/architecture.md section 4.3. Adding an exception requires an ADR.");
     anyhow::bail!("{} layer rule violation(s)", violations.len())
+}
+
+fn run_package(args: &[String]) -> anyhow::Result<()> {
+    let mut name = String::from("vertical_slice");
+    let mut display_name = String::from("GlyphforgeSlice");
+    let mut version = String::from("0.1.0");
+    let mut bundle_id = String::from("dev.glyphforge.vertical_slice");
+    let mut binary_path: Option<PathBuf> = None;
+    let mut assets_pack: Option<PathBuf> = None;
+    let mut out_dir = PathBuf::from("dist");
+    let mut platform = if cfg!(target_os = "windows") {
+        PackagePlatform::Windows
+    } else {
+        PackagePlatform::MacOs
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--name" => {
+                i += 1;
+                name.clone_from(args.get(i).context("--name requires a value")?);
+            }
+            "--display-name" => {
+                i += 1;
+                display_name.clone_from(args.get(i).context("--display-name requires a value")?);
+            }
+            "--version" => {
+                i += 1;
+                version.clone_from(args.get(i).context("--version requires a value")?);
+            }
+            "--bundle-id" => {
+                i += 1;
+                bundle_id.clone_from(args.get(i).context("--bundle-id requires a value")?);
+            }
+            "--bin" => {
+                i += 1;
+                binary_path = Some(PathBuf::from(args.get(i).context("--bin requires a path")?));
+            }
+            "--assets" => {
+                i += 1;
+                assets_pack = Some(PathBuf::from(
+                    args.get(i).context("--assets requires a path")?,
+                ));
+            }
+            "--out" => {
+                i += 1;
+                out_dir = PathBuf::from(args.get(i).context("--out requires a dir")?);
+            }
+            "--platform" => {
+                i += 1;
+                platform =
+                    PackagePlatform::parse(args.get(i).context("--platform requires mac|win")?)?;
+            }
+            flag => anyhow::bail!("unknown flag `{flag}`"),
+        }
+        i += 1;
+    }
+
+    let binary_path = binary_path.context("--bin <executable> is required")?;
+    let cfg = PackageConfig {
+        name,
+        display_name,
+        version,
+        bundle_id,
+        binary_path,
+        assets_pack,
+        out_dir,
+        platform,
+    };
+    let result = package_bundle(&cfg)?;
+    println!("packaged bundle at {}", result.display());
+    Ok(())
 }

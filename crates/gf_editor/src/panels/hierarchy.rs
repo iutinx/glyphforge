@@ -2,7 +2,7 @@
 
 use gf_core::ids::SimId;
 use gf_world::Camera25;
-use gf_world::components::{Collider, Identity, Light25, LightKind, Sprite, TileLayer};
+use gf_world::components::{Collider, Identity, Light25, LightKind, Name, Sprite, TileLayer};
 use gf_world::ecs::{Entity, World};
 use gf_world::sorted_by_identity;
 
@@ -50,10 +50,14 @@ impl HierarchyPanel {
                     if world.get::<Camera25>(entity).is_some() {
                         badges.push("Camera");
                     }
+                    let base = match world.get::<Name>(entity) {
+                        Some(name) if !name.0.is_empty() => format!("{} (#{sim_id:?})", name.0),
+                        _ => format!("Entity #{sim_id:?}"),
+                    };
                     let label = if badges.is_empty() {
-                        format!("Entity #{sim_id:?}")
+                        base
                     } else {
-                        format!("Entity #{sim_id:?} [{}]", badges.join(", "))
+                        format!("{base} [{}]", badges.join(", "))
                     };
                     (entity, sim_id, label)
                 })

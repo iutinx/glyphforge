@@ -1,0 +1,41 @@
+(
+    version: 1,
+    name: "ruins_outpost",
+    entities: [
+        (
+            name: Some("wanderer"),
+            transform: Some((position: (x: 512, y: 512), height: 0)),
+            collider: Some((half: (x: 96, y: 96))),
+        ),
+        (
+            name: Some("archivist_npc"),
+            transform: Some((position: (x: 1280, y: 512), height: 0)),
+            collider: Some((half: (x: 96, y: 96))),
+        ),
+        (
+            name: Some("shadow_golem"),
+            transform: Some((position: (x: 2048, y: 768), height: 0)),
+            collider: Some((half: (x: 128, y: 128))),
+        ),
+        (
+            name: Some("brazier_west"),
+            transform: Some((position: (x: 768, y: 768), height: 64)),
+            light: Some((
+                kind: Point,
+                radius: 1280,
+                intensity: 230,
+                colour: (r: 255, g: 184, b: 96, a: 255),
+            )),
+        ),
+        (
+            name: Some("brazier_east"),
+            transform: Some((position: (x: 1792, y: 768), height: 64)),
+            light: Some((
+                kind: Point,
+                radius: 1280,
+                intensity: 210,
+                colour: (r: 120, g: 210, b: 255, a: 255),
+            )),
+        ),
+    ],
+)

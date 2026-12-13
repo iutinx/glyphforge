@@ -145,10 +145,10 @@ pub fn run_headless_editor_frame(
         ..Default::default()
     };
 
-    let output = egui_ctx.run_ui(raw_input, |ui| {
+    let mut output = egui_ctx.run_ui(raw_input, |ui| {
         draw_editor_ui(ui, app, host, gpu, state, pixels_per_point);
     });
-    renderer.apply_textures_delta(gpu, &output.textures_delta);
+    renderer.apply_textures_delta(gpu, &mut output.textures_delta);
     let primitives = egui_ctx.tessellate(output.shapes, output.pixels_per_point);
 
     let offscreen = gf_render::Offscreen::new_with_format(
@@ -627,7 +627,7 @@ impl EditorApp {
         let raw_input = egui_winit.take_egui_input(window);
         #[allow(clippy::cast_possible_truncation)]
         let ppp = scale_factor as f32;
-        let output = self.egui_ctx.run_ui(raw_input, |ui| {
+        let mut output = self.egui_ctx.run_ui(raw_input, |ui| {
             draw_editor_ui(
                 ui,
                 &mut self.app,
@@ -638,7 +638,7 @@ impl EditorApp {
             );
         });
         egui_winit.handle_platform_output(window, output.platform_output);
-        egui_renderer.apply_textures_delta(gpu, &output.textures_delta);
+        egui_renderer.apply_textures_delta(gpu, &mut output.textures_delta);
         let primitives = self
             .egui_ctx
             .tessellate(output.shapes, output.pixels_per_point);

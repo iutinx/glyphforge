@@ -30,12 +30,18 @@
 //! logged error, and the handle of it points at nothing, so the caller
 //! draws its placeholder instead of the game crashing.
 
+pub mod archive;
 pub mod error;
 pub mod handle;
 pub mod loader;
 pub mod server;
 pub mod version;
 pub mod watcher;
+
+pub use archive::{
+    ARCHIVE_FORMAT_VERSION, ArchiveEntry, ArchiveFileSource, ArchiveReader, ArchiveToc,
+    ArchiveWriter, fnv1a_64,
+};
 
 pub use error::AssetError;
 pub use handle::{Handle, WeakHandle};
