@@ -45,7 +45,9 @@ pub use archive::{
 
 pub use error::AssetError;
 pub use handle::{Handle, WeakHandle};
-pub use loader::{Asset, AssetLoader, FileSource, LoaderRegistry};
+pub use loader::{
+    Asset, AssetLoader, CompositeFileSource, DiskRootsFileSource, FileSource, LoaderRegistry,
+};
 pub use server::{AssetEvent, AssetServer, Assets};
 pub use version::{Migration, Versioned, read_versioned};
 pub use watcher::Watcher;

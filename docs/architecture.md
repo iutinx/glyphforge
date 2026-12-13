@@ -92,19 +92,19 @@ Status values: **Accepted** (settled), **Proposed** (default unless challenged),
 | D2 | Targets: **native macOS + Windows**; Linux optional later | Accepted | User requirement; Linux/Steam Deck largely free if paths/assets are clean | Steam Deck native build wanted |
 | D3 | No web/WASM target | Accepted | User requirement (real app, not browser) | Never planned |
 | D4 | GPU API: **wgpu** (Metal on macOS, DX12 on Windows, Vulkan fallback) | Accepted | One codebase, WGSL shaders | wgpu limits block a feature |
-| D5 | Windowing: **winit**; input: winit + **gilrs** for gamepads | Proposed | Standard stack | Gamepad edge cases |
+| D5 | Windowing: **winit**; input: winit + **gilrs** for gamepads | Accepted | Standard stack; `gf_platform::GamepadPoller` verified in M8 | Gamepad edge cases |
 | D6 | ECS: **bevy_ecs used standalone** (pinned) | Proposed | Mature scheduling, change detection, resources | API churn cost exceeds benefit; alternative `hecs` |
 | D7 | World dimension: **2.5D** | Accepted | User requirement; avoids 3D tooling cost | Free-camera 3D desired |
 | D8 | Look: render scene to G-buffer, **GPU glyphize** to cell buffer | Accepted | Core differentiator | Spike S1 fails |
 | D9 | Content model: **hybrid**: authored 2.5D layers/tiles/sprites (with normal/depth/material maps) through glyphize, plus hand-authored UI | Accepted | Matches reference look and keeps UI crisp | Authoring cost too high |
 | D10 | Editor: separate native app, **egui/eframe** with normal fonts and docking | Accepted | User requirement: tools look normal | egui limits block needed UX |
-| D11 | Editor links the **game crate statically** (game binary built with `editor` feature) | Proposed | Rust has no stable ABI; dylib reload is fragile | Scripting or WASM modules adopted |
+| D11 | Editor links the **game crate statically** (game binary built with `editor` feature) | Accepted (ADR 0007) | Rust has no stable ABI; `sandbox` and `vertical_slice` both link `gf_editor` behind `--features editor` | Scripting or WASM modules adopted |
 | D12 | Sim: **fixed timestep, deterministic, headless-capable** | Accepted | Tests, replays, future server | n/a |
-| D13 | Data formats: **RON** (authoring) -> packed **binary** (release), all versioned | Proposed | Human-editable plus fast load | Format pain |
+| D13 | Data formats: **RON** (authoring) -> packed **binary** (release), all versioned | Accepted | Human-editable RON + `GFARCH01` `.gfpack` archives (`gf_assetc build`) + `GFSAVE01` `postcard` saves | Format pain |
 | D14 | Layout engine for game UI: evaluate **taffy** vs custom integer-cell layout | Open | Cells are integers; flex semantics are valuable | Spike S4 |
 | D15 | Font atlas: **bitmap atlas per cell size**, optional SDF mode | Accepted (ADR 0003) | Crisp glyphs at integer sizes | Smooth scaling needed |
 | D16 | Reflection for inspector: **engine-owned `gf_reflect` + `gf_world::reflect`** | Accepted (ADR 0008) | Native `Vec2Fx`/`AssetId`/`SimId`/`Rgba8` & `FieldAttrs` without proc-macro coupling | Proc-macro ergonomics wanted |
-| D17 | Audio: **kira** (on cpal) | Proposed | Mixer, tweens, spatial | Audio needs outgrow it |
+| D17 | Audio: **kira** (on cpal) | Accepted | Mixer tracks (`music`/`sfx`/`ui`), tweens, 2D spatial pan/attenuation, fail-soft headless fallback | Audio needs outgrow it |
 | D18 | Golden-image tests compare **cell buffers**, not pixels | Accepted | GPU-independent, exact | n/a |
 | D19 | Cross-platform verification via **CI matrix** (macOS + Windows + Linux-software-GPU) | Accepted | Cannot test Windows locally | n/a |
 | D20 | Project goal: private engine first | Proposed | Avoid API-stability burden | Open-sourcing decision |
@@ -1605,9 +1605,9 @@ Read docs/architecture.md before changing any crate boundary or format.
 | O5 | Layout: taffy vs custom (D14) | Milestone 6 | **Resolved (Spike S4, ADR 0006):** custom integer cell flexbox in `gf_ui::layout` |
 | O6 | Reflection: `bevy_reflect` vs custom (D16) | Editor E2 | **Resolved (ADR 0008):** engine-owned `gf_reflect` (L2) + `gf_world::reflect::TypeRegistry` (L3) |
 | O7 | Source art pipeline (Blender passes vs painted + generated normals) | Milestone 3 | Blender pass export script + painted option |
-| O8 | Intel Mac support (universal vs Apple Silicon only) | Milestone 8 | Universal if CI cost is low |
-| O9 | Windows installer technology | Milestone 8 | `.zip` first, installer later |
-| O10 | Steam release planned? | Milestone 8 | Not initially; keep feature flag |
+| O8 | Intel Mac support (universal vs Apple Silicon only) | Milestone 8 | **Resolved (M8):** Apple Silicon primary + CI `macos-latest`; universal `lipo` optional for release tags |
+| O9 | Windows installer technology | Milestone 8 | **Resolved (Spike S7):** Portable `.zip` with `+crt-static` via `gf_cli package` |
+| O10 | Steam release planned? | Milestone 8 | **Deferred post-slice;** keep optional Cargo feature flag |
 | O11 | Scripting/mod support needed? (affects D11 and editor reload story) | After slice | No |
 | O12 | License of engine and dependency policy | Milestone 0 | Decide before accepting outside contributions |
 | O13 | Target minimum hardware (iGPU generation, Steam Deck) | Spike S2 | 2019+ integrated GPUs, Steam Deck |

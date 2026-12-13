@@ -14,8 +14,8 @@
    - Depend on `egui = "0.38.0"`, `egui-winit = "0.38.0"`, and `egui_dock = "0.23.0"` — **not** `eframe` or `egui-wgpu`.
    - `gf_editor` drives the `winit` window via `gf_gpu::GpuContext` + `gf_gpu::GpuSurface` and renders `egui::ClippedPrimitive` meshes through `gf_gpu::ShaderLibrary` (`naga`-validated WGSL) and `PipelineCache`.
    - Engine offscreen targets (`gf_render::Offscreen::new_sampled`) are bound zero-copy into `egui` panels via `EguiWgpuRenderer::register_native_texture`.
-2. **Layering exception `("sandbox", "gf_editor")`:**
-   - Add `("sandbox", "gf_editor")` to `EXCEPTIONS` in `tools/gf_cli/src/layering.rs` and `docs/architecture.md` §4.3 so `sandbox` can link `gf_editor` behind `--features editor` (with `egui*` remaining completely absent from default `sandbox` builds).
+2. **Layering exceptions `("sandbox", "gf_editor")` and `("vertical_slice", "gf_editor")`:**
+   - Add `("sandbox", "gf_editor")` and `("vertical_slice", "gf_editor")` to `EXCEPTIONS` in `tools/gf_cli/src/layering.rs` and `docs/architecture.md` §4.3 so games can link `gf_editor` behind `--features editor` (with `egui*` remaining completely absent from default game builds).
 
 ## Consequences
 

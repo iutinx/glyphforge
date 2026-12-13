@@ -40,3 +40,4 @@ pub use settings::{
 };
 pub use shell::{EditorApp, EditorState, run_headless_editor_frame};
 pub use viewport::{CellInspectPayload, EditorSceneHost, EditorViewMode, SceneViewportPanel};
+pub use wgpu::TextureView;

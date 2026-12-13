@@ -1,0 +1,17 @@
+(
+    version: 2,
+    id: "shadow_golem",
+    mode: EdgeRamp,
+    ramp: " .:-=+*#%@",
+    edge_glyphs: "|/-\\",
+    candidates: "#@%*+=|/-\\",
+    edge_overlay: true,
+    color: (
+        fg: FromScene(boost: 1.3, saturate: 1.15),
+        bg: Darken(0.1),
+        palette: None,
+    ),
+    glow: 0.35,
+    weights: (mean: 0.9, shape: 0.7, edge: 1.0),
+    animation: (shimmer_speed: 2.0, shimmer_amplitude: 0.08, stability: 0.35),
+)

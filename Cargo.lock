@@ -4219,12 +4219,16 @@ name = "vertical_slice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gf_app",
  "gf_assets",
  "gf_audio",
  "gf_cellgrid",
  "gf_core",
+ "gf_editor",
+ "gf_gpu",
  "gf_input",
  "gf_platform",
+ "gf_render",
  "gf_sim",
  "gf_ui",
  "gf_world",
