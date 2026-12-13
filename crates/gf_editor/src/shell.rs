@@ -1,39 +1,65 @@
 //! Docked `egui` + `winit` + `wgpu 31` editor application shell (`docs/architecture.md` §13.3–§13.4).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui_dock::{DockArea, Style, TabViewer};
 use gf_app::{App, FrameStage};
+use gf_cellgrid::color::Rgba8;
 use gf_cellgrid::material::GlyphMaterialFile;
+use gf_core::fixed::Vec2Fx;
 use gf_core::glam::UVec2;
 use gf_core::ids::SimId;
 use gf_core::logging::LogBuffer;
+use gf_core::time::Tick;
 use gf_gpu::config::GpuConfig;
 use gf_gpu::{AcquireOutcome, GpuContext, GpuSurface, PresentPolicy};
+use gf_sim::hash::StateHash;
+use gf_sim::input::SimInput;
+use gf_sim::replay::Replay;
+use gf_world::scene::{EntityBlueprint, SceneFile};
+use gf_world::{
+    Light25, LightKind, Transform25, WorldSnapshot, hash::state_hash as world_state_hash,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::command::{CommandStack, EditorCommandCtx};
+use crate::command::{
+    CommandStack, CreateEntityCmd, DeleteEntityCmd, EditorCommandCtx, MoveEntityCmd, PaintTilesCmd,
+    allocate_next_sim_id, capture_entity_blueprint, find_entity_by_sim_id,
+};
 use crate::console::{ConsoleActions, ConsolePanel};
 use crate::error::EditorError;
 use crate::panels::cell_inspector::cell_inspector_ui;
 use crate::panels::glyph_picker::GlyphPickerPanel;
-use crate::panels::hierarchy::HierarchyPanel;
+use crate::panels::hierarchy::{HierarchyAction, HierarchyPanel};
 use crate::panels::inspector::inspector_ui;
 use crate::panels::material_editor::MaterialEditorPanel;
 use crate::panels::readability::ReadabilityPanel;
+use crate::panels::replay::ReplayPanel;
 use crate::panels::tuner::GlyphizeTunerPanel;
 use crate::profiler::ProfilerPanel;
 use crate::renderer::EguiWgpuRenderer;
 use crate::settings::{
     EditorSettingsFile, PanelTab, default_dock_state, load_editor_settings, save_editor_settings,
+    write_ron_atomic,
 };
 use crate::viewport::{CellInspectPayload, EditorSceneHost, EditorViewMode, SceneViewportPanel};
+
+/// Active Play-in-Editor session holding the pre-Play [`WorldSnapshot`] and recorded [`Replay`].
+pub struct PlaySession {
+    /// Snapshot captured when Play started, restored on Stop.
+    pub snapshot: WorldSnapshot,
+    /// Recorded simulation inputs during Play.
+    pub replay: Replay,
+    /// Periodic `(Tick, StateHash)` checkpoints.
+    pub checkpoints: Vec<(Tick, StateHash)>,
+}
 
 /// Mutable state shared across all docked editor panels for one frame.
 pub struct EditorState {
@@ -57,18 +83,24 @@ pub struct EditorState {
     pub material_editor: MaterialEditorPanel,
     /// WCAG UI readability checker panel.
     pub readability: ReadabilityPanel,
+    /// Play-in-Editor replay & determinism scrubber panel.
+    pub replay_panel: ReplayPanel,
     /// Currently selected simulation entity ID in Hierarchy / Inspector.
     pub selected_entity: Option<SimId>,
     /// Whether the simulation is paused (Play/Pause transport).
     pub sim_paused: bool,
     /// One-shot flag to step a single sim tick while paused.
     pub step_one_tick: bool,
+    /// Active Play-in-Editor session, if currently playing.
+    pub play_session: Option<PlaySession>,
     /// Last inspected cell payload (from clicking in Scene View).
     pub inspected_cell: Option<CellInspectPayload>,
     /// Pending material save request (`None` = none, `Some(id)` = save specific, `""` = save all dirty).
     pub save_requested: Option<String>,
     /// Material IDs with unsaved edits.
     pub dirty_materials: BTreeSet<String>,
+    /// Path used by `File -> Save Scene`.
+    pub scene_save_path: PathBuf,
 }
 
 impl EditorState {
@@ -90,14 +122,53 @@ impl EditorState {
             glyph_picker: GlyphPickerPanel::default(),
             material_editor: MaterialEditorPanel::default(),
             readability: ReadabilityPanel::default(),
+            replay_panel: ReplayPanel::default(),
             selected_entity: None,
-            sim_paused: false,
+            sim_paused: true,
             step_one_tick: false,
+            play_session: None,
             inspected_cell: None,
             save_requested: None,
             dirty_materials: BTreeSet::new(),
+            scene_save_path: PathBuf::from("edited_scene.scene.ron"),
         }
     }
+}
+
+/// Starts a Play-in-Editor session by capturing a [`WorldSnapshot`].
+pub fn begin_play_in_editor(app: &mut App, state: &mut EditorState) {
+    if state.play_session.is_some() {
+        return;
+    }
+    let next_raw = {
+        let mut q = app.world_mut().query::<&gf_world::components::Identity>();
+        q.iter(app.world())
+            .map(|id| id.0.as_u64())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    };
+    let tick = app.clock().tick();
+    let snapshot = WorldSnapshot::capture(app.world_mut(), tick, next_raw);
+    let initial_hash = world_state_hash(app.world_mut());
+    state.play_session = Some(PlaySession {
+        snapshot,
+        replay: Replay::new(1),
+        checkpoints: vec![(tick, initial_hash)],
+    });
+    state.sim_paused = false;
+}
+
+/// Stops Play-in-Editor, restoring the pre-Play [`WorldSnapshot`] and storing the recorded replay.
+pub fn stop_play_in_editor(app: &mut App, state: &mut EditorState) {
+    let Some(session) = state.play_session.take() else {
+        return;
+    };
+    let _ = session.snapshot.restore(app.world_mut());
+    state.sim_paused = true;
+    state.replay_panel.replay = Some(session.replay);
+    state.replay_panel.checkpoints = session.checkpoints;
+    state.replay_panel.scrub_index = 0;
 }
 
 /// Runs a complete editor UI + scene viewport pass into an offscreen target
@@ -206,7 +277,7 @@ impl TabViewer for EditorTabViewer<'_> {
             PanelTab::SceneView => {
                 let cell_px = self.host.world_cell_px();
                 let grid_size = self.host.grid_size();
-                self.state.viewport.ui(
+                let outcome = self.state.viewport.ui(
                     ui,
                     self.app.world_mut(),
                     self.state.selected_entity,
@@ -216,6 +287,88 @@ impl TabViewer for EditorTabViewer<'_> {
                 );
                 if let Some(clicked) = self.state.viewport.clicked_cell.take() {
                     self.state.inspected_cell = self.host.inspect_cell_at(self.gpu, clicked);
+                }
+                if let Some(picked) = outcome.picked_entity {
+                    self.state.selected_entity = Some(picked);
+                }
+                if let Some((sim_id, before_pos, before_height, after_pos, after_height)) =
+                    outcome.move_drag
+                {
+                    let mut materials = copy_materials_map(self.host);
+                    let mut glyphize = *self.host.glyphize_settings();
+                    let mut graphics = self.host.graphics_settings().clone();
+                    let mut ctx = EditorCommandCtx {
+                        world: self.app.world_mut(),
+                        glyphize_settings: &mut glyphize,
+                        graphics_settings: &mut graphics,
+                        materials: &mut materials,
+                        dirty_materials: &mut self.state.dirty_materials,
+                    };
+                    let _ = self.state.commands.execute(
+                        Box::new(MoveEntityCmd {
+                            sim_id,
+                            before_pos,
+                            before_height,
+                            after_pos,
+                            after_height,
+                            epoch: self.state.commands.epoch(),
+                        }),
+                        &mut ctx,
+                    );
+                }
+                if outcome.drag_ended {
+                    self.state.commands.seal_merge();
+                }
+                if let Some((layer_id, edits)) = outcome.tile_stroke {
+                    let mut materials = copy_materials_map(self.host);
+                    let mut glyphize = *self.host.glyphize_settings();
+                    let mut graphics = self.host.graphics_settings().clone();
+                    let mut ctx = EditorCommandCtx {
+                        world: self.app.world_mut(),
+                        glyphize_settings: &mut glyphize,
+                        graphics_settings: &mut graphics,
+                        materials: &mut materials,
+                        dirty_materials: &mut self.state.dirty_materials,
+                    };
+                    let _ = self
+                        .state
+                        .commands
+                        .execute(Box::new(PaintTilesCmd { layer_id, edits }), &mut ctx);
+                }
+                if let Some(pos) = outcome.place_light_at {
+                    let new_id = allocate_next_sim_id(self.app.world_mut());
+                    let mut materials = copy_materials_map(self.host);
+                    let mut glyphize = *self.host.glyphize_settings();
+                    let mut graphics = self.host.graphics_settings().clone();
+                    let mut ctx = EditorCommandCtx {
+                        world: self.app.world_mut(),
+                        glyphize_settings: &mut glyphize,
+                        graphics_settings: &mut graphics,
+                        materials: &mut materials,
+                        dirty_materials: &mut self.state.dirty_materials,
+                    };
+                    let _ = self.state.commands.execute(
+                        Box::new(CreateEntityCmd {
+                            cmd_label: "Place Light".to_owned(),
+                            blueprint: EntityBlueprint {
+                                name: Some(format!("light_{}", new_id.as_u64())),
+                                sim_id: Some(new_id),
+                                transform: Some(Transform25 {
+                                    position: pos,
+                                    height: 64,
+                                }),
+                                light: Some(Light25 {
+                                    kind: LightKind::Point,
+                                    radius: 1024,
+                                    intensity: 220,
+                                    colour: Rgba8::new(255, 196, 120, 255),
+                                }),
+                                ..EntityBlueprint::default()
+                            },
+                        }),
+                        &mut ctx,
+                    );
+                    self.state.selected_entity = Some(new_id);
                 }
             }
             PanelTab::Console => {
@@ -243,9 +396,139 @@ impl TabViewer for EditorTabViewer<'_> {
                 );
             }
             PanelTab::Hierarchy => {
-                self.state
-                    .hierarchy
-                    .ui(ui, self.app.world_mut(), &mut self.state.selected_entity);
+                if let Some(action) = self.state.hierarchy.ui(
+                    ui,
+                    self.app.world_mut(),
+                    &mut self.state.selected_entity,
+                ) {
+                    let mut materials = copy_materials_map(self.host);
+                    let mut glyphize = *self.host.glyphize_settings();
+                    let mut graphics = self.host.graphics_settings().clone();
+                    match action {
+                        HierarchyAction::CreateEmpty => {
+                            let new_id = allocate_next_sim_id(self.app.world_mut());
+                            let mut ctx = EditorCommandCtx {
+                                world: self.app.world_mut(),
+                                glyphize_settings: &mut glyphize,
+                                graphics_settings: &mut graphics,
+                                materials: &mut materials,
+                                dirty_materials: &mut self.state.dirty_materials,
+                            };
+                            if self
+                                .state
+                                .commands
+                                .execute(
+                                    Box::new(CreateEntityCmd {
+                                        cmd_label: "Create Entity".to_owned(),
+                                        blueprint: EntityBlueprint {
+                                            name: Some(format!("entity_{}", new_id.as_u64())),
+                                            sim_id: Some(new_id),
+                                            transform: Some(Transform25::new()),
+                                            ..EntityBlueprint::default()
+                                        },
+                                    }),
+                                    &mut ctx,
+                                )
+                                .is_ok()
+                            {
+                                self.state.selected_entity = Some(new_id);
+                            }
+                        }
+                        HierarchyAction::CreateLight => {
+                            let new_id = allocate_next_sim_id(self.app.world_mut());
+                            let mut ctx = EditorCommandCtx {
+                                world: self.app.world_mut(),
+                                glyphize_settings: &mut glyphize,
+                                graphics_settings: &mut graphics,
+                                materials: &mut materials,
+                                dirty_materials: &mut self.state.dirty_materials,
+                            };
+                            if self
+                                .state
+                                .commands
+                                .execute(
+                                    Box::new(CreateEntityCmd {
+                                        cmd_label: "Create Light".to_owned(),
+                                        blueprint: EntityBlueprint {
+                                            name: Some(format!("light_{}", new_id.as_u64())),
+                                            sim_id: Some(new_id),
+                                            transform: Some(Transform25 {
+                                                position: Vec2Fx::ZERO,
+                                                height: 64,
+                                            }),
+                                            light: Some(Light25 {
+                                                kind: LightKind::Point,
+                                                radius: 1024,
+                                                intensity: 220,
+                                                colour: Rgba8::new(255, 196, 120, 255),
+                                            }),
+                                            ..EntityBlueprint::default()
+                                        },
+                                    }),
+                                    &mut ctx,
+                                )
+                                .is_ok()
+                            {
+                                self.state.selected_entity = Some(new_id);
+                            }
+                        }
+                        HierarchyAction::Duplicate(src_id) => {
+                            if let Some(entity) =
+                                find_entity_by_sim_id(self.app.world_mut(), src_id)
+                            {
+                                let mut bp =
+                                    capture_entity_blueprint(self.app.world(), entity, src_id);
+                                let new_id = allocate_next_sim_id(self.app.world_mut());
+                                bp.sim_id = Some(new_id);
+                                bp.name = bp.name.map(|n| format!("{n}_copy"));
+                                let mut ctx = EditorCommandCtx {
+                                    world: self.app.world_mut(),
+                                    glyphize_settings: &mut glyphize,
+                                    graphics_settings: &mut graphics,
+                                    materials: &mut materials,
+                                    dirty_materials: &mut self.state.dirty_materials,
+                                };
+                                if self
+                                    .state
+                                    .commands
+                                    .execute(
+                                        Box::new(CreateEntityCmd {
+                                            cmd_label: "Duplicate Entity".to_owned(),
+                                            blueprint: bp,
+                                        }),
+                                        &mut ctx,
+                                    )
+                                    .is_ok()
+                                {
+                                    self.state.selected_entity = Some(new_id);
+                                }
+                            }
+                        }
+                        HierarchyAction::Delete(target_id) => {
+                            let mut ctx = EditorCommandCtx {
+                                world: self.app.world_mut(),
+                                glyphize_settings: &mut glyphize,
+                                graphics_settings: &mut graphics,
+                                materials: &mut materials,
+                                dirty_materials: &mut self.state.dirty_materials,
+                            };
+                            if self
+                                .state
+                                .commands
+                                .execute(
+                                    Box::new(DeleteEntityCmd {
+                                        sim_id: target_id,
+                                        captured: None,
+                                    }),
+                                    &mut ctx,
+                                )
+                                .is_ok()
+                            {
+                                self.state.selected_entity = None;
+                            }
+                        }
+                    }
+                }
             }
             PanelTab::Inspector => {
                 let mut materials = copy_materials_map(self.host);
@@ -327,6 +610,9 @@ impl TabViewer for EditorTabViewer<'_> {
                     &mut self.state.viewport.readability_failures,
                 );
             }
+            PanelTab::Replay => {
+                self.state.replay_panel.ui(ui);
+            }
         }
     }
 }
@@ -365,6 +651,11 @@ fn draw_editor_ui(
     egui::Panel::top("gf_editor_menu_bar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if ui.button("Save Scene").clicked() {
+                    let scene = SceneFile::from_world(app.world_mut(), "edited_scene");
+                    let _ = write_ron_atomic(&state.scene_save_path, &scene);
+                    ui.close();
+                }
                 if ui.button("Reload Assets").clicked() {
                     console_actions.reload_requested = true;
                     ui.close();
@@ -408,19 +699,28 @@ fn draw_editor_ui(
             });
 
             ui.separator();
-            let play_label = if state.sim_paused {
-                "▶ Play"
+            if state.play_session.is_none() {
+                if ui.button("▶ Play").clicked() {
+                    begin_play_in_editor(app, state);
+                }
             } else {
-                "⏸ Pause"
-            };
-            if ui.button(play_label).clicked() {
-                state.sim_paused = !state.sim_paused;
-            }
-            if ui
-                .add_enabled(state.sim_paused, egui::Button::new("⏭ Step"))
-                .clicked()
-            {
-                state.step_one_tick = true;
+                let pause_label = if state.sim_paused {
+                    "▶ Resume"
+                } else {
+                    "⏸ Pause"
+                };
+                if ui.button(pause_label).clicked() {
+                    state.sim_paused = !state.sim_paused;
+                }
+                if ui
+                    .add_enabled(state.sim_paused, egui::Button::new("⏭ Step"))
+                    .clicked()
+                {
+                    state.step_one_tick = true;
+                }
+                if ui.button("⏹ Stop").clicked() {
+                    stop_play_in_editor(app, state);
+                }
             }
             ui.separator();
             ui.monospace(format!("Tick: {}", app.clock().tick()));
@@ -579,10 +879,26 @@ impl EditorApp {
             }
         }
 
-        // Step asset hot-reload and optional simulation.
+        // Step asset hot-reload and optional simulation (recording PIE replay if active).
         self.app.run_stage(FrameStage::First);
         if !self.state.sim_paused {
+            if let Some(session) = self.state.play_session.as_mut() {
+                let tick = self.app.clock().tick();
+                let actions = self.app.input().frame();
+                session.replay.push(SimInput {
+                    tick,
+                    actions,
+                    commands: Vec::new(),
+                });
+            }
             self.app.run_stage(FrameStage::SimDriver);
+            if let Some(session) = self.state.play_session.as_mut() {
+                let tick = self.app.clock().tick();
+                if tick.as_u64().is_multiple_of(30) {
+                    let h = world_state_hash(self.app.world_mut());
+                    session.checkpoints.push((tick, h));
+                }
+            }
         } else if self.state.step_one_tick {
             self.state.step_one_tick = false;
             self.app.sim_tick();
@@ -792,3 +1108,31 @@ impl ApplicationHandler for EditorApp {
 
 /// Keeps [`Duration`] in scope for callers measuring editor frames.
 pub type FrameDuration = Duration;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gf_world::Transform25;
+
+    #[test]
+    fn pie_play_step_stop_restores_exact_state_hash() {
+        let mut app = App::new();
+        let entity = app.spawn(Transform25::at(Vec2Fx::new(256, 512)));
+        let hash_before = world_state_hash(app.world_mut());
+
+        let mut state = EditorState::new(LogBuffer::new());
+        begin_play_in_editor(&mut app, &mut state);
+        assert!(state.play_session.is_some());
+
+        // Mutate the world during Play-in-Editor.
+        if let Some(mut t) = app.world_mut().get_mut::<Transform25>(entity) {
+            t.position = Vec2Fx::new(1024, 2048);
+        }
+        assert_ne!(world_state_hash(app.world_mut()), hash_before);
+
+        stop_play_in_editor(&mut app, &mut state);
+        assert!(state.play_session.is_none());
+        assert!(state.replay_panel.replay.is_some());
+        assert_eq!(world_state_hash(app.world_mut()), hash_before);
+    }
+}

@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gf_cellgrid::glyphize::GlyphizeSettings;
 use gf_cellgrid::material::GlyphMaterialFile;
+use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
 use gf_reflect::ReflectValue;
-use gf_world::GraphicsSettings;
-use gf_world::TypeRegistry;
-use gf_world::components::Identity;
+use gf_sim::ids::SimIdAllocator;
+use gf_world::components::{Identity, Name, TileLayer, Transform25};
 use gf_world::ecs::{Entity, World};
+use gf_world::scene::EntityBlueprint;
+use gf_world::{Camera25, Collider, GraphicsSettings, Light25, Material, Sprite, TypeRegistry};
 
 use crate::error::EditorError;
 
@@ -225,7 +227,7 @@ impl CommandStack {
     }
 }
 
-fn find_entity_by_sim_id(world: &mut World, sim_id: SimId) -> Option<Entity> {
+pub(crate) fn find_entity_by_sim_id(world: &mut World, sim_id: SimId) -> Option<Entity> {
     let mut query = world.query::<(Entity, &Identity)>();
     query
         .iter(world)
@@ -472,6 +474,212 @@ impl EditorCommand for EditMaterialCmd {
     }
 }
 
+/// Allocates the next unused [`SimId`] in `world` deterministically.
+#[must_use]
+pub fn allocate_next_sim_id(world: &mut World) -> SimId {
+    let mut query = world.query::<&Identity>();
+    let max_id = query.iter(world).map(|id| id.0.as_u64()).max().unwrap_or(0);
+    SimId::new(max_id.saturating_add(1))
+}
+
+/// Captures an [`EntityBlueprint`] for `entity` in `world`.
+#[must_use]
+pub fn capture_entity_blueprint(world: &World, entity: Entity, sim_id: SimId) -> EntityBlueprint {
+    let er = world.entity(entity);
+    EntityBlueprint {
+        name: er.get::<Name>().map(|n| n.0.clone()),
+        sim_id: Some(sim_id),
+        transform: er.get::<Transform25>().copied(),
+        sprite: er.get::<Sprite>().cloned(),
+        tile_layer: er.get::<TileLayer>().cloned(),
+        material: er.get::<Material>().cloned(),
+        light: er.get::<Light25>().copied(),
+        collider: er.get::<Collider>().copied(),
+        camera: er.get::<Camera25>().copied(),
+    }
+}
+
+/// Spawns a new entity from `blueprint` with a fixed [`SimId`] (undoable).
+pub struct CreateEntityCmd {
+    /// Human-readable command label.
+    pub cmd_label: String,
+    /// Blueprint to spawn (must have `sim_id: Some(...)`).
+    pub blueprint: EntityBlueprint,
+}
+
+impl EditorCommand for CreateEntityCmd {
+    fn label(&self) -> &str {
+        &self.cmd_label
+    }
+
+    fn apply(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let mut alloc = SimIdAllocator::new();
+        let _ = self.blueprint.spawn_into(ctx.world, &mut alloc);
+        Ok(())
+    }
+
+    fn revert(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let Some(id) = self.blueprint.sim_id else {
+            return Err(EditorError::Command(
+                "CreateEntityCmd missing sim_id".to_owned(),
+            ));
+        };
+        let entity = find_entity_by_sim_id(ctx.world, id)
+            .ok_or_else(|| EditorError::Command(format!("entity {id:?} not found")))?;
+        ctx.world.despawn(entity);
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Deletes an entity by [`SimId`], restoring its exact [`EntityBlueprint`] on undo.
+pub struct DeleteEntityCmd {
+    /// Target entity ID.
+    pub sim_id: SimId,
+    /// Captured blueprint populated on first `apply`.
+    pub captured: Option<EntityBlueprint>,
+}
+
+impl EditorCommand for DeleteEntityCmd {
+    fn label(&self) -> &'static str {
+        "Delete Entity"
+    }
+
+    fn apply(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let entity = find_entity_by_sim_id(ctx.world, self.sim_id)
+            .ok_or_else(|| EditorError::Command(format!("entity {:?} not found", self.sim_id)))?;
+        if self.captured.is_none() {
+            self.captured = Some(capture_entity_blueprint(ctx.world, entity, self.sim_id));
+        }
+        ctx.world.despawn(entity);
+        Ok(())
+    }
+
+    fn revert(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let Some(bp) = &self.captured else {
+            return Err(EditorError::Command(
+                "DeleteEntityCmd has no captured blueprint".to_owned(),
+            ));
+        };
+        let mut alloc = SimIdAllocator::new();
+        let _ = bp.spawn_into(ctx.world, &mut alloc);
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Coalescing 2.5D translation command for Scene View gizmo drags.
+pub struct MoveEntityCmd {
+    /// Target entity ID.
+    pub sim_id: SimId,
+    /// Ground position before move.
+    pub before_pos: Vec2Fx,
+    /// Height before move.
+    pub before_height: i32,
+    /// Ground position after move.
+    pub after_pos: Vec2Fx,
+    /// Height after move.
+    pub after_height: i32,
+    /// Drag-coalescing epoch.
+    pub epoch: u64,
+}
+
+impl EditorCommand for MoveEntityCmd {
+    fn label(&self) -> &'static str {
+        "Move Entity"
+    }
+
+    fn apply(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let entity = find_entity_by_sim_id(ctx.world, self.sim_id)
+            .ok_or_else(|| EditorError::Command(format!("entity {:?} not found", self.sim_id)))?;
+        let Some(mut t) = ctx.world.get_mut::<Transform25>(entity) else {
+            return Err(EditorError::Command("entity has no Transform25".to_owned()));
+        };
+        t.position = self.after_pos;
+        t.height = self.after_height;
+        Ok(())
+    }
+
+    fn revert(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let entity = find_entity_by_sim_id(ctx.world, self.sim_id)
+            .ok_or_else(|| EditorError::Command(format!("entity {:?} not found", self.sim_id)))?;
+        let Some(mut t) = ctx.world.get_mut::<Transform25>(entity) else {
+            return Err(EditorError::Command("entity has no Transform25".to_owned()));
+        };
+        t.position = self.before_pos;
+        t.height = self.before_height;
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn merge_with(&mut self, newer: &dyn EditorCommand) -> bool {
+        let Some(other) = newer.as_any().downcast_ref::<Self>() else {
+            return false;
+        };
+        if self.sim_id == other.sim_id && self.epoch == other.epoch {
+            self.after_pos = other.after_pos;
+            self.after_height = other.after_height;
+            return true;
+        }
+        false
+    }
+}
+
+/// Reversible tile-painting stroke on a [`TileLayer`].
+pub struct PaintTilesCmd {
+    /// Target [`TileLayer`] entity ID.
+    pub layer_id: SimId,
+    /// `(tile_index, old_tile_id, new_tile_id)` entries.
+    pub edits: Vec<(usize, u32, u32)>,
+}
+
+impl EditorCommand for PaintTilesCmd {
+    fn label(&self) -> &'static str {
+        "Paint Tiles"
+    }
+
+    fn apply(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let entity = find_entity_by_sim_id(ctx.world, self.layer_id)
+            .ok_or_else(|| EditorError::Command(format!("layer {:?} not found", self.layer_id)))?;
+        let Some(mut layer) = ctx.world.get_mut::<TileLayer>(entity) else {
+            return Err(EditorError::Command("entity has no TileLayer".to_owned()));
+        };
+        for &(idx, _, new_val) in &self.edits {
+            if let Some(slot) = layer.tiles.get_mut(idx) {
+                *slot = new_val;
+            }
+        }
+        Ok(())
+    }
+
+    fn revert(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let entity = find_entity_by_sim_id(ctx.world, self.layer_id)
+            .ok_or_else(|| EditorError::Command(format!("layer {:?} not found", self.layer_id)))?;
+        let Some(mut layer) = ctx.world.get_mut::<TileLayer>(entity) else {
+            return Err(EditorError::Command("entity has no TileLayer".to_owned()));
+        };
+        for &(idx, old_val, _) in self.edits.iter().rev() {
+            if let Some(slot) = layer.tiles.get_mut(idx) {
+                *slot = old_val;
+            }
+        }
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,5 +801,110 @@ mod tests {
             stack.redo(&mut ctx).expect("redo tx");
             assert!((ctx.glyphize_settings.hysteresis - 0.25).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn entity_lifecycle_move_and_tile_paint_undo_cleanly() {
+        let (mut world, id) = test_world();
+        let layer_id = SimId::new(2);
+        world.spawn((
+            Identity(layer_id),
+            TileLayer {
+                tileset: gf_core::ids::AssetId::default(),
+                tiles: vec![1, 1, 1, 1],
+                columns: 2,
+                height: 0,
+            },
+        ));
+        let mut glyphize = GlyphizeSettings::default();
+        let mut graphics = GraphicsSettings::default();
+        let mut materials = BTreeMap::new();
+        let mut dirty = BTreeSet::new();
+        let mut stack = CommandStack::new();
+        let hash_initial = gf_world::hash::state_hash(&mut world);
+
+        {
+            let mut ctx = EditorCommandCtx {
+                world: &mut world,
+                glyphize_settings: &mut glyphize,
+                graphics_settings: &mut graphics,
+                materials: &mut materials,
+                dirty_materials: &mut dirty,
+            };
+
+            // Create & delete entity
+            let new_id = allocate_next_sim_id(ctx.world);
+            assert_eq!(new_id.as_u64(), 3);
+            stack
+                .execute(
+                    Box::new(CreateEntityCmd {
+                        cmd_label: "Create Entity".to_owned(),
+                        blueprint: EntityBlueprint {
+                            name: Some("prop".to_owned()),
+                            sim_id: Some(new_id),
+                            transform: Some(Transform25::at(Vec2Fx::new(256, 256))),
+                            ..EntityBlueprint::default()
+                        },
+                    }),
+                    &mut ctx,
+                )
+                .expect("create");
+            assert!(find_entity_by_sim_id(ctx.world, new_id).is_some());
+
+            stack
+                .execute(
+                    Box::new(DeleteEntityCmd {
+                        sim_id: new_id,
+                        captured: None,
+                    }),
+                    &mut ctx,
+                )
+                .expect("delete");
+            assert!(find_entity_by_sim_id(ctx.world, new_id).is_none());
+
+            // Coalesced move
+            stack
+                .execute(
+                    Box::new(MoveEntityCmd {
+                        sim_id: id,
+                        before_pos: Vec2Fx::ZERO,
+                        before_height: 0,
+                        after_pos: Vec2Fx::new(128, 64),
+                        after_height: 32,
+                        epoch: stack.epoch(),
+                    }),
+                    &mut ctx,
+                )
+                .expect("move 1");
+            stack
+                .execute(
+                    Box::new(MoveEntityCmd {
+                        sim_id: id,
+                        before_pos: Vec2Fx::new(128, 64),
+                        before_height: 32,
+                        after_pos: Vec2Fx::new(512, 256),
+                        after_height: 64,
+                        epoch: stack.epoch(),
+                    }),
+                    &mut ctx,
+                )
+                .expect("move 2");
+
+            // Tile paint stroke
+            stack
+                .execute(
+                    Box::new(PaintTilesCmd {
+                        layer_id,
+                        edits: vec![(0, 1, 5), (3, 1, 4)],
+                    }),
+                    &mut ctx,
+                )
+                .expect("paint");
+
+            // Undo all 4 entries back to initial state hash.
+            while stack.undo(&mut ctx).expect("undo") {}
+        }
+
+        assert_eq!(gf_world::hash::state_hash(&mut world), hash_initial);
     }
 }

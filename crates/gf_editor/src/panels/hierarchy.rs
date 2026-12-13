@@ -6,6 +6,19 @@ use gf_world::components::{Collider, Identity, Light25, LightKind, Name, Sprite,
 use gf_world::ecs::{Entity, World};
 use gf_world::sorted_by_identity;
 
+/// Action requested by the user from [`HierarchyPanel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HierarchyAction {
+    /// Spawn a new empty entity with a `Transform25`.
+    CreateEmpty,
+    /// Spawn a new point `Light25` entity.
+    CreateLight,
+    /// Duplicate the selected entity.
+    Duplicate(SimId),
+    /// Delete the selected entity.
+    Delete(SimId),
+}
+
 /// State for the docked Hierarchy panel.
 #[derive(Default)]
 pub struct HierarchyPanel {
@@ -14,8 +27,30 @@ pub struct HierarchyPanel {
 }
 
 impl HierarchyPanel {
-    /// Draws the Hierarchy panel inside `ui`.
-    pub fn ui(&mut self, ui: &mut egui::Ui, world: &mut World, selected: &mut Option<SimId>) {
+    /// Draws the Hierarchy panel inside `ui`, returning any requested lifecycle action.
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        world: &mut World,
+        selected: &mut Option<SimId>,
+    ) -> Option<HierarchyAction> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            if ui.button("+ Entity").clicked() {
+                action = Some(HierarchyAction::CreateEmpty);
+            }
+            if ui.button("+ Light").clicked() {
+                action = Some(HierarchyAction::CreateLight);
+            }
+            if let Some(sel) = *selected {
+                if ui.button("Dup").clicked() {
+                    action = Some(HierarchyAction::Duplicate(sel));
+                }
+                if ui.button("Del").clicked() {
+                    action = Some(HierarchyAction::Delete(sel));
+                }
+            }
+        });
         ui.horizontal(|ui| {
             ui.label("Search:");
             ui.text_edit_singleline(&mut self.search);
@@ -80,5 +115,6 @@ impl HierarchyPanel {
                 }
             }
         });
+        action
     }
 }

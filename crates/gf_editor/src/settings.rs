@@ -36,6 +36,8 @@ pub enum PanelTab {
     Profiler,
     /// WCAG UI readability checker.
     Readability,
+    /// Play-in-Editor replay recording & determinism scrubber.
+    Replay,
 }
 
 impl PanelTab {
@@ -53,6 +55,7 @@ impl PanelTab {
             Self::Console => "Console",
             Self::Profiler => "Profiler",
             Self::Readability => "Readability",
+            Self::Replay => "Replay",
         }
     }
 }
@@ -116,6 +119,7 @@ pub fn default_dock_state() -> DockState<PanelTab> {
             PanelTab::Profiler,
             PanelTab::CellInspector,
             PanelTab::Readability,
+            PanelTab::Replay,
         ],
     );
     state

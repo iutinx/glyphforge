@@ -1485,6 +1485,7 @@ dependencies = [
  "gf_platform",
  "gf_reflect",
  "gf_render",
+ "gf_sim",
  "gf_ui",
  "gf_world",
  "ron",
