@@ -29,8 +29,10 @@
 pub mod app;
 pub mod runner;
 pub mod stages;
+pub mod ui_plugin;
 
 pub use app::{App, AppError, FrameSystem, Plugin, PluginGroup};
 pub use stages::FrameStage;
+pub use ui_plugin::UiPlugin;
 
 pub use gf_sim::schedule::SimStage;

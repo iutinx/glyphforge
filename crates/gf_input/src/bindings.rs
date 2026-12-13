@@ -9,7 +9,7 @@ use std::any::Any;
 use std::path::Path;
 
 use gf_assets::{AssetError, AssetLoader, FileSource, Versioned, read_versioned};
-use gf_platform::events::{Key, MouseButton};
+use gf_platform::events::{GamepadAxis, GamepadButton, Key, MouseButton};
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{Action, ActionMap};
@@ -43,6 +43,22 @@ pub enum Binding {
         /// Which way it moves it: -1 or 1.
         direction: i8,
     },
+    /// A gamepad button presses an action.
+    GamepadButton {
+        /// The action it presses.
+        action: String,
+        /// The gamepad button.
+        button: GamepadButton,
+    },
+    /// A gamepad analog axis moves an action in one direction.
+    GamepadAxis {
+        /// The action it moves.
+        action: String,
+        /// The gamepad axis.
+        axis: GamepadAxis,
+        /// Which way it moves it: `-1` or `1`.
+        direction: i8,
+    },
 }
 
 impl Binding {
@@ -50,9 +66,11 @@ impl Binding {
     #[must_use]
     pub fn action(&self) -> &str {
         match self {
-            Self::Key { action, .. } | Self::Mouse { action, .. } | Self::Axis { action, .. } => {
-                action
-            }
+            Self::Key { action, .. }
+            | Self::Mouse { action, .. }
+            | Self::Axis { action, .. }
+            | Self::GamepadButton { action, .. }
+            | Self::GamepadAxis { action, .. } => action,
         }
     }
 }

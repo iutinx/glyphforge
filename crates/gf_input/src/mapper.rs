@@ -13,12 +13,31 @@
 
 use std::collections::BTreeSet;
 
-use gf_platform::events::{Key, MouseButton, RawInputEvent};
+use gf_platform::events::{GamepadAxis, GamepadButton, Key, MouseButton, RawInputEvent};
 use gf_sim::input::ActionFrame;
 
 use crate::actions::{ActionKind, ActionMap};
 use crate::bindings::{Binding, Context};
 use crate::context::ContextStack;
+
+/// Which input device family the player used most recently.
+///
+/// Used by UI prompt bars so keyboard/mouse and gamepad hints are never shown
+/// simultaneously (`docs/architecture.md` §10.5).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum ActiveDevice {
+    /// Keyboard and/or mouse.
+    #[default]
+    KeyboardMouse,
+    /// Gamepad / controller.
+    Gamepad,
+}
+
+/// Default threshold for treating an analog gamepad axis deflection as a
+/// digital press or active-device switch.
+const GAMEPAD_AXIS_THRESHOLD: f32 = 0.25;
 
 /// Turns the raw events into the actions of a tick.
 #[derive(Clone, Debug)]
@@ -33,6 +52,8 @@ pub struct Actions {
     pressed: BTreeSet<u16>,
     /// The actions that came up since the last frame.
     released: BTreeSet<u16>,
+    /// Most recently active device family.
+    active_device: ActiveDevice,
 }
 
 impl Actions {
@@ -45,6 +66,7 @@ impl Actions {
             held: BTreeSet::new(),
             pressed: BTreeSet::new(),
             released: BTreeSet::new(),
+            active_device: ActiveDevice::KeyboardMouse,
         }
     }
 
@@ -82,6 +104,7 @@ impl Actions {
                 repeat,
                 ..
             } => {
+                self.active_device = ActiveDevice::KeyboardMouse;
                 if *repeat {
                     return;
                 }
@@ -90,12 +113,60 @@ impl Actions {
                 }
             }
             RawInputEvent::MouseButton { button, pressed } => {
+                self.active_device = ActiveDevice::KeyboardMouse;
                 for action in self.bindings_for_mouse(*button) {
                     self.set(&action, 0, *pressed);
                 }
             }
-            RawInputEvent::MouseMoved { .. } | RawInputEvent::MouseScroll { .. } => {}
+            RawInputEvent::MouseMoved { .. } | RawInputEvent::MouseScroll { .. } => {
+                self.active_device = ActiveDevice::KeyboardMouse;
+            }
+            RawInputEvent::GamepadButton {
+                button, pressed, ..
+            } => {
+                self.active_device = ActiveDevice::Gamepad;
+                for action in self.bindings_for_gamepad_button(*button) {
+                    self.set(&action, 0, *pressed);
+                }
+            }
+            RawInputEvent::GamepadAxis { axis, value, .. } => {
+                if value.abs() > GAMEPAD_AXIS_THRESHOLD {
+                    self.active_device = ActiveDevice::Gamepad;
+                }
+                for (action, direction) in self.bindings_for_gamepad_axis(*axis) {
+                    let active = match direction {
+                        d if d > 0 => *value > GAMEPAD_AXIS_THRESHOLD,
+                        d if d < 0 => *value < -GAMEPAD_AXIS_THRESHOLD,
+                        _ => false,
+                    };
+                    self.set(&action, direction, active);
+                }
+            }
         }
+    }
+
+    /// Most recently active device family.
+    #[must_use]
+    pub const fn active_device(&self) -> ActiveDevice {
+        self.active_device
+    }
+
+    /// Whether an action went down during the current frame.
+    #[must_use]
+    pub fn just_pressed(&self, action: &str) -> bool {
+        let Some(id) = self.map.id_of(action) else {
+            return false;
+        };
+        self.pressed.contains(&id)
+    }
+
+    /// Whether an action came up during the current frame.
+    #[must_use]
+    pub fn just_released(&self, action: &str) -> bool {
+        let Some(id) = self.map.id_of(action) else {
+            return false;
+        };
+        self.released.contains(&id)
     }
 
     /// The frame of the tick.
@@ -179,7 +250,48 @@ impl Actions {
                         key: bound,
                         direction,
                     } if *bound == key => found.push((action.clone(), *direction)),
-                    Binding::Key { .. } | Binding::Axis { .. } | Binding::Mouse { .. } => {}
+                    Binding::Key { .. }
+                    | Binding::Axis { .. }
+                    | Binding::Mouse { .. }
+                    | Binding::GamepadButton { .. }
+                    | Binding::GamepadAxis { .. } => {}
+                }
+            }
+        }
+        found
+    }
+
+    /// The actions that a gamepad button does, in the contexts that see it.
+    fn bindings_for_gamepad_button(&self, button: GamepadButton) -> Vec<String> {
+        let mut found = Vec::new();
+        for context in self.contexts.visible() {
+            for binding in &context.bindings {
+                if let Binding::GamepadButton {
+                    action,
+                    button: bound,
+                } = binding
+                    && *bound == button
+                {
+                    found.push(action.clone());
+                }
+            }
+        }
+        found
+    }
+
+    /// The actions that a gamepad axis does, in the contexts that see it.
+    fn bindings_for_gamepad_axis(&self, axis: GamepadAxis) -> Vec<(String, i8)> {
+        let mut found = Vec::new();
+        for context in self.contexts.visible() {
+            for binding in &context.bindings {
+                if let Binding::GamepadAxis {
+                    action,
+                    axis: bound,
+                    direction,
+                } = binding
+                    && *bound == axis
+                {
+                    found.push((action.clone(), *direction));
                 }
             }
         }
@@ -418,5 +530,60 @@ mod tests {
         actions.handle_event(&key(NamedKey::ArrowUp));
         let frame = actions.frame();
         assert_eq!(frame.axes[0].1, 1, "a key is past any deadzone");
+    }
+
+    #[test]
+    fn gamepad_bindings_and_active_device_switch() {
+        let mut map = ActionMap::new();
+        map.add(Action::button("ui.confirm"));
+        map.add(Action::button("ui.up"));
+        let mut actions = Actions::new(map);
+        actions.push_context(Context::new(
+            "ui",
+            vec![
+                Binding::Key {
+                    action: "ui.confirm".to_owned(),
+                    key: Key::Named(NamedKey::Enter),
+                },
+                Binding::GamepadButton {
+                    action: "ui.confirm".to_owned(),
+                    button: GamepadButton::South,
+                },
+                Binding::GamepadAxis {
+                    action: "ui.up".to_owned(),
+                    axis: GamepadAxis::LeftY,
+                    direction: 1,
+                },
+            ],
+        ));
+
+        assert_eq!(actions.active_device(), ActiveDevice::KeyboardMouse);
+
+        actions.handle_event(&RawInputEvent::GamepadButton {
+            id: 0,
+            button: GamepadButton::South,
+            pressed: true,
+        });
+        assert_eq!(actions.active_device(), ActiveDevice::Gamepad);
+        assert!(actions.just_pressed("ui.confirm"));
+        assert!(actions.is_held("ui.confirm"));
+
+        actions.end_frame();
+        assert!(!actions.just_pressed("ui.confirm"));
+
+        actions.handle_event(&RawInputEvent::GamepadAxis {
+            id: 0,
+            axis: GamepadAxis::LeftY,
+            value: 0.8,
+        });
+        assert!(actions.just_pressed("ui.up"));
+
+        actions.handle_event(&RawInputEvent::Key {
+            key: Key::Named(NamedKey::Enter),
+            pressed: true,
+            repeat: false,
+            text: None,
+        });
+        assert_eq!(actions.active_device(), ActiveDevice::KeyboardMouse);
     }
 }

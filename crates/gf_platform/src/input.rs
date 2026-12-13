@@ -16,6 +16,8 @@ pub enum DeviceKind {
     Keyboard,
     /// The mouse.
     Mouse,
+    /// A gamepad / controller.
+    Gamepad,
 }
 
 /// A source of raw input events.

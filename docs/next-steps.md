@@ -36,6 +36,7 @@ of §8.
 | **M3** 2.5D scene to G-buffer, lighting | done **except the painted layers** (deferred by the author, 2026-12-11) | `main` (`m3-scene`) |
 | **M4** glyphize v1 | **done (M4a–M4i)** | `m4-glyphize` |
 | **M5** effects | **done (M5a–M5h)** | `m5-effects` |
+| **M6** game UI toolkit | **done (S4 + M6a–M6i)** | working tree (off `m5-effects`) |
 
 What the tree holds now, because M4 builds on all of it:
 
@@ -248,7 +249,7 @@ four spike ADRs. Four are not, and each has a milestone it is due before.
 
 | Spike | Question | Due before | Why it matters now |
 |---|---|---|---|
-| **S4** | taffy vs a custom integer layout (§10.3, D14) | **M6** | it decides whether `gf_ui` grows a dependency or a layout engine; the spike is the decision |
+| **S4** | taffy vs a custom integer layout (§10.3, D14) | **M6** | **Done (`docs/adr/spike-s4.md`, ADR 0006):** custom integer cell flexbox (`gf_ui::layout`) with zero 1-cell jitter across `40..=160` cols. |
 | **S5** | does egui share a wgpu device with the engine? | **M7** | it decides the editor's architecture and the version lock of `wgpu` + `egui` + `eframe` |
 | **S6** | is a toy sim bit-identical across the three OSes? | **as soon as CI runs** | **Done (`docs/adr/spike-s6.md`):** 10,000-tick `Vec2Fx` + `dmath` + `SimRng` hashes pinned in `gf_testing/tests/spike_s6_determinism.rs`. |
 | **S7** | does the toolchain and packaging work end to end? | **M8** | signing and notarization on macOS, an installer on Windows; the risk is late and expensive |
@@ -342,6 +343,7 @@ first.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-12 | S4 + M6a–M6i | Spike S4 + ADR 0006 (custom integer cell flexbox); `GamepadButton`/`GamepadAxis` (`gf_platform`); `ActiveDevice` + `PromptTable` (`gf_input`); `gf_ui` (text shaping/wrapping/wide-chars, `StringTable`, `UiCanvas` + `PROTECTED`, `ThemeLoader` + `neon`/`high_contrast`, integer flexbox, core v1 widgets, spatial `FocusGraph`, `UiAnimState` + `reduce_motion`, WCAG contrast checker, controller-only battle+dialog acceptance test); `gf_app::UiPlugin`; `sandbox` Battle Menu + Dialog demo (`u`/`h`). | 559 |
 | 2026-12-12 | M5a–M5h | `RenderRng` (`gf_core`); `GraphicsSettings` + `vsync` mapping (`gf_world`/`gf_render`); `RenderPhase`/`PassSchedule`; `CellFxPass` (`cell_fx.wgsl`); `WorldColorTarget` + `GlowPass` 4-mip bloom; `FreeGlyphPass` + `ParticleSystem`; `ScreenShake` + `PostFinalPass` (CRT/vignette/fog) + protected UI isolation test; `PaletteFile` + `GlyphMaterialFile` v1→v2 migration & shimmer; `sandbox` live M5 pipeline + hotkeys (`g`/`f`/`c`/`k`/`m`/`p`). | 539 |
 | 2026-12-12 | S6 | `crates/gf_testing/tests/spike_s6_determinism.rs`: 10,000-tick `Vec2Fx` + `dmath` + `SimRng` cross-OS determinism proof (`docs/adr/spike-s6.md`). | 519 |
 | 2026-12-12 | M4b–M4i | `gf_cellgrid::reference_glyphize` (Modes A/B/C, color rules, hysteresis, motion gating); `gf_render` `MaterialRegistry`/`MaterialTable`, `GlyphizePass` + `glyphize.wgsl`, `GlyphDescBuffer`, `GBufferTarget::Emissive`, `WorldCellBuffers` ping-pong, `PresentPass::create_external_layer`; `gf_gpu::shader` `#include` preprocessor; `assets/materials/*.glyphmat.ron` + `sandbox` live glyphized world; CPU/GPU 100% parity test, 10-frame flicker test, 30k-cell perf test, ADR 0005. | 518 |
