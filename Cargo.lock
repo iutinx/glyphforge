@@ -1137,6 +1137,7 @@ dependencies = [
  "gf_core",
  "gf_input",
  "gf_platform",
+ "gf_reflect",
  "gf_sim",
  "gf_ui",
  "gf_world",
@@ -1277,6 +1278,10 @@ dependencies = [
 [[package]]
 name = "gf_reflect"
 version = "0.1.0"
+dependencies = [
+ "gf_core",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "gf_render"
@@ -1354,6 +1359,7 @@ dependencies = [
  "gf_assets",
  "gf_cellgrid",
  "gf_core",
+ "gf_reflect",
  "gf_sim",
  "proptest",
  "ron",

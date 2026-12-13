@@ -146,6 +146,7 @@ impl App {
             window_handle: None,
             error: None,
         };
+        app.insert_resource(gf_world::TypeRegistry::with_core_components());
         app.add_frame_system(FrameStage::SimDriver, |app| {
             let delta = app.frame_delta();
             app.run_sim(delta);
@@ -212,6 +213,23 @@ impl App {
     /// Puts a resource in the world.
     pub fn insert_resource<R: Resource>(&mut self, resource: R) -> &mut Self {
         self.world.insert_resource(resource);
+        self
+    }
+
+    /// Registers a reflected component type in [`gf_world::TypeRegistry`]
+    /// for editor inspection and serialization (`docs/architecture.md` 5.1).
+    pub fn register_component<
+        C: gf_world::ecs::Component<Mutability = gf_world::ecs::Mutable> + gf_reflect::Reflect,
+    >(
+        &mut self,
+    ) -> &mut Self {
+        if !self.world.contains_resource::<gf_world::TypeRegistry>() {
+            self.world
+                .insert_resource(gf_world::TypeRegistry::with_core_components());
+        }
+        self.world
+            .resource_mut::<gf_world::TypeRegistry>()
+            .register_component::<C>();
         self
     }
 

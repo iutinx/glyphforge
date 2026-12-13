@@ -103,7 +103,7 @@ Status values: **Accepted** (settled), **Proposed** (default unless challenged),
 | D13 | Data formats: **RON** (authoring) -> packed **binary** (release), all versioned | Proposed | Human-editable plus fast load | Format pain |
 | D14 | Layout engine for game UI: evaluate **taffy** vs custom integer-cell layout | Open | Cells are integers; flex semantics are valuable | Spike S4 |
 | D15 | Font atlas: **bitmap atlas per cell size**, optional SDF mode | Accepted (ADR 0003) | Crisp glyphs at integer sizes | Smooth scaling needed |
-| D16 | Reflection for inspector: **bevy_reflect standalone** vs custom derive | Open | Editor needs generic component UI | Before editor stage 2 |
+| D16 | Reflection for inspector: **engine-owned `gf_reflect` + `gf_world::reflect`** | Accepted (ADR 0008) | Native `Vec2Fx`/`AssetId`/`SimId`/`Rgba8` & `FieldAttrs` without proc-macro coupling | Proc-macro ergonomics wanted |
 | D17 | Audio: **kira** (on cpal) | Proposed | Mixer, tweens, spatial | Audio needs outgrow it |
 | D18 | Golden-image tests compare **cell buffers**, not pixels | Accepted | GPU-independent, exact | n/a |
 | D19 | Cross-platform verification via **CI matrix** (macOS + Windows + Linux-software-GPU) | Accepted | Cannot test Windows locally | n/a |
@@ -1603,7 +1603,7 @@ Read docs/architecture.md before changing any crate boundary or format.
 | O3 | Sim math: fixed-point everywhere vs floats with `libm` | Milestone 2 | Fixed-point for logic-affecting values |
 | O4 | ECS: `bevy_ecs` vs `hecs` (D6) | Milestone 2 | `bevy_ecs`, pinned |
 | O5 | Layout: taffy vs custom (D14) | Milestone 6 | **Resolved (Spike S4, ADR 0006):** custom integer cell flexbox in `gf_ui::layout` |
-| O6 | Reflection: `bevy_reflect` vs custom (D16) | Editor E2 | `bevy_reflect` behind facade |
+| O6 | Reflection: `bevy_reflect` vs custom (D16) | Editor E2 | **Resolved (ADR 0008):** engine-owned `gf_reflect` (L2) + `gf_world::reflect::TypeRegistry` (L3) |
 | O7 | Source art pipeline (Blender passes vs painted + generated normals) | Milestone 3 | Blender pass export script + painted option |
 | O8 | Intel Mac support (universal vs Apple Silicon only) | Milestone 8 | Universal if CI cost is low |
 | O9 | Windows installer technology | Milestone 8 | `.zip` first, installer later |

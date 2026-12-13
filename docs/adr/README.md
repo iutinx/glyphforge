@@ -15,6 +15,7 @@ per decision: `NNNN-short-title.md`.
 | [0005](0005-glyphize-gpu-layout-and-stability.md) | Glyphize GPU layout, tie-break, and temporal stability | Accepted |
 | [0006](0006-ui-layout-engine.md) | Custom integer cell flexbox layout for `gf_ui` | Accepted |
 | [0007](0007-editor-wgpu-hosting.md) | In-tree `wgpu 31` `egui` painter and `sandbox -> gf_editor` L6 exception | Accepted |
+| [0008](0008-engine-reflection.md) | Engine-owned reflection (`gf_reflect` L2 + `gf_world::reflect` L3) | Accepted |
 
 ## Spikes
 

@@ -1,6 +1,6 @@
 [package]
 name = "gf_reflect"
-description = "Reserved: custom reflection derive for the inspector."
+description = "Engine-owned reflection trait, field metadata, and value representation."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,5 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_core.workspace = true
+thiserror.workspace = true
