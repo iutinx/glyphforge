@@ -275,7 +275,7 @@ Notes:
 
 | From | To | Reason |
 |------|----|--------|
-| *(none yet)* | | Add here with justification when a same-layer dependency is unavoidable |
+| `sandbox` | `gf_editor` | Game binary links `gf_editor` behind `--features editor` (Decision D11, ADR 0007) |
 
 ### 4.4 Mechanical enforcement
 
@@ -1205,8 +1205,8 @@ eframe::App (editor shell)
   └─ gizmos/overlays are drawn by egui over the image (world->screen projection)
 ```
 
-- **Share one wgpu `Device/Queue`** between eframe and the engine. eframe's wgpu backend exposes its render state. **[VERIFY]** the current API for obtaining it and for registering native textures (`egui_wgpu::Renderer::register_native_texture` or paint callbacks).
-- **Version coupling pitfall:** `egui_wgpu` and the engine must use the **same wgpu version**; mismatched versions cause type incompatibility. Pin egui/eframe/wgpu together and upgrade as a set. Document the matrix in `docs/deps.md`.
+- **Share one wgpu `Device/Queue`** via `gf_gpu::GpuContext` and `gf_editor::EguiWgpuRenderer` (ADR 0007, Spike S5): `gf_editor` hosts `egui 0.38` + `egui-winit 0.38` + `egui_dock 0.23` directly on `wgpu 31.0.1` and registers `gf_render::Offscreen::new_sampled` views via `register_native_texture` zero-copy.
+- **No `egui-wgpu` version lock:** keeping the `egui` painter in-tree removes the `wgpu` version coupling between `egui` releases and the engine. Document the tested matrix in `docs/deps.md`.
 - The editor can render the scene view at a different resolution/cell size than the game (zoom to inspect cells).
 - Alternative if sharing proves painful: engine owns its own device and copies the frame to CPU for egui (slow). Only a fallback.
 

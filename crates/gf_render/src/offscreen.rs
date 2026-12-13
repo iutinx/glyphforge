@@ -117,6 +117,35 @@ impl Offscreen {
     /// Creates the texture with a format of its own.
     #[must_use]
     pub fn new_with_format(device: &Device, size: UVec2, format: TextureFormat) -> Self {
+        Self::new_with_usage(
+            device,
+            size,
+            format,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        )
+    }
+
+    /// Creates an offscreen texture that can also be sampled by a UI or editor pass.
+    #[must_use]
+    pub fn new_sampled(device: &Device, size: UVec2, format: TextureFormat) -> Self {
+        Self::new_with_usage(
+            device,
+            size,
+            format,
+            TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::COPY_SRC
+                | TextureUsages::TEXTURE_BINDING,
+        )
+    }
+
+    /// Creates an offscreen texture with explicit [`TextureUsages`].
+    #[must_use]
+    pub fn new_with_usage(
+        device: &Device,
+        size: UVec2,
+        format: TextureFormat,
+        usage: TextureUsages,
+    ) -> Self {
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("offscreen"),
             size: Extent3d {
@@ -128,7 +157,7 @@ impl Offscreen {
             sample_count: 1,
             dimension: TextureDimension::D2,
             format,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            usage,
             view_formats: &[],
             texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
         });
@@ -140,6 +169,12 @@ impl Offscreen {
             size,
             format,
         }
+    }
+
+    /// The underlying GPU texture.
+    #[must_use]
+    pub const fn texture(&self) -> &Texture {
+        &self.texture
     }
 
     /// The view of the texture, for the pass to draw into.

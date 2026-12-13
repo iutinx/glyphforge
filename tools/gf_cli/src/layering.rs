@@ -65,12 +65,24 @@ pub const LEAF_LAYER: u8 = 6;
 pub const GPU_FREE_CRATES: &[&str] = &["gf_cellgrid", "gf_sim", "gf_ui", "gf_world"];
 
 /// Direct dependencies forbidden for [`GPU_FREE_CRATES`].
-pub const BANNED_FOR_GPU_FREE: &[&str] = &["eframe", "egui", "egui_wgpu", "wgpu", "winit"];
+pub const BANNED_FOR_GPU_FREE: &[&str] = &[
+    "eframe",
+    "egui",
+    "egui-winit",
+    "egui_dock",
+    "egui_wgpu",
+    "egui_winit",
+    "wgpu",
+    "winit",
+];
 
 /// Approved same-layer or upward edges, as `(from, to)` pairs.
 ///
-/// Empty by design: adding an entry requires an ADR.
-pub const EXCEPTIONS: &[(&str, &str)] = &[];
+/// Adding an entry requires an ADR (`docs/architecture.md` 4.3).
+pub const EXCEPTIONS: &[(&str, &str)] = &[
+    // ADR 0007 / Decision D11: games/sandbox links gf_editor behind `--features editor`.
+    ("sandbox", "gf_editor"),
+];
 
 /// Where a workspace member lives, which decides how it is layered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,6 +613,29 @@ mod tests {
             check_with_exceptions(&graph, &[("gf_render", "gf_ui")]),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn sandbox_may_depend_on_gf_editor_per_adr_0007() {
+        let graph = graph_with(
+            &[
+                ("sandbox", Category::Game),
+                ("gf_editor", Category::Engine),
+                ("gf_app", Category::Engine),
+            ],
+            &[("sandbox", "gf_editor", DepKind::Normal)],
+        );
+        assert_eq!(check(&graph), Vec::new());
+
+        let illegal = graph_with(
+            &[
+                ("gf_app", Category::Engine),
+                ("gf_editor", Category::Engine),
+            ],
+            &[("gf_app", "gf_editor", DepKind::Normal)],
+        );
+        assert_eq!(illegal.members.len(), 2);
+        assert_eq!(check(&illegal).len(), 1);
     }
 
     #[test]

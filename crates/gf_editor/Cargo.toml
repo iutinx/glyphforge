@@ -11,3 +11,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+egui.workspace = true
+gf_core.workspace = true
+gf_gpu.workspace = true
+gf_render.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+tracing.workspace = true
