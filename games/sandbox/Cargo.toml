@@ -10,12 +10,16 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+editor = ["dep:gf_editor"]
+
 [dependencies]
 anyhow.workspace = true
 gf_app.workspace = true
 gf_assets.workspace = true
 gf_cellgrid.workspace = true
 gf_core.workspace = true
+gf_editor = { workspace = true, optional = true }
 gf_gpu.workspace = true
 gf_input.workspace = true
 gf_platform.workspace = true

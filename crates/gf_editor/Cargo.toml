@@ -13,15 +13,21 @@ workspace = true
 [dependencies]
 bytemuck.workspace = true
 egui.workspace = true
+egui-winit.workspace = true
+egui_dock.workspace = true
+gf_app.workspace = true
+gf_assets.workspace = true
 gf_cellgrid.workspace = true
 gf_core.workspace = true
 gf_gpu.workspace = true
+gf_platform.workspace = true
 gf_reflect.workspace = true
 gf_render.workspace = true
+gf_ui.workspace = true
 gf_world.workspace = true
+ron.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
-
-[dev-dependencies]
-tracing.workspace = true
+winit.workspace = true

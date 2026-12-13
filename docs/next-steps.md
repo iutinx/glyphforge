@@ -36,7 +36,7 @@ passing tests**.
 | **M4** glyphize v1 | done (`M4a–M4i`) | `m4-glyphize` |
 | **M5** effects | done (`M5a–M5h`) | `m5-effects` |
 | **M6** game UI toolkit | done (`S4 + M6a–M6i`) | `m6-ui` |
-| **M7** editor E1 + E2 | **active** (`S5 + M7a–M7i`) | `m7-editor` |
+| **M7** editor E1 + E2 | **done** (`S5 + M7a–M7i`) | `m7-editor` |
 | **M8** vertical slice & packaging | planned | after M7 + Pre-M8 |
 
 What the tree provides as M7 begins:
@@ -115,7 +115,7 @@ Authoring)** as the v1 editor target.
 | Spike | Question | Due before | Status |
 |---|---|---|---|
 | **S4** | taffy vs custom integer layout (§10.3, D14) | M6 | **Done (`docs/adr/spike-s4.md`, ADR 0006)** |
-| **S5** | does `egui` share a `wgpu` device with the engine? | M7 | **Retiring in M7a (`docs/adr/spike-s5.md`, ADR 0007)** |
+| **S5** | does `egui` share a `wgpu` device with the engine? | M7 | **Done (`docs/adr/spike-s5.md`, ADR 0007)** |
 | **S6** | is a toy sim bit-identical across the three OSes? | CI | **Done (`docs/adr/spike-s6.md`)** |
 | **S7** | does the toolchain and packaging work end to end? | **M8** | Open: build, sign/notarize (macOS), installer/zip (Windows) via CI |
 
@@ -157,6 +157,7 @@ One line per slice, newest at the top.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-13 | S5 + M7a–M7i | Spike S5 + ADR 0007 (in-tree `EguiWgpuRenderer` on `wgpu 31.0.1` + `egui 0.38` + `egui-winit 0.38` + `egui_dock 0.23`, `Offscreen::new_sampled`, `("sandbox", "gf_editor")` L6 exception); ADR 0008 (`gf_reflect` + `gf_world::reflect::TypeRegistry` + `App::register_component`); `LogBuffer` (`gf_core`), `CommandStack` & `ConsoleRegistry` (`gf_editor`); `EditorApp` + 8 dockable panels (Scene Viewport, Hierarchy, Inspector, Tuner, Glyph Picker, Material Editor, Cell Inspector + `gf_cellgrid::glyphize::inspect_cell` oracle, Readability, Console, Profiler); `GlyphizePresetFile`; `gf_editor_app --headless-smoke`, `sandbox --features editor`, and M7 acceptance tests. | 573 |
 | 2026-12-12 | S4 + M6a–M6i | Spike S4 + ADR 0006 (custom integer cell flexbox); `GamepadButton`/`GamepadAxis` (`gf_platform`); `ActiveDevice` + `PromptTable` (`gf_input`); `gf_ui` (text shaping/wrapping/wide-chars, `StringTable`, `UiCanvas` + `PROTECTED`, `ThemeLoader` + `neon`/`high_contrast`, integer flexbox, core v1 widgets, spatial `FocusGraph`, `UiAnimState` + `reduce_motion`, WCAG contrast checker, controller-only battle+dialog acceptance test); `gf_app::UiPlugin`; `sandbox` Battle Menu + Dialog demo (`u`/`h`). | 559 |
 | 2026-12-12 | M5a–M5h | `RenderRng` (`gf_core`); `GraphicsSettings` + `vsync` mapping (`gf_world`/`gf_render`); `RenderPhase`/`PassSchedule`; `CellFxPass` (`cell_fx.wgsl`); `WorldColorTarget` + `GlowPass` 4-mip bloom; `FreeGlyphPass` + `ParticleSystem`; `ScreenShake` + `PostFinalPass` (CRT/vignette/fog) + protected UI isolation test; `PaletteFile` + `GlyphMaterialFile` v1→v2 migration & shimmer; `sandbox` live M5 pipeline + hotkeys (`g`/`f`/`c`/`k`/`m`/`p`). | 539 |
 | 2026-12-12 | S6 | `crates/gf_testing/tests/spike_s6_determinism.rs`: 10,000-tick `Vec2Fx` + `dmath` + `SimRng` cross-OS determinism proof (`docs/adr/spike-s6.md`). | 519 |

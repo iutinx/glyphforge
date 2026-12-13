@@ -7,6 +7,8 @@
 //! picture of the demo as an image, drawn away from the window.
 
 mod demo;
+#[cfg(feature = "editor")]
+mod editor_host;
 mod look;
 mod plugin;
 mod scene;
@@ -19,6 +21,7 @@ use gf_app::App;
 use gf_cellgrid::atlas::{AtlasAsset, AtlasLoader};
 use gf_cellgrid::snapshot::to_text;
 use gf_core::glam::{IVec2, UVec2};
+#[cfg(not(feature = "editor"))]
 use gf_core::logging;
 use gf_gpu::config::{GpuBackend, GpuConfig};
 use gf_gpu::{FrameTimer, GpuContext, PresentPolicy};
@@ -31,6 +34,11 @@ use crate::look::Look;
 use crate::plugin::{Mode, SandboxPlugin, WORLD_CELL, atlas_path};
 
 fn main() -> ExitCode {
+    #[cfg(feature = "editor")]
+    let log_buffer = gf_core::logging::LogBuffer::new();
+    #[cfg(feature = "editor")]
+    let _ = gf_core::logging::init_with_buffer("info", log_buffer.clone());
+    #[cfg(not(feature = "editor"))]
     logging::init("info");
 
     let options = match SandboxOptions::parse(std::env::args().skip(1)) {
@@ -83,19 +91,43 @@ fn main() -> ExitCode {
     };
 
     let mut app = App::new();
-    app.add_plugin(SandboxPlugin::new(
-        gpu_config,
+    let plugin = SandboxPlugin::new(
+        gpu_config.clone(),
         options.world,
         present,
         options.window,
         options.view,
-    ));
+    );
 
-    match app.run(config) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
+    #[cfg(feature = "editor")]
+    {
+        let _ = config;
+        let host = plugin.build_editor(&mut app);
+        let editor = gf_editor::EditorApp::new(
+            "Glyphforge Editor — Sandbox",
+            app,
+            Box::new(host),
+            gpu_config,
+            log_buffer,
+        );
+        match editor.run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    #[cfg(not(feature = "editor"))]
+    {
+        app.add_plugin(plugin);
+        match app.run(config) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::FAILURE
+            }
         }
     }
 }

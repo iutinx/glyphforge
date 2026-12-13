@@ -112,10 +112,10 @@ fn projection_at(scale_factor: f64) -> Projection25 {
 ///
 /// The world ahead of the camera of the demo reaches about forty units,
 /// so a depth of this much is the brightest the view shows.
-const DEPTH_VIEW_SCALE: f32 = 48.0;
+pub(crate) const DEPTH_VIEW_SCALE: f32 = 48.0;
 
 /// How bright the lit world is before the view brings it down from HDR.
-const LIT_EXPOSURE: f32 = 1.0;
+pub(crate) const LIT_EXPOSURE: f32 = 1.0;
 
 /// What the window shows.
 ///
@@ -280,14 +280,8 @@ impl SandboxPlugin {
             mode,
         }
     }
-}
-
-impl Plugin for SandboxPlugin {
-    fn name(&self) -> &'static str {
-        "sandbox"
-    }
-
-    fn build(&self, app: &mut App) {
+    /// Builds the shared sandbox world, assets, simulation, and extract stages.
+    fn build_shared(&self, app: &mut App) -> Rc<RefCell<State>> {
         // The loaders of the four kinds of file the sandbox has. They
         // are all RON, and the loaders do not confuse each other: the
         // loader of a file that is not its own refuses it, and the next
@@ -351,6 +345,25 @@ impl Plugin for SandboxPlugin {
         app.add_frame_system(FrameStage::Extract, move |app| {
             run_extract(app, &extract_state);
         });
+
+        state
+    }
+
+    /// Builds the sandbox simulation/extract stages for hosting inside `gf_editor`.
+    #[cfg(feature = "editor")]
+    pub(crate) fn build_editor(&self, app: &mut App) -> crate::editor_host::SandboxEditorHost {
+        let state = self.build_shared(app);
+        crate::editor_host::SandboxEditorHost::new(state)
+    }
+}
+
+impl Plugin for SandboxPlugin {
+    fn name(&self) -> &'static str {
+        "sandbox"
+    }
+
+    fn build(&self, app: &mut App) {
+        let state = self.build_shared(app);
         let draw_state = Rc::clone(&state);
         app.add_frame_system(FrameStage::Render, move |app| draw(app, &draw_state));
         let present_state = Rc::clone(&state);
@@ -403,14 +416,14 @@ fn walk_wanderer(mut sprites: Query<&mut Sprite>, tick: Res<TickInput>) {
 
 /// Everything the plugin owns.
 #[allow(clippy::struct_excessive_bools)]
-struct State {
+pub(crate) struct State {
     /// The atlas of the glyphs, on the CPU.
-    atlas: Option<AtlasAsset>,
+    pub(crate) atlas: Option<AtlasAsset>,
     /// The handle of the atlas.
     atlas_handle: Option<Handle<AtlasAsset>>,
     /// Whether the atlas changed on disk, or is new: the GPU side has
     /// to be made again.
-    atlas_dirty: bool,
+    pub(crate) atlas_dirty: bool,
     /// The colours of the picture.
     look: Look,
     /// The handle of the colours.
@@ -420,32 +433,32 @@ struct State {
     /// The names of the actions of the bindings, for the reading.
     action_names: Vec<String>,
     /// The tileset of the map, by the identity of its asset.
-    tilesets: Tilesets,
+    pub(crate) tilesets: Tilesets,
     /// The handle of the tileset, for the events of the assets.
     tileset_handle: Option<Handle<TilesetAsset>>,
     /// The sprite sheets, by the identity of their asset.
-    sheets: Sheets,
+    pub(crate) sheets: Sheets,
     /// The handle of the sheet of the wanderer, for the events.
     sheet_handle: Option<Handle<SheetAsset>>,
     /// Whether the sheets changed on disk, or are new: the texture of
     /// them has to be made again.
-    sheets_dirty: bool,
+    pub(crate) sheets_dirty: bool,
     /// Handles to the demo glyph materials, in slot order.
     material_handles: Vec<Handle<GlyphMaterialAsset>>,
     /// Loaded glyph materials, in slot order.
-    materials: Vec<GlyphMaterialAsset>,
+    pub(crate) materials: Vec<GlyphMaterialAsset>,
     /// Whether the materials or atlas changed and the GPU table needs upload.
-    materials_dirty: bool,
+    pub(crate) materials_dirty: bool,
     /// The projection the world is drawn with.
     projection: Projection25,
     /// What the extract handed over, for the Render stage.
-    render_world: Option<RenderWorld>,
+    pub(crate) render_world: Option<RenderWorld>,
     /// What the window shows.
     mode: Mode,
     /// The GPU side, made when the window first has a handle.
     gpu: Option<Gpu>,
     /// The picture the `PreRender` stage built, for the Render stage.
-    picture: Option<Picture>,
+    pub(crate) picture: Option<Picture>,
     /// Whether the Render stage made a layer this frame: that is when
     /// the picture of the window is taken.
     made: bool,
@@ -458,7 +471,7 @@ struct State {
     /// Where to write the picture of the window, when asked for.
     window_picture: Option<PathBuf>,
     /// The size of the cells of the atlas that is loaded, in pixels.
-    cell_px: UVec2,
+    pub(crate) cell_px: UVec2,
     /// How many frames have been presented.
     frame: u32,
     /// When the last report was made.
@@ -664,15 +677,15 @@ impl Gpu {
 }
 
 /// The picture of one frame, built by the `PreRender` stage.
-struct Picture {
+pub(crate) struct Picture {
     /// The cells of the picture.
-    buffer: CellBuffer,
+    pub(crate) buffer: CellBuffer,
     /// The uniforms the layer is drawn with.
-    uniforms: LayerUniforms,
+    pub(crate) uniforms: LayerUniforms,
     /// The whole of the world, which can be bigger than the window.
-    world: UVec2,
+    pub(crate) world: UVec2,
     /// The part of the world the window shows.
-    visible: UVec2,
+    pub(crate) visible: UVec2,
 }
 
 /// Reads the atlas of a cell size through the app's asset server.
@@ -745,7 +758,7 @@ fn load_bindings(app: &mut App, state: &mut State) {
     state.bindings_handle = Some(handle);
 }
 
-fn load_materials(app: &mut App, state: &mut State) {
+pub(crate) fn load_materials(app: &mut App, state: &mut State) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/materials");
     if let Err(error) = app.assets_mut().watch(&dir) {
         tracing::error!(%error, "the materials directory cannot be watched");
