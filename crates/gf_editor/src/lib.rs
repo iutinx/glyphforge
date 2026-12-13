@@ -9,8 +9,15 @@
 //! Must not: be depended on by anything except editor binaries (or `sandbox`
 //! behind `--features editor` per ADR 0007).
 
+pub mod command;
+pub mod console;
 pub mod error;
 pub mod renderer;
 
+pub use command::{
+    CommandStack, EditMaterialCmd, EditorCommand, EditorCommandCtx, SetComponentFieldCmd,
+    SetGlyphizeSettingsCmd, SetGraphicsSettingsCmd,
+};
+pub use console::{ConsoleActions, ConsolePanel, ConsoleRegistry};
 pub use error::EditorError;
 pub use renderer::EguiWgpuRenderer;
