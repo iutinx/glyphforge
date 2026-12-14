@@ -22,13 +22,18 @@ bevy_ecs = "0.20.1"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cargo_metadata = "0.23.1"
 directories = "6.0.0"
+egui = { version = "0.38.0", features = ["bytemuck", "serde", "ron"] }
+egui-winit = { version = "0.38.0", default-features = false, features = ["bytemuck", "clipboard", "wayland", "x11"] }
+egui_dock = { version = "0.23.0", features = ["serde"] }
 gf_app = { path = "crates/gf_app", version = "0.1.0" }
 gf_assets = { path = "crates/gf_assets", version = "0.1.0" }
 gf_cellgrid = { path = "crates/gf_cellgrid", version = "0.1.0" }
 gf_core = { path = "crates/gf_core", version = "0.1.0" }
+gf_editor = { path = "crates/gf_editor", version = "0.1.0" }
 gf_gpu = { path = "crates/gf_gpu", version = "0.1.0" }
 gf_input = { path = "crates/gf_input", version = "0.1.0" }
 gf_platform = { path = "crates/gf_platform", version = "0.1.0" }
+gf_reflect = { path = "crates/gf_reflect", version = "0.1.0" }
 gf_render = { path = "crates/gf_render", version = "0.1.0" }
 gf_sim = { path = "crates/gf_sim", version = "0.1.0" }
 gf_ui = { path = "crates/gf_ui", version = "0.1.0" }

@@ -38,6 +38,9 @@ rather than trusting this table.
 | `png` | 0.18.1 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_cellgrid`, `gf_render`, `sandbox` | Reads and writes the images: the atlas of the glyphs, the image of a sprite sheet, and the screenshots (architecture.md 14.1). The crate does the compression, so the engine does not carry an image library | `image` (much heavier, and pulls in decoders the engine does not need); writing a PNG encoder by hand (deflate by hand) |
 | `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | `gf_ui` | Unicode East Asian Width cell measurement (1 vs 2 cells) for text layout and wide-glyph placement (architecture.md 10.3) | Hand-rolled codepoint tables (error-prone across Unicode updates) |
 | `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 | `gf_ui` | Extended grapheme cluster and word-boundary iteration for cell text wrapping and typewriter reveal (architecture.md 10.3) | Splitting on `char` (breaks combining marks and multi-codepoint graphemes) |
+| `egui` | 0.38.0 | MIT OR Apache-2.0 | `gf_editor` | Immediate-mode modern UI for the editor panels and widgets (architecture.md 13.1, ADR 0007) | Custom retained UI (way too much effort for tools); `iced` (heavier async runtime) |
+| `egui-winit` | 0.38.0 | MIT OR Apache-2.0 | `gf_editor` | Bridges `winit 0.30` events, DPI, and clipboard into `egui::Context` (ADR 0007) | Hand-rolling winit-to-egui event translation |
+| `egui_dock` | 0.23.0 | MIT | `gf_editor` | Unity-like dockable split/tabbed editor workspace layout with RON persistence (architecture.md 13.4) | `egui_tiles` (less tab-drag polish out of the box); fixed panels |
 
 `wgpu` is used with **default features off** (`std`, `metal`, `dx12`,
 `vulkan`, `wgsl`, `naga-ir`): the defaults pull in the webgpu backend and
@@ -78,6 +81,7 @@ Conventions that constrain future additions (architecture.md 4.5):
 | Area | Candidate | Decision |
 |------|-----------|----------|
 | RNG | `rand_xoshiro`, `rand_pcg` | **Implemented in-tree** as `gf_core::random`: xoshiro256\*\* seeded through SplitMix64. The algorithm is small, and the simulation's determinism should not depend on a third-party crate's release cadence or on `rand_core`'s API churn. Correctness is pinned by golden vectors generated from the reference implementations, not from our own code. |
+| Editor GPU backend | `eframe`, `egui-wgpu` | **Implemented in-tree** as `gf_editor::renderer::EguiWgpuRenderer` (ADR 0007): `egui-wgpu 0.38.0` pins `wgpu ^30.0` while the workspace is on `wgpu 31.0.1`. Maintaining a ~300-line `wgpu 31` `egui` painter avoids downgrading `wgpu` and breaks the `egui`/`wgpu` version lock. |
 
 ## Planned, not yet added
 
@@ -105,10 +109,9 @@ the architecture document.
 
 ## Version-locked sets
 
-- **`wgpu` + `egui` + `eframe` + `egui_wgpu`** must be upgraded as one set.
-  A mismatched `wgpu` version makes `egui_wgpu`'s types incompatible with the
-  engine's (architecture.md 13.3). Record the tested matrix here when the
-  editor lands (milestone 7).
+- **`wgpu` + `egui` + `egui-winit` + `egui_dock`** (tested M7 matrix, ADR 0007):
+  `wgpu 31.0.1` + `winit 0.30.13` + `egui 0.38.0` + `egui-winit 0.38.0` + `egui_dock 0.23.0`.
+  Because `gf_editor` uses its own in-tree `EguiWgpuRenderer` on `wgpu 31.0.1` rather than `egui-wgpu`, `egui` upgrades only need to agree on `winit` (`0.30`) with `egui-winit`.
 
 - **`wgpu` + `naga` + `raw-window-handle`** must agree on their versions.
   `wgpu` 31.0.1 uses `raw-window-handle` 0.6.2 and `naga` 31.0.1. The handle

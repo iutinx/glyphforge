@@ -14,6 +14,8 @@ per decision: `NNNN-short-title.md`.
 | [0004](0004-glyph-material.md) | Glyph material lives in `gf_cellgrid` | Accepted |
 | [0005](0005-glyphize-gpu-layout-and-stability.md) | Glyphize GPU layout, tie-break, and temporal stability | Accepted |
 | [0006](0006-ui-layout-engine.md) | Custom integer cell flexbox layout for `gf_ui` | Accepted |
+| [0007](0007-editor-wgpu-hosting.md) | In-tree `wgpu 31` `egui` painter and `sandbox -> gf_editor` L6 exception | Accepted |
+| [0008](0008-engine-reflection.md) | Engine-owned reflection (`gf_reflect` L2 + `gf_world::reflect` L3) | Accepted |
 
 ## Spikes
 
@@ -27,6 +29,7 @@ verdict. The code is throwaway and lives on a branch of its own.
 | [S2](spike-s2.md) | Does the glyphize fit its budget? | Done — not as it stood; the block is read every third texel |
 | [S3](spike-s3.md) | Does the UI text stay readable over a busy world? | Done — only with a backplate of about three quarters |
 | [S4](spike-s4.md) | `taffy` vs custom layout for integer cells | Done — custom integer cell flexbox (zero 1-cell jitter, no `taffy` dependency) |
+| [S5](spike-s5.md) | Does `egui` share a `wgpu` device with the engine? | Done — in-tree `wgpu 31` `EguiWgpuRenderer` shares `GpuContext` zero-copy (ADR 0007) |
 | [S6](spike-s6.md) | Is a toy sim bit-identical across platforms? | Done — 10k-tick `Vec2Fx` + `dmath` + `SimRng` hashes pinned in `gf_testing` |
 | [S8](spike-s8.md) | The camera against the shimmer | Done — a quarter-of-a-cell snap and a hysteresis of 0.15 |
 

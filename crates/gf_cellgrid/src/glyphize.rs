@@ -599,25 +599,23 @@ fn select_shape_match(
     (best_glyph, best_score)
 }
 
-fn score_candidate(
+fn score_candidate_terms(
     glyph_idx: u32,
     mat: &ResolvedGlyphMaterial,
     stats: &CellStats,
     descriptors: &[GlyphDesc],
-) -> f32 {
-    let Some(desc) = descriptors.get(glyph_idx as usize) else {
-        return f32::INFINITY;
-    };
+) -> Option<(f32, f32, f32, f32)> {
+    let desc = descriptors.get(glyph_idx as usize)?;
 
     let mean_diff = stats.avg_luma - f32::from(desc.mean) / 255.0;
-    let mean_err = mean_diff * mean_diff;
+    let mean_term = mat.weights.mean * (mean_diff * mean_diff);
 
     let mut shape_sum = 0.0_f32;
     for i in 0..COVERAGE_SAMPLES {
         let diff = stats.grid_luma[i] - f32::from(desc.coverage[i]) / 255.0;
         shape_sum += diff * diff;
     }
-    let shape_err = shape_sum / (COVERAGE_SAMPLES as f32);
+    let shape_term = mat.weights.shape * (shape_sum / (COVERAGE_SAMPLES as f32));
 
     let ox = f32::from(desc.orientation[0]);
     let oy = f32::from(desc.orientation[1]);
@@ -634,8 +632,252 @@ fn score_candidate(
     } else {
         0.0
     };
+    let edge_term = mat.weights.edge * edge_err;
+    let total = mean_term + shape_term + edge_term;
+    Some((total, mean_term, shape_term, edge_term))
+}
 
-    mat.weights.mean * mean_err + mat.weights.shape * shape_err + mat.weights.edge * edge_err
+fn score_candidate(
+    glyph_idx: u32,
+    mat: &ResolvedGlyphMaterial,
+    stats: &CellStats,
+    descriptors: &[GlyphDesc],
+) -> f32 {
+    score_candidate_terms(glyph_idx, mat, stats, descriptors)
+        .map_or(f32::INFINITY, |(total, _, _, _)| total)
+}
+
+/// Per-candidate error breakdown returned by [`inspect_cell`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CandidateScore {
+    /// Atlas glyph index.
+    pub glyph: u32,
+    /// Weighted total error (lower is better).
+    pub total_error: f32,
+    /// Mean-coverage error term.
+    pub mean_term: f32,
+    /// 4x8 shape-grid error term.
+    pub shape_term: f32,
+    /// Edge-orientation error term.
+    pub edge_term: f32,
+}
+
+/// Explanation of why a cell selected its winning glyph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum WinnerReason {
+    /// Dominant material ID was out of range; magenta `?` placeholder used.
+    PlaceholderMissingMaterial {
+        /// Missing material ID.
+        material_id: u16,
+    },
+    /// Motion gating kept the previous frame's glyph.
+    MotionGated {
+        /// Absolute luma delta vs previous frame.
+        luma_delta: f32,
+        /// Absolute depth delta vs previous frame.
+        depth_delta: f32,
+    },
+    /// Edge overlay or Mode B edge threshold triggered an edge glyph.
+    EdgeOverlay {
+        /// Edge strength that exceeded `edge_threshold`.
+        edge_strength: f32,
+    },
+    /// Hysteresis kept the previous frame's glyph because the new candidate did not beat the margin.
+    HysteresisKeptPrevious {
+        /// Previous frame's glyph index.
+        prev_glyph: u32,
+        /// Winning score of the cell.
+        score: f32,
+        /// Effective hysteresis margin applied.
+        effective_hysteresis: f32,
+    },
+    /// Standard selection by material mode.
+    SelectedByMode {
+        /// Material mode that ran.
+        mode: GlyphMode,
+        /// Winning score.
+        score: f32,
+    },
+}
+
+/// Detailed diagnostic breakdown for one cell `(cx, cy)` produced by [`inspect_cell`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellInspection {
+    /// Winning cell output (identical to [`reference_glyphize`]).
+    pub cell: Cell,
+    /// Updated temporal history for this cell.
+    pub history: CellHistory,
+    /// Average linear RGB scene colour.
+    pub avg_color: [f32; 3],
+    /// Average cell luma (`0..=1`).
+    pub avg_luma: f32,
+    /// Luma after curve, dithering, and shimmer adjustments.
+    pub luma_adjusted: f32,
+    /// Average scene depth.
+    pub avg_depth: f32,
+    /// Average linear HDR emissive colour.
+    pub emissive_avg: [f32; 3],
+    /// Dominant material ID in the cell block.
+    pub dom_material: u16,
+    /// Computed edge strength.
+    pub edge_strength: f32,
+    /// Combined luma+depth edge direction vector.
+    pub edge_dir: [f32; 2],
+    /// 4x8 downsampled cell block luma grid.
+    pub grid_luma: [f32; COVERAGE_SAMPLES],
+    /// Up to 8 best-scoring candidates (sorted best-first with lower-index tie-break).
+    pub top_candidates: Vec<CandidateScore>,
+    /// Reason the winning glyph was chosen.
+    pub reason: WinnerReason,
+}
+
+/// Runs CPU diagnostic inspection on cell `(cx, cy)` using the exact same
+/// statistics, tie-break, and temporal rules as [`reference_glyphize`].
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn inspect_cell(
+    inputs: &GlyphizeInputs<'_>,
+    settings: &GlyphizeSettings,
+    cx: u32,
+    cy: u32,
+) -> Option<CellInspection> {
+    let cell_w = inputs.cell_px[0].max(1);
+    let cell_h = inputs.cell_px[1].max(1);
+    let cols = inputs.width / cell_w;
+    let rows = inputs.height / cell_h;
+    if cx >= cols || cy >= rows {
+        return None;
+    }
+
+    let idx = (cy as usize) * (cols as usize) + (cx as usize);
+    let stats = compute_cell_stats(inputs, settings, cx, cy, cell_w, cell_h);
+
+    let prev_cell = if settings.reset_history {
+        None
+    } else {
+        inputs.prev_cells.and_then(|b| b.get(cx, cy))
+    };
+    let prev_hist = if settings.reset_history {
+        None
+    } else {
+        inputs.prev_history.and_then(|h| h.get(idx).copied())
+    };
+
+    let (cell, history) = evaluate_cell(
+        inputs, settings, cx, cy, cell_w, cell_h, &stats, prev_cell, prev_hist,
+    );
+
+    let Some(mat) = inputs.materials.get(usize::from(stats.dom_material)) else {
+        return Some(CellInspection {
+            cell,
+            history,
+            avg_color: stats.avg_color,
+            avg_luma: stats.avg_luma,
+            luma_adjusted: stats.avg_luma,
+            avg_depth: stats.avg_depth,
+            emissive_avg: stats.emissive_avg,
+            dom_material: stats.dom_material,
+            edge_strength: stats.edge_strength,
+            edge_dir: [stats.edge_dir_x, stats.edge_dir_y],
+            grid_luma: stats.grid_luma,
+            top_candidates: Vec::new(),
+            reason: WinnerReason::PlaceholderMissingMaterial {
+                material_id: stats.dom_material,
+            },
+        });
+    };
+
+    let dither =
+        bayer_4x4(cx, cy, cell_w, cell_h, settings.world_origin_px) * settings.dither_strength;
+    let animated =
+        mat.animation.shimmer_amplitude > 1e-5 && mat.animation.shimmer_speed.abs() > 1e-5;
+    #[allow(clippy::cast_precision_loss)]
+    let shimmer = if animated {
+        dmath::sinf(
+            (cx as f32) * 0.73
+                + (cy as f32) * 1.37
+                + settings.time_secs * mat.animation.shimmer_speed,
+        ) * mat.animation.shimmer_amplitude
+    } else {
+        0.0
+    };
+    let luma_adjusted =
+        (dmath::powf(stats.avg_luma.clamp(0.0, 1.0), settings.luma_curve) + dither + shimmer)
+            .clamp(0.0, 1.0);
+    let effective_hysteresis = settings.hysteresis * mat.animation.stability.clamp(0.0, 1.0);
+
+    let mut top_candidates: Vec<CandidateScore> = mat
+        .candidates
+        .iter()
+        .filter_map(|&g| {
+            score_candidate_terms(g, mat, &stats, inputs.descriptors).map(
+                |(total_error, mean_term, shape_term, edge_term)| CandidateScore {
+                    glyph: g,
+                    total_error,
+                    mean_term,
+                    shape_term,
+                    edge_term,
+                },
+            )
+        })
+        .collect();
+    top_candidates.sort_by(|a, b| {
+        a.total_error
+            .total_cmp(&b.total_error)
+            .then_with(|| a.glyph.cmp(&b.glyph))
+    });
+    top_candidates.truncate(8);
+
+    let reason = if !animated
+        && let (Some(prev_c), Some(prev_h)) = (prev_cell, prev_hist)
+        && (stats.avg_luma - prev_h.prev_luma).abs() < settings.motion_luma_threshold
+        && (stats.avg_depth - prev_h.prev_depth).abs() < settings.motion_depth_threshold
+        && u32::from(stats.dom_material) == prev_h.prev_material
+        && cell.glyph == prev_c.glyph
+    {
+        WinnerReason::MotionGated {
+            luma_delta: (stats.avg_luma - prev_h.prev_luma).abs(),
+            depth_delta: (stats.avg_depth - prev_h.prev_depth).abs(),
+        }
+    } else if (mat.edge_overlay || settings.global_edge_overlay || mat.mode == GlyphMode::EdgeRamp)
+        && stats.edge_strength > settings.edge_threshold
+        && !mat.edge_glyphs.is_empty()
+    {
+        WinnerReason::EdgeOverlay {
+            edge_strength: stats.edge_strength,
+        }
+    } else if let Some(prev_c) = prev_cell
+        && cell.glyph == prev_c.glyph
+        && effective_hysteresis > 0.0
+    {
+        WinnerReason::HysteresisKeptPrevious {
+            prev_glyph: prev_c.glyph,
+            score: history.prev_score,
+            effective_hysteresis,
+        }
+    } else {
+        WinnerReason::SelectedByMode {
+            mode: mat.mode,
+            score: history.prev_score,
+        }
+    };
+
+    Some(CellInspection {
+        cell,
+        history,
+        avg_color: stats.avg_color,
+        avg_luma: stats.avg_luma,
+        luma_adjusted,
+        avg_depth: stats.avg_depth,
+        emissive_avg: stats.emissive_avg,
+        dom_material: stats.dom_material,
+        edge_strength: stats.edge_strength,
+        edge_dir: [stats.edge_dir_x, stats.edge_dir_y],
+        grid_luma: stats.grid_luma,
+        top_candidates,
+        reason,
+    })
 }
 
 fn srgb_to_linear_f32(v: f32) -> f32 {
@@ -1017,5 +1259,69 @@ mod tests {
         };
         let (buf2, _) = reference_glyphize_with_history(&inputs2, &settings);
         assert_eq!(buf2.get(0, 0).unwrap().glyph, buf1.get(0, 0).unwrap().glyph);
+    }
+
+    #[test]
+    fn inspect_cell_matches_reference_glyphize() {
+        let mut mat = base_material(GlyphMode::ShapeMatch);
+        mat.candidates = vec![0, 1, 2, 3];
+        let mut d0 = GlyphDesc::default();
+        d0.mean = 10;
+        let mut d1 = GlyphDesc::default();
+        d1.mean = 80;
+        let mut d2 = GlyphDesc::default();
+        d2.mean = 160;
+        let mut d3 = GlyphDesc::default();
+        d3.mean = 240;
+        let descriptors = [d0, d1, d2, d3];
+
+        let width = 12_u32;
+        let height = 12_u32;
+        let total = (width * height) as usize;
+        let lit = vec![[0.6, 0.6, 0.6, 1.0]; total];
+        let depth = vec![1.0; total];
+        let mut material = vec![0_u16; total];
+        // Make bottom-right cell an out-of-range material ID to test placeholder reason.
+        for py in 6..12 {
+            for px in 6..12 {
+                material[(py * width + px) as usize] = 99;
+            }
+        }
+        let mats = [mat];
+        let inputs = GlyphizeInputs {
+            width,
+            height,
+            cell_px: [6, 6],
+            lit: &lit,
+            depth: &depth,
+            material: &material,
+            emissive: &[],
+            materials: &mats,
+            placeholder_glyph: 42,
+            descriptors: &descriptors,
+            prev_cells: None,
+            prev_history: None,
+        };
+        let settings = GlyphizeSettings::default();
+        let buf = reference_glyphize(&inputs, &settings);
+
+        for cy in 0..2 {
+            for cx in 0..2 {
+                let inspected = inspect_cell(&inputs, &settings, cx, cy).expect("inspect cell");
+                let expected = buf.get(cx, cy).expect("cell");
+                assert_eq!(inspected.cell.glyph, expected.glyph);
+                assert_eq!(inspected.cell.fg.pack(), expected.fg);
+                assert_eq!(inspected.cell.bg.pack(), expected.bg);
+                if cx == 1 && cy == 1 {
+                    assert!(matches!(
+                        inspected.reason,
+                        WinnerReason::PlaceholderMissingMaterial { material_id: 99 }
+                    ));
+                } else {
+                    assert_eq!(inspected.top_candidates.len(), 4);
+                }
+            }
+        }
+        assert!(inspect_cell(&inputs, &settings, 2, 0).is_none());
     }
 }

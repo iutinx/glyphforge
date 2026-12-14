@@ -35,6 +35,9 @@ allow = [
     # `notify` -> `xxhash-rust`, which hashes the paths of the watched
     # files. It is OSI-approved and permissive.
     "BSL-1.0",
+    # Font licenses for egui's bundled default fonts (epaint_default_fonts).
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 
 [advisories]
@@ -61,9 +64,9 @@ multiple-versions = "warn"
 # added as `wgpu` wrappers, because they depend on wgpu themselves. Do that
 # together with the editor PR, not before.
 deny = [
-    { crate = "wgpu", wrappers = ["gf_gpu", "gf_render", "sandbox"], reason = "GPU access is confined to gf_gpu and gf_render (architecture.md 4.3); the sandbox is the development playground that arranges the passes of a frame, and it names the texture types only" },
-    { crate = "winit", wrappers = ["gf_platform", "gf_app"], reason = "Windowing is confined to gf_platform and gf_app (architecture.md 4.3)" },
-    { crate = "egui", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
-    { crate = "eframe", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
-    { crate = "egui_wgpu", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
+    { crate = "wgpu", wrappers = ["gf_gpu", "gf_render", "gf_editor", "sandbox"], reason = "GPU access is confined to gf_gpu and gf_render (architecture.md 4.3); gf_editor hosts an in-tree wgpu-31 egui painter (ADR 0007); sandbox names texture types only" },
+    { crate = "winit", wrappers = ["gf_platform", "gf_app", "gf_editor", "egui-winit"], reason = "Windowing is confined to gf_platform, gf_app, and gf_editor (architecture.md 4.3, ADR 0007)" },
+    { crate = "egui", wrappers = ["gf_editor", "egui-winit", "egui_dock"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
+    { crate = "egui-winit", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
+    { crate = "egui_dock", wrappers = ["gf_editor"], reason = "Editor-only code must never leak into runtime crates (architecture.md 13.2)" },
 ]

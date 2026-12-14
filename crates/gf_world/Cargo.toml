@@ -17,6 +17,7 @@ gf_assets.workspace = true
 # The colour of a light, the one the tileset and the cells use too.
 gf_cellgrid.workspace = true
 gf_core.workspace = true
+gf_reflect.workspace = true
 gf_sim.workspace = true
 serde.workspace = true
 tracing.workspace = true

@@ -15,6 +15,7 @@ gf_assets.workspace = true
 gf_core.workspace = true
 gf_input.workspace = true
 gf_platform.workspace = true
+gf_reflect.workspace = true
 gf_sim.workspace = true
 gf_ui.workspace = true
 gf_world.workspace = true

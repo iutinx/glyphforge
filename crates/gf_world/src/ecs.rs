@@ -10,7 +10,7 @@ use gf_sim::ids::SimIdAllocator;
 use crate::components::Identity;
 
 pub use bevy_ecs::bundle::Bundle;
-pub use bevy_ecs::component::Component;
+pub use bevy_ecs::component::{Component, Mutable};
 pub use bevy_ecs::entity::Entity;
 pub use bevy_ecs::query::{Added, Changed, Or, QueryBuilder, QueryState, With, Without};
 pub use bevy_ecs::resource::Resource;

@@ -33,6 +33,7 @@ pub mod components;
 pub mod ecs;
 pub mod hash;
 pub mod projection;
+pub mod reflect;
 pub mod schedule;
 pub mod settings;
 
@@ -44,6 +45,7 @@ pub use components::{
 pub use ecs::{sorted_by_identity, spawn};
 pub use hash::state_hash;
 pub use projection::{Projection25, ScreenBox, ScreenPoint, WorldPoint};
+pub use reflect::{InspectedComponent, TypeRegistry};
 pub use schedule::WorldSchedule;
 pub use settings::{
     DitherMode, FullscreenMode, GRAPHICS_SETTINGS_FILE_VERSION, GraphicsSettings,
