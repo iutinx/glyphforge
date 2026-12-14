@@ -22,6 +22,10 @@ use crate::ecs::{Component, Entity, Resource, World};
 )]
 pub struct Identity(pub SimId);
 
+/// Optional human-readable label for an entity (editor/scene metadata, not a sim identity).
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Name(pub String);
+
 /// The input of the tick that is running.
 ///
 /// The simulation layer does not know about the ECS, so the input of the

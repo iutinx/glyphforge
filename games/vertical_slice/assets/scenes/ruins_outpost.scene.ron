@@ -1,0 +1,108 @@
+(
+    version: 1,
+    name: "ruins_outpost",
+    entities: [
+        (
+            name: Some("camera"),
+            transform: Some((position: (x: 1280, y: 768), height: 0)),
+            camera: Some((
+                position: (x: 1280, y: 768),
+                height: 0,
+                zoom: 1.0,
+                follow: None,
+                smoothing: 8.0,
+                snap: ToQuarter,
+            )),
+        ),
+        (
+            name: Some("ambient_light"),
+            transform: Some((position: (x: 0, y: 0), height: 256)),
+            light: Some((
+                kind: Ambient,
+                radius: 0,
+                intensity: 75,
+                colour: (r: 68, g: 84, b: 125, a: 255),
+            )),
+        ),
+        (
+            name: Some("courtyard"),
+            transform: Some((position: (x: 0, y: 0), height: 0)),
+            tile_layer: Some((
+                tileset: ("00000000-0000-0000-0000-000000000000"),
+                columns: 16,
+                height: 0,
+                tiles: [
+                    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+                    5, 1, 2, 2, 2, 2, 1, 3, 3, 1, 2, 2, 2, 1, 1, 5,
+                    5, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 1, 1, 5,
+                    5, 1, 2, 4, 2, 2, 2, 4, 2, 2, 2, 2, 2, 1, 1, 5,
+                    5, 1, 1, 2, 2, 1, 2, 2, 2, 1, 2, 2, 1, 3, 1, 5,
+                    5, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 3, 1, 5,
+                    5, 3, 3, 1, 1, 2, 2, 4, 2, 2, 1, 1, 1, 1, 1, 5,
+                    5, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 5,
+                    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+                ],
+            )),
+        ),
+        (
+            name: Some("wanderer"),
+            transform: Some((position: (x: 512, y: 512), height: 0)),
+            collider: Some((half: (x: 96, y: 96))),
+            sprite: Some((
+                sheet: ("00000000-0000-0000-0000-000000000000"),
+                frame: 0,
+                size: (x: 200, y: 300),
+            )),
+        ),
+        (
+            name: Some("archivist_npc"),
+            transform: Some((position: (x: 1280, y: 512), height: 0)),
+            collider: Some((half: (x: 96, y: 96))),
+            sprite: Some((
+                sheet: ("00000000-0000-0000-0000-000000000000"),
+                frame: 0,
+                size: (x: 200, y: 300),
+            )),
+        ),
+        (
+            name: Some("shadow_golem"),
+            transform: Some((position: (x: 2048, y: 768), height: 0)),
+            collider: Some((half: (x: 128, y: 128))),
+            sprite: Some((
+                sheet: ("00000000-0000-0000-0000-000000000000"),
+                frame: 0,
+                size: (x: 300, y: 350),
+            )),
+        ),
+        (
+            name: Some("brazier_west"),
+            transform: Some((position: (x: 768, y: 768), height: 64)),
+            light: Some((
+                kind: Point,
+                radius: 1280,
+                intensity: 230,
+                colour: (r: 255, g: 184, b: 96, a: 255),
+            )),
+            sprite: Some((
+                sheet: ("00000000-0000-0000-0000-000000000000"),
+                frame: 0,
+                size: (x: 150, y: 200),
+            )),
+        ),
+        (
+            name: Some("brazier_east"),
+            transform: Some((position: (x: 1792, y: 768), height: 64)),
+            light: Some((
+                kind: Point,
+                radius: 1280,
+                intensity: 210,
+                colour: (r: 120, g: 210, b: 255, a: 255),
+            )),
+            sprite: Some((
+                sheet: ("00000000-0000-0000-0000-000000000000"),
+                frame: 1,
+                size: (x: 150, y: 200),
+            )),
+        ),
+    ],
+)

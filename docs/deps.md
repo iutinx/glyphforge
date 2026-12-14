@@ -41,6 +41,8 @@ rather than trusting this table.
 | `egui` | 0.38.0 | MIT OR Apache-2.0 | `gf_editor` | Immediate-mode modern UI for the editor panels and widgets (architecture.md 13.1, ADR 0007) | Custom retained UI (way too much effort for tools); `iced` (heavier async runtime) |
 | `egui-winit` | 0.38.0 | MIT OR Apache-2.0 | `gf_editor` | Bridges `winit 0.30` events, DPI, and clipboard into `egui::Context` (ADR 0007) | Hand-rolling winit-to-egui event translation |
 | `egui_dock` | 0.23.0 | MIT | `gf_editor` | Unity-like dockable split/tabbed editor workspace layout with RON persistence (architecture.md 13.4) | `egui_tiles` (less tab-drag polish out of the box); fixed panels |
+| `gilrs` | 0.11.2 | Apache-2.0 OR MIT | `gf_platform` | Gamepad polling and hot-plug across macOS, Windows, and Linux (architecture.md 12.1) | Platform-specific HID/XInput backends by hand (much more code) |
+| `kira` | 0.12.6 | MIT OR Apache-2.0 | `gf_audio` | Game audio engine: mixer tracks, music crossfades, and sound playback on `cpal` (architecture.md 12.2) | Raw `cpal` (much more mixing/resampling code to own); `rodio` (fewer game-audio primitives) |
 
 `wgpu` is used with **default features off** (`std`, `metal`, `dx12`,
 `vulkan`, `wgsl`, `naga-ir`): the defaults pull in the webgpu backend and

@@ -37,6 +37,7 @@ pub mod material;
 pub mod offscreen;
 pub mod particles;
 pub mod phase;
+pub mod pipeline;
 pub mod post_final;
 pub mod present;
 pub mod scene;
@@ -70,6 +71,7 @@ pub use material::{
 pub use offscreen::Offscreen;
 pub use particles::{FreeGlyph, FreeGlyphPass, GpuFreeGlyph, MAX_FREE_GLYPHS, ParticleSystem};
 pub use phase::{PassResources, PassSchedule, RenderPhase, ScheduleError};
+pub use pipeline::{PipelineViewMode, UiOverlay, WorldPipeline};
 pub use post_final::{PostFinalParams, PostFinalPass, PostFinalRecordCtx};
 pub use present::{Layer, PresentPass, present_policy_for};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};

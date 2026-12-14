@@ -1,0 +1,8 @@
+(
+    version: 1,
+    image: "shadow_golem.png",
+    frame: (24, 28),
+    frames: 2,
+    material: 7,
+    normal: (x: 0.0, y: -1.0, z: 0.0),
+)

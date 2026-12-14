@@ -1,0 +1,156 @@
+//! Acceptance tests for Milestone 8 (`games/vertical_slice`).
+
+use std::path::Path;
+
+use gf_app::App;
+use gf_assets::{ArchiveWriter, AssetId};
+use gf_audio::AudioEventQueue;
+use gf_gpu::PresentPolicy;
+use gf_gpu::config::GpuConfig;
+use gf_sim::input::{ActionFrame, SimInput};
+use gf_sim::replay::Replay;
+use vertical_slice::{
+    BattleAction, SliceMode, SliceSim, VerticalSlicePlugin, sim::actions,
+    verify_all_screens_readability,
+};
+
+#[test]
+fn vertical_slice_full_loop_determinism_and_readability() {
+    verify_all_screens_readability().expect("all UI screens pass WCAG readability");
+
+    let mut sim_a = SliceSim::new(4242, None);
+    let mut sim_b = SliceSim::new(4242, None);
+    let mut audio = AudioEventQueue::new();
+
+    let mut confirm = ActionFrame::default();
+    confirm.pressed.push(actions::CONFIRM);
+    sim_a.step(&confirm, &mut audio);
+    sim_b.step(&confirm, &mut audio);
+    assert_eq!(sim_a.mode, SliceMode::Explore);
+
+    // Move right and engage battle.
+    let mut right = ActionFrame::default();
+    right.held.push(actions::RIGHT);
+    for _ in 0..40 {
+        sim_a.step(&right, &mut audio);
+        sim_b.step(&right, &mut audio);
+    }
+
+    sim_a.start_battle(&mut audio);
+    sim_b.start_battle(&mut audio);
+    for _ in 0..10 {
+        if sim_a.mode == SliceMode::Victory {
+            break;
+        }
+        sim_a.apply_battle_action(BattleAction::RunicStrike, &mut audio);
+        sim_b.apply_battle_action(BattleAction::RunicStrike, &mut audio);
+        sim_a.apply_battle_action(BattleAction::Attack, &mut audio);
+        sim_b.apply_battle_action(BattleAction::Attack, &mut audio);
+    }
+
+    assert_eq!(sim_a.state_hash(), sim_b.state_hash());
+}
+
+#[test]
+fn vertical_slice_replay_round_trip_is_bit_identical() {
+    let mut sim = SliceSim::new(2026_1213, None);
+    let mut audio = AudioEventQueue::new();
+    let mut replay = Replay::new(sim.seed);
+
+    let mut confirm = ActionFrame::default();
+    confirm.pressed.push(actions::CONFIRM);
+    let mut right = ActionFrame::default();
+    right.held.push(actions::RIGHT);
+
+    let frames = [
+        confirm,
+        right.clone(),
+        right.clone(),
+        right.clone(),
+        right.clone(),
+        right,
+    ];
+    for frame in frames {
+        replay.push(SimInput {
+            tick: sim.tick,
+            actions: frame.clone(),
+            commands: Vec::new(),
+        });
+        sim.step(&frame, &mut audio);
+    }
+    let expected_hash = sim.state_hash();
+
+    let tmp = std::env::temp_dir().join("gf_vs_replay_test.replay");
+    replay.write(&tmp).expect("write replay");
+    let loaded = Replay::read(&tmp).expect("read replay");
+    let _ = std::fs::remove_file(&tmp);
+
+    let mut replayed = SliceSim::new(loaded.seed, None);
+    for input in &loaded.inputs {
+        replayed.step(&input.actions, &mut audio);
+    }
+    assert_eq!(replayed.state_hash(), expected_hash);
+}
+
+#[test]
+fn vertical_slice_plugin_runs_headless_in_app() {
+    let mut app = App::new();
+    app.add_plugin(VerticalSlicePlugin::new(
+        GpuConfig::default(),
+        PresentPolicy::default(),
+        None,
+        2026_1213,
+    ));
+    app.run_headless(4).expect("headless app ticks cleanly");
+}
+
+#[test]
+fn vertical_slice_packed_bundle_runs_outside_workspace() {
+    fn pack_dir(writer: &mut ArchiveWriter, root: &Path, dir: &Path) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let entry = entry.expect("dir entry");
+            let p = entry.path();
+            if p.is_dir() {
+                pack_dir(writer, root, &p);
+            } else if p.is_file() {
+                let rel = p
+                    .strip_prefix(root)
+                    .expect("strip_prefix")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let bytes = std::fs::read(&p).expect("read asset");
+                writer.add_blob(rel, AssetId::default(), "asset", 1, bytes);
+            }
+        }
+    }
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let slice_assets = manifest_dir.join("assets");
+    let shared_assets = manifest_dir.join("../../assets");
+
+    let mut writer = ArchiveWriter::new();
+    pack_dir(&mut writer, &shared_assets, &shared_assets);
+    pack_dir(&mut writer, &slice_assets, &slice_assets);
+
+    let pack_path = std::env::temp_dir().join("gf_vs_bundle_test.gfpack");
+    let file = std::fs::File::create(&pack_path).expect("create pack");
+    writer.write_to(file).expect("write pack");
+
+    let exe = env!("CARGO_BIN_EXE_vertical_slice");
+    let output = std::process::Command::new(exe)
+        .current_dir(std::env::temp_dir())
+        .arg("--headless-smoke")
+        .arg("--assets-pack")
+        .arg(&pack_path)
+        .output()
+        .expect("run packaged binary");
+    let _ = std::fs::remove_file(&pack_path);
+
+    assert!(
+        output.status.success(),
+        "packaged binary failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("vertical_slice headless smoke ok"));
+}

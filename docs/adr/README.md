@@ -31,6 +31,7 @@ verdict. The code is throwaway and lives on a branch of its own.
 | [S4](spike-s4.md) | `taffy` vs custom layout for integer cells | Done — custom integer cell flexbox (zero 1-cell jitter, no `taffy` dependency) |
 | [S5](spike-s5.md) | Does `egui` share a `wgpu` device with the engine? | Done — in-tree `wgpu 31` `EguiWgpuRenderer` shares `GpuContext` zero-copy (ADR 0007) |
 | [S6](spike-s6.md) | Is a toy sim bit-identical across platforms? | Done — 10k-tick `Vec2Fx` + `dmath` + `SimRng` hashes pinned in `gf_testing` |
+| [S7](spike-s7.md) | Does the toolchain and packaging work end to end? | Done — `gf_cli package` bundles macOS `.app`/`.zip` + Windows `.zip` with `assets.gfpack` |
 | [S8](spike-s8.md) | The camera against the shimmer | Done — a quarter-of-a-cell snap and a hysteresis of 0.15 |
 
 ## Template

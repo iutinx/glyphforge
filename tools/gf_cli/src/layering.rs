@@ -62,7 +62,7 @@ pub const LEAF_LAYER: u8 = 6;
 
 /// Crates that must stay free of GPU, window and editor dependencies
 /// (the hard rule in CLAUDE.md).
-pub const GPU_FREE_CRATES: &[&str] = &["gf_cellgrid", "gf_sim", "gf_ui", "gf_world"];
+pub const GPU_FREE_CRATES: &[&str] = &["gf_cellgrid", "gf_reflect", "gf_sim", "gf_ui", "gf_world"];
 
 /// Direct dependencies forbidden for [`GPU_FREE_CRATES`].
 pub const BANNED_FOR_GPU_FREE: &[&str] = &[
@@ -80,8 +80,9 @@ pub const BANNED_FOR_GPU_FREE: &[&str] = &[
 ///
 /// Adding an entry requires an ADR (`docs/architecture.md` 4.3).
 pub const EXCEPTIONS: &[(&str, &str)] = &[
-    // ADR 0007 / Decision D11: games/sandbox links gf_editor behind `--features editor`.
+    // ADR 0007 / Decision D11: games/sandbox and games/vertical_slice link gf_editor behind `--features editor`.
     ("sandbox", "gf_editor"),
+    ("vertical_slice", "gf_editor"),
 ];
 
 /// Where a workspace member lives, which decides how it is layered.

@@ -29,6 +29,7 @@ use crate::dirs::UserDirs;
 use crate::error::Result;
 use crate::events::{Key, MouseButton, NamedKey, RawInputEvent, WindowEvent};
 use crate::fs::NativeFs;
+use crate::gamepad::GamepadPoller;
 use crate::input::{DeviceKind, InputState, PlatformInput};
 use crate::window::{NativeWindow, PlatformWindow, WindowState};
 
@@ -110,6 +111,7 @@ impl Platform {
             window: None,
             state: WindowState::default(),
             input: InputState::default(),
+            gamepad: GamepadPoller::new(),
             clock: self.clock,
             fs: self.fs,
             dirs: self.dirs,
@@ -133,6 +135,7 @@ struct PlatformApp<F> {
     window: Option<NativeWindow>,
     state: WindowState,
     input: InputState,
+    gamepad: GamepadPoller,
     clock: SystemClock,
     fs: NativeFs,
     dirs: Option<UserDirs>,
@@ -201,6 +204,10 @@ where
         // reported it yet: until it is restored, the state stays minimised.
         if self.minimised {
             self.state.minimized = true;
+        }
+
+        if matches!(ours, WindowEvent::RedrawRequested) {
+            self.gamepad.poll(&mut self.input);
         }
 
         let flow = {

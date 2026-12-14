@@ -1,0 +1,12 @@
+(
+    version: 1,
+    entries: {
+        "title.heading": "GLYPHFORGE: RUINS OUTPOST",
+        "title.subtitle": "A 2.5D ASCII Vertical Slice",
+        "npc.archivist.1": "The eastern brazier flickers. A Shadow Golem guards the gate beyond.",
+        "npc.archivist.2": "Take this Glow Potion and strike true when the runes align.",
+        "battle.start": "A Shadow Golem emerges from the lantern light!",
+        "victory.heading": "OUTPOST CLEARED",
+        "victory.body": "The Shadow Golem dissolves into quiet embers.",
+    },
+)

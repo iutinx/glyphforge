@@ -34,23 +34,30 @@ pub mod ecs;
 pub mod hash;
 pub mod projection;
 pub mod reflect;
+pub mod scene;
 pub mod schedule;
 pub mod settings;
+pub mod snapshot;
 
 pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
 pub use components::{
-    Collider, Identity, Light25, LightKind, Material, PreviousTransform, Sprite, TileLayer,
+    Collider, Identity, Light25, LightKind, Material, Name, PreviousTransform, Sprite, TileLayer,
     Transform25, record_previous_transforms,
 };
 pub use ecs::{sorted_by_identity, spawn};
 pub use hash::state_hash;
 pub use projection::{Projection25, ScreenBox, ScreenPoint, WorldPoint};
 pub use reflect::{InspectedComponent, TypeRegistry};
+pub use scene::{
+    EntityBlueprint, PREFAB_FILE_VERSION, PrefabFile, PrefabLoader, SCENE_FILE_VERSION, SceneFile,
+    SceneLoader, spawn_prefab, spawn_scene,
+};
 pub use schedule::WorldSchedule;
 pub use settings::{
     DitherMode, FullscreenMode, GRAPHICS_SETTINGS_FILE_VERSION, GraphicsSettings,
     GraphicsSettingsLoader, VsyncMode,
 };
+pub use snapshot::WorldSnapshot;
 
 pub use gf_core::fixed::Vec2Fx;
 pub use gf_core::ids::SimId;

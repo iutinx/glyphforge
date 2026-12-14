@@ -17,9 +17,10 @@ use std::sync::Arc;
 
 use gf_core::ids::AssetId;
 
+use crate::archive::{ArchiveFileSource, ArchiveReader};
 use crate::error::AssetError;
 use crate::handle::{Handle, HandleState};
-use crate::loader::{Asset, AssetLoader, FileSource, LoaderRegistry};
+use crate::loader::{Asset, AssetLoader, DiskRootsFileSource, FileSource, LoaderRegistry};
 use crate::watcher::Watcher;
 
 /// What happened to an asset.
@@ -120,6 +121,10 @@ pub struct AssetServer {
     watcher: Option<Watcher>,
     /// Whether a field the engine does not know is an error.
     strict: bool,
+    /// Optional custom file source (e.g. packed `.gfpack` archive or ordered dev roots).
+    file_source: Option<Box<dyn FileSource>>,
+    /// True when backed by a packed archive (hot reload disabled).
+    packed: bool,
 }
 
 impl Default for AssetServer {
@@ -139,7 +144,97 @@ impl AssetServer {
             events: VecDeque::new(),
             watcher: None,
             strict: false,
+            file_source: None,
+            packed: false,
         }
+    }
+
+    /// Returns standard candidate paths for `assets.gfpack` in release bundles.
+    ///
+    /// Order: `explicit` (if `Some`), `<exe_dir>/assets.gfpack` (Windows portable),
+    /// and `<exe_dir>/../Resources/assets.gfpack` (macOS `.app` bundle).
+    #[must_use]
+    pub fn default_archive_candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        if let Some(path) = explicit {
+            out.push(path.to_path_buf());
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(exe_dir) = exe.parent()
+        {
+            out.push(exe_dir.join("assets.gfpack"));
+            out.push(exe_dir.join("..").join("Resources").join("assets.gfpack"));
+        }
+        out
+    }
+
+    /// Creates an [`AssetServer`] backed by the first readable `assets.gfpack` in
+    /// `archive_candidates`, or by loose `dev_roots` with hot-reload watching when
+    /// no packed archive is present.
+    #[must_use]
+    pub fn from_bundle_or_dirs(archive_candidates: &[PathBuf], dev_roots: &[PathBuf]) -> Self {
+        let mut server = Self::new();
+        for candidate in archive_candidates {
+            if candidate.is_file() {
+                match std::fs::File::open(candidate)
+                    .map_err(|e| AssetError::Io {
+                        path: candidate.clone(),
+                        message: e.to_string(),
+                    })
+                    .and_then(ArchiveReader::open)
+                {
+                    Ok(reader) => {
+                        tracing::info!(archive = %candidate.display(), "using packed asset archive");
+                        server.file_source =
+                            Some(Box::new(ArchiveFileSource::new(Arc::new(reader), false)));
+                        server.packed = true;
+                        return server;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            archive = %candidate.display(),
+                            %error,
+                            "failed to open packed archive; trying next source"
+                        );
+                    }
+                }
+            }
+        }
+
+        server.file_source = Some(Box::new(DiskRootsFileSource::new(
+            dev_roots.to_vec(),
+            false,
+        )));
+        for root in dev_roots {
+            if root.is_dir()
+                && let Err(error) = server.watch(root)
+            {
+                tracing::warn!(root = %root.display(), %error, "could not watch asset root");
+            }
+        }
+        server
+    }
+
+    /// Configures a custom [`FileSource`] on this server.
+    #[must_use]
+    pub fn with_file_source(mut self, source: Box<dyn FileSource>) -> Self {
+        self.file_source = Some(source);
+        self
+    }
+
+    /// Returns `true` when this server is reading from a packed `.gfpack` archive.
+    #[must_use]
+    pub const fn is_packed(&self) -> bool {
+        self.packed
+    }
+
+    /// Reads raw bytes for `path` through the server's active [`FileSource`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AssetError`] if the file cannot be read.
+    pub fn read_raw_bytes(&self, path: &Path) -> Result<Vec<u8>, AssetError> {
+        FileSource::read(self, path)
     }
 
     /// A server that refuses a file with fields it does not know.
@@ -308,11 +403,23 @@ impl AssetServer {
             };
             // Every asset of the directory is loaded again: an asset can
             // be more than one file, and the server does not know which
-            // files of the directory belong to which asset.
+            // files of the directory belong to which asset. Also match
+            // relative source keys whose suffix matches the changed file's
+            // directory (for DiskRootsFileSource).
             let files: Vec<PathBuf> = self
                 .sources
                 .keys()
-                .filter(|file| file.parent() == Some(directory))
+                .filter(|file| {
+                    if file.parent() == Some(directory) {
+                        return true;
+                    }
+                    if let Some(file_parent) = file.parent()
+                        && !file_parent.as_os_str().is_empty()
+                    {
+                        return directory.ends_with(file_parent);
+                    }
+                    path.ends_with(file)
+                })
                 .cloned()
                 .collect();
             for file in files {
@@ -328,10 +435,7 @@ impl AssetServer {
 
     /// Reads a file with the loader of its extension.
     fn read(&self, path: &Path, kind: TypeId) -> Result<Box<dyn Any>, AssetError> {
-        let bytes = std::fs::read(path).map_err(|error| AssetError::Io {
-            path: path.to_path_buf(),
-            message: error.to_string(),
-        })?;
+        let bytes = FileSource::read(self, path)?;
         let source: &dyn FileSource = self;
         let value = self.loaders.load(&bytes, path, source)?;
         if (*value).type_id() != kind {
@@ -375,6 +479,9 @@ impl AssetServer {
 
 impl FileSource for AssetServer {
     fn read(&self, path: &Path) -> Result<Vec<u8>, AssetError> {
+        if let Some(source) = &self.file_source {
+            return source.read(path);
+        }
         std::fs::read(path).map_err(|error| AssetError::Io {
             path: path.to_path_buf(),
             message: error.to_string(),
@@ -579,6 +686,56 @@ mod tests {
             server.drain_events().first(),
             Some(AssetEvent::Removed { .. })
         ));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn from_bundle_or_dirs_loads_identically_from_dev_roots_and_pack() {
+        use crate::archive::ArchiveWriter;
+
+        let directory = test_directory("bundle_or_dirs");
+        let game_root = directory.join("game_assets");
+        let shared_root = directory.join("shared_assets");
+        std::fs::create_dir_all(game_root.join("sub")).expect("mkdir game");
+        std::fs::create_dir_all(shared_root.join("sub")).expect("mkdir shared");
+
+        // Game root overrides shared root on collision.
+        std::fs::write(shared_root.join("sub/a.num"), "10").expect("write shared a");
+        std::fs::write(game_root.join("sub/a.num"), "42").expect("write game a");
+        std::fs::write(shared_root.join("sub/b.num"), "99").expect("write shared b");
+
+        // 1. Loose dev roots mode.
+        let mut dev_server =
+            AssetServer::from_bundle_or_dirs(&[], &[game_root.clone(), shared_root.clone()]);
+        assert!(!dev_server.is_packed());
+        dev_server.add_loader(Box::new(Numbers));
+        let ha = dev_server.load::<u32>(Path::new("sub/a.num"));
+        let hb = dev_server.load::<u32>(Path::new("sub/b.num"));
+        assert_eq!(dev_server.get(&ha), Some(&42));
+        assert_eq!(dev_server.get(&hb), Some(&99));
+        assert_eq!(
+            dev_server
+                .read_raw_bytes(Path::new("sub/a.num"))
+                .expect("raw bytes"),
+            b"42"
+        );
+
+        // 2. Packed archive mode.
+        let pack_path = directory.join("assets.gfpack");
+        let mut writer = ArchiveWriter::new();
+        writer.add_blob("sub/a.num", AssetId::default(), "num", 1, b"42".to_vec());
+        writer.add_blob("sub/b.num", AssetId::default(), "num", 1, b"99".to_vec());
+        let file = std::fs::File::create(&pack_path).expect("create pack");
+        writer.write_to(file).expect("write pack");
+
+        let mut pack_server = AssetServer::from_bundle_or_dirs(&[pack_path], &[]);
+        assert!(pack_server.is_packed());
+        pack_server.add_loader(Box::new(Numbers));
+        let pha = pack_server.load::<u32>(Path::new("sub/a.num"));
+        let phb = pack_server.load::<u32>(Path::new("sub/b.num"));
+        assert_eq!(pack_server.get(&pha), Some(&42));
+        assert_eq!(pack_server.get(&phb), Some(&99));
 
         let _ = std::fs::remove_dir_all(&directory);
     }

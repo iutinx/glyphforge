@@ -46,6 +46,18 @@ impl SimIdAllocator {
         // identity that comes next.
         self.next.saturating_sub(1)
     }
+
+    /// Returns the raw counter for the next identity to be allocated.
+    #[must_use]
+    pub const fn next_raw(&self) -> u64 {
+        self.next
+    }
+
+    /// Restores an allocator starting from `next` (clamped to at least 1).
+    #[must_use]
+    pub fn from_next(next: u64) -> Self {
+        Self { next: next.max(1) }
+    }
 }
 
 #[cfg(test)]

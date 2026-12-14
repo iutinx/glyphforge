@@ -264,6 +264,11 @@ impl App {
         &mut self.assets
     }
 
+    /// Replaces the app's [`AssetServer`] (e.g. with one backed by a packed `.gfpack` archive).
+    pub fn set_assets(&mut self, assets: AssetServer) {
+        self.assets = assets;
+    }
+
     /// The actions of the player.
     #[must_use]
     pub fn input(&self) -> &Actions {

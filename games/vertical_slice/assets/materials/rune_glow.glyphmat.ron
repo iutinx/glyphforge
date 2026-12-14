@@ -1,0 +1,17 @@
+(
+    version: 2,
+    id: "rune_glow",
+    mode: ShapeMatch,
+    ramp: " .:*+=#%@",
+    edge_glyphs: "/\\|=",
+    candidates: "*+:~oO@#",
+    edge_overlay: true,
+    color: (
+        fg: FromScene(boost: 1.35, saturate: 1.2),
+        bg: Darken(0.12),
+        palette: None,
+    ),
+    glow: 0.65,
+    weights: (mean: 1.0, shape: 0.7, edge: 0.8),
+    animation: (shimmer_speed: 4.0, shimmer_amplitude: 0.16, stability: 0.25),
+)

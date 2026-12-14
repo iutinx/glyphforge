@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::AssetError;
 
@@ -34,6 +34,100 @@ pub trait FileSource {
     /// strictness is the one setting of the server.
     fn is_strict(&self) -> bool {
         false
+    }
+}
+
+/// [`FileSource`] that searches an ordered list of disk root directories.
+///
+/// Earlier roots take precedence over later ones (e.g. game `assets/` before
+/// shared engine `assets/`). Absolute paths are read directly.
+#[derive(Clone, Debug, Default)]
+pub struct DiskRootsFileSource {
+    roots: Vec<PathBuf>,
+    strict: bool,
+}
+
+impl DiskRootsFileSource {
+    /// Creates a disk-roots source with `roots` searched in order.
+    #[must_use]
+    pub fn new(roots: Vec<PathBuf>, strict: bool) -> Self {
+        Self { roots, strict }
+    }
+
+    /// Returns the configured search roots.
+    #[must_use]
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+}
+
+impl FileSource for DiskRootsFileSource {
+    fn read(&self, path: &Path) -> Result<Vec<u8>, AssetError> {
+        if path.is_absolute() || self.roots.is_empty() {
+            return std::fs::read(path).map_err(|error| AssetError::Io {
+                path: path.to_path_buf(),
+                message: error.to_string(),
+            });
+        }
+        for root in &self.roots {
+            let candidate = root.join(path);
+            if candidate.is_file() {
+                return std::fs::read(&candidate).map_err(|error| AssetError::Io {
+                    path: candidate,
+                    message: error.to_string(),
+                });
+            }
+        }
+        // Fallback: try direct relative path before failing.
+        if path.is_file() {
+            return std::fs::read(path).map_err(|error| AssetError::Io {
+                path: path.to_path_buf(),
+                message: error.to_string(),
+            });
+        }
+        Err(AssetError::Io {
+            path: path.to_path_buf(),
+            message: "not found in any configured asset root".to_string(),
+        })
+    }
+
+    fn is_strict(&self) -> bool {
+        self.strict
+    }
+}
+
+/// [`FileSource`] that delegates to an ordered list of inner [`FileSource`]s.
+#[derive(Default)]
+pub struct CompositeFileSource {
+    sources: Vec<Box<dyn FileSource>>,
+    strict: bool,
+}
+
+impl CompositeFileSource {
+    /// Creates a composite file source from `sources` in priority order.
+    #[must_use]
+    pub fn new(sources: Vec<Box<dyn FileSource>>, strict: bool) -> Self {
+        Self { sources, strict }
+    }
+}
+
+impl FileSource for CompositeFileSource {
+    fn read(&self, path: &Path) -> Result<Vec<u8>, AssetError> {
+        let mut last_err = None;
+        for src in &self.sources {
+            match src.read(path) {
+                Ok(bytes) => return Ok(bytes),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| AssetError::Io {
+            path: path.to_path_buf(),
+            message: "no file sources configured".to_string(),
+        }))
+    }
+
+    fn is_strict(&self) -> bool {
+        self.strict
     }
 }
 
