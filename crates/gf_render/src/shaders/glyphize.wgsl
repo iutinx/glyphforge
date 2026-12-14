@@ -427,8 +427,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         glow_val = clamp(mat.glow + emissive_luma, 0.0, 1.0);
     }
     var cell_flags = 0u;
-    if (glow_val > 0.0) {
-        let param = u32(clamp(round(glow_val * 255.0), 0.0, 255.0));
+    if (dom_mat < u.material_count && glow_val > 0.0) {
+        let param = u32(clamp(floor(glow_val * 255.0 + 0.5), 0.0, 255.0));
         cell_flags = 2u | (param << 8u);
     }
 

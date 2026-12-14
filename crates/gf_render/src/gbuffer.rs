@@ -54,9 +54,13 @@ pub const MATERIAL_FORMAT: TextureFormat = TextureFormat::R16Uint;
 pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// What a target of the G-buffer is used for. A target is drawn into,
-/// copied out of for the readback, and sampled by the debug view.
+/// copied out of for the readback, written to in tests, and sampled by
+/// the debug view.
 fn usages() -> TextureUsages {
-    TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING
+    TextureUsages::RENDER_ATTACHMENT
+        | TextureUsages::COPY_SRC
+        | TextureUsages::COPY_DST
+        | TextureUsages::TEXTURE_BINDING
 }
 
 /// One target of the G-buffer.
