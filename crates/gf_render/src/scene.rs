@@ -703,9 +703,9 @@ impl ScenePass {
             pass.set_bind_group(1, &sheet_group, &[]);
             if !frame.instances.is_empty() {
                 pass.set_vertex_buffer(0, self.instances.slice(..));
+                // Two triangles of a quad: six vertices an instance.
+                pass.draw(0..6, 0..count);
             }
-            // Two triangles of a quad: six vertices an instance.
-            pass.draw(0..6, 0..count);
         }
 
         context.queue().submit([encoder.finish()]);
