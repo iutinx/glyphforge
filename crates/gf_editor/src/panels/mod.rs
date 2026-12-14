@@ -6,4 +6,5 @@ pub mod hierarchy;
 pub mod inspector;
 pub mod material_editor;
 pub mod readability;
+pub mod replay;
 pub mod tuner;
