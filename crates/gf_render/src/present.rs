@@ -464,7 +464,68 @@ impl PresentPass {
             self.device.queue().write_buffer(&cell_buffer, 0, cells);
         }
 
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = self.build_layer_bind_group(&uniform_buffer, &cell_buffer, atlas);
+
+        Ok(Layer {
+            uniforms: uniform_buffer,
+            cells: cell_buffer,
+            bind_group,
+            grid,
+        })
+    }
+
+    /// Creates a layer backed by an existing GPU-owned cell buffer (such as
+    /// [`crate::WorldCellBuffers::current`]), with zero CPU upload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Atlas`] if `cell_buffer` is smaller than
+    /// `grid.x * grid.y * size_of::<GpuCell>()`.
+    pub fn create_external_layer(
+        &self,
+        atlas: &AtlasTexture,
+        grid: UVec2,
+        cell_buffer: &Buffer,
+        uniforms: LayerUniforms,
+    ) -> Result<Layer, RenderError> {
+        let cell_size = u64::try_from(std::mem::size_of::<gf_cellgrid::GpuCell>()).unwrap_or(16);
+        let wanted = u64::from(grid.x) * u64::from(grid.y) * cell_size;
+        let given = cell_buffer.size();
+        if given < wanted {
+            return Err(RenderError::Atlas {
+                message: format!(
+                    "external cell buffer for {grid:?} needs {wanted} bytes, got {given}"
+                ),
+            });
+        }
+
+        let uniform_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("layer uniforms"),
+            size: u64::try_from(UNIFORM_SIZE).unwrap_or(48),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.device
+            .queue()
+            .write_buffer(&uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+
+        let bind_group = self.build_layer_bind_group(&uniform_buffer, cell_buffer, atlas);
+
+        Ok(Layer {
+            uniforms: uniform_buffer,
+            cells: cell_buffer.clone(),
+            bind_group,
+            grid,
+        })
+    }
+
+    fn build_layer_bind_group(
+        &self,
+        uniform_buffer: &Buffer,
+        cell_buffer: &Buffer,
+        atlas: &AtlasTexture,
+    ) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("layer"),
             layout: &self.layout,
             entries: &[
@@ -485,13 +546,6 @@ impl PresentPass {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        });
-
-        Ok(Layer {
-            uniforms: uniform_buffer,
-            cells: cell_buffer,
-            bind_group,
-            grid,
         })
     }
 }

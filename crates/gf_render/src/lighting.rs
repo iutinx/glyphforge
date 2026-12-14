@@ -140,6 +140,7 @@ impl LitTarget {
             format: LIT_FORMAT,
             usage: TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::COPY_SRC
+                | TextureUsages::COPY_DST
                 | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: Some(TextureViewDimension::D2),

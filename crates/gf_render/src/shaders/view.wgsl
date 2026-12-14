@@ -72,7 +72,7 @@ fn material_colour(id: u32) -> vec3<f32> {
 @fragment
 fn fs_float(v: Varying) -> @location(0) vec4<f32> {
     let raw = textureSample(source_f, source_samp, v.uv);
-    if (u.mode == 4u) {
+    if (u.mode == 4u || u.mode == 5u) {
         // The lit world: HDR, so it is brought down to the screen with a
         // tone map. The target is linear light and the window is sRGB, so
         // what goes into the surface is encoded on the way out.

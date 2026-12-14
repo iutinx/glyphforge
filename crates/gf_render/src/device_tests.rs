@@ -1819,3 +1819,1223 @@ fn a_frame_without_lights_is_not_lit() {
         "a surface with no light is dark, and it is still there: {drawn:?}"
     );
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glyphize_mode_a_and_placeholder_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [4_u32, 4];
+    let cols = 4_u32;
+    let rows = 1_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+
+    // Upload synthetic lit (Rgba16Float) + material (R16Uint) + dummy depth/emissive.
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+    let emissive = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test emissive"),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let emissive_view = emissive.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut lit_bytes = Vec::with_capacity((size.x * size.y * 8) as usize);
+    let mut mat_data = Vec::with_capacity((size.x * size.y) as usize);
+    let luma_vals = [0.0_f32, 0.34, 0.67, 1.0];
+    for _y in 0..size.y {
+        for x in 0..size.x {
+            let cx = (x / cell_px[0]) as usize;
+            let v = half_f16_bits(luma_vals[cx]);
+            let one = half_f16_bits(1.0);
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&one.to_le_bytes());
+            mat_data.push(if cx == 3 { 99_u16 } else { 1_u16 });
+        }
+    }
+
+    queue.write_texture(
+        lit.texture().as_image_copy(),
+        &lit_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&mat_data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "ramp".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![10, 11, 12, 13],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+    let settings = gf_cellgrid::GlyphizeSettings {
+        reset_history: true,
+        ..gf_cellgrid::GlyphizeSettings::default()
+    };
+    let uniforms = crate::GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        size.x,
+        size.y,
+        cell_px,
+        u32::try_from(reg.len()).unwrap_or(1),
+    );
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("glyphize test"),
+    });
+    pass.record(
+        queue,
+        &mut encoder,
+        &crate::GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: &emissive_view,
+            material_table: mat_table.buffer(),
+            descriptors: None,
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    queue.submit([encoder.finish()]);
+
+    let cells = world_cells.readback_cells(device, queue);
+    world_cells.swap_history();
+
+    assert_eq!(cells.len(), 4);
+    assert_eq!(cells[0].glyph, 10);
+    assert_eq!(cells[1].glyph, 11);
+    assert_eq!(cells[2].glyph, 12);
+    assert_eq!(
+        cells[3].glyph, 63,
+        "out-of-range material uses placeholder '?'"
+    );
+    assert_eq!(
+        gf_cellgrid::Rgba8::unpack(cells[3].fg),
+        gf_cellgrid::Rgba8::new(255, 0, 255, 255)
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glyphize_mode_b_and_edge_overlay_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [4_u32, 4];
+    let cols = 2_u32;
+    let rows = 1_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+    let emissive = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test emissive edge"),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let emissive_view = emissive.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut lit_bytes = Vec::with_capacity((size.x * size.y * 8) as usize);
+    let mut depth_data = Vec::with_capacity((size.x * size.y) as usize);
+    let mat_data = vec![1_u16; (size.x * size.y) as usize];
+    for _y in 0..size.y {
+        for x in 0..size.x {
+            let v = half_f16_bits(0.5);
+            let one = half_f16_bits(1.0);
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&one.to_le_bytes());
+            // Cell 0 has a left-to-right depth step -> vertical edge `|` (index 10).
+            depth_data.push(if x < 2 { 0.1_f32 } else { 0.9_f32 });
+        }
+    }
+
+    queue.write_texture(
+        lit.texture().as_image_copy(),
+        &lit_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Depth).as_image_copy(),
+        bytemuck::cast_slice(&depth_data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 4),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&mat_data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mat_table = crate::MaterialTable::new(device);
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+
+    // First run: Ramp with edge_overlay = false.
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "stone".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![0, 1, 2, 3, 4],
+        edge_glyphs: vec![10, 11, 12, 13],
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    mat_table.upload(queue, &mut reg);
+
+    let settings = gf_cellgrid::GlyphizeSettings {
+        reset_history: true,
+        ..gf_cellgrid::GlyphizeSettings::default()
+    };
+    let uniforms = crate::GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        size.x,
+        size.y,
+        cell_px,
+        u32::try_from(reg.len()).unwrap_or(1),
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("glyphize mode b off"),
+    });
+    pass.record(
+        queue,
+        &mut encoder,
+        &crate::GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: &emissive_view,
+            material_table: mat_table.buffer(),
+            descriptors: None,
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    queue.submit([encoder.finish()]);
+    let cells_off = world_cells.readback_cells(device, queue);
+    assert_eq!(cells_off[0].glyph, 2, "edge overlay off uses ramp");
+
+    // Second run: Mode B (EdgeRamp) enabled.
+    let mut reg_b = crate::MaterialRegistry::new(63);
+    reg_b.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "stone".to_owned(),
+        mode: gf_cellgrid::GlyphMode::EdgeRamp,
+        ramp: vec![0, 1, 2, 3, 4],
+        edge_glyphs: vec![10, 11, 12, 13],
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    mat_table.upload(queue, &mut reg_b);
+
+    let mut encoder2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("glyphize mode b on"),
+    });
+    pass.record(
+        queue,
+        &mut encoder2,
+        &crate::GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: &emissive_view,
+            material_table: mat_table.buffer(),
+            descriptors: None,
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    queue.submit([encoder2.finish()]);
+    let cells_on = world_cells.readback_cells(device, queue);
+    world_cells.swap_history();
+    assert_eq!(cells_on[0].glyph, 10, "depth step picks vertical edge '|'");
+    assert_eq!(cells_on[1].glyph, 2, "flat interior stays on ramp");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glyphize_mode_c_shape_match_and_tie_break_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [4_u32, 8];
+    let cols = 1_u32;
+    let rows = 1_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+    let emissive = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test emissive mode c"),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+    });
+    let emissive_view = emissive.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut lit_bytes = Vec::with_capacity((size.x * size.y * 8) as usize);
+    let mat_data = vec![1_u16; (size.x * size.y) as usize];
+    for y in 0..size.y {
+        let v = half_f16_bits(if y < 4 { 1.0 } else { 0.0 });
+        let one = half_f16_bits(1.0);
+        for _x in 0..size.x {
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&one.to_le_bytes());
+        }
+    }
+
+    queue.write_texture(
+        lit.texture().as_image_copy(),
+        &lit_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&mat_data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let mut top_cov = [0_u8; 32];
+    top_cov[..16].fill(255);
+    let mut bot_cov = [0_u8; 32];
+    bot_cov[16..].fill(255);
+    let descriptors = vec![
+        gf_cellgrid::GlyphDesc::new(bot_cov, [0, 0]),
+        gf_cellgrid::GlyphDesc::new(top_cov, [0, 0]),
+        gf_cellgrid::GlyphDesc::new(top_cov, [0, 0]),
+    ];
+    let desc_buf = crate::GlyphDescBuffer::new(device, queue, &descriptors);
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "shape".to_owned(),
+        mode: gf_cellgrid::GlyphMode::ShapeMatch,
+        ramp: vec![0, 1],
+        edge_glyphs: Vec::new(),
+        candidates: vec![0, 2, 1],
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+    let settings = gf_cellgrid::GlyphizeSettings {
+        reset_history: true,
+        ..gf_cellgrid::GlyphizeSettings::default()
+    };
+    let uniforms = crate::GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        size.x,
+        size.y,
+        cell_px,
+        u32::try_from(reg.len()).unwrap_or(1),
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("glyphize mode c"),
+    });
+    pass.record(
+        queue,
+        &mut encoder,
+        &crate::GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: &emissive_view,
+            material_table: mat_table.buffer(),
+            descriptors: Some(desc_buf.buffer()),
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    queue.submit([encoder.finish()]);
+    let cells = world_cells.readback_cells(device, queue);
+    world_cells.swap_history();
+    assert_eq!(
+        cells[0].glyph, 1,
+        "top half matches and lower index 1 wins tie over 2"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glyphize_color_rules_and_emissive_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [4_u32, 4];
+    let cols = 1_u32;
+    let rows = 1_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+
+    let mut lit_bytes = Vec::with_capacity((size.x * size.y * 8) as usize);
+    let mut em_bytes = Vec::with_capacity((size.x * size.y * 8) as usize);
+    let mat_data = vec![1_u16; (size.x * size.y) as usize];
+    for _ in 0..(size.x * size.y) {
+        let half = half_f16_bits(0.5);
+        let em = half_f16_bits(0.6);
+        let one = half_f16_bits(1.0);
+        lit_bytes.extend_from_slice(&half.to_le_bytes());
+        lit_bytes.extend_from_slice(&half.to_le_bytes());
+        lit_bytes.extend_from_slice(&half.to_le_bytes());
+        lit_bytes.extend_from_slice(&one.to_le_bytes());
+
+        em_bytes.extend_from_slice(&em.to_le_bytes());
+        em_bytes.extend_from_slice(&em.to_le_bytes());
+        em_bytes.extend_from_slice(&em.to_le_bytes());
+        em_bytes.extend_from_slice(&one.to_le_bytes());
+    }
+
+    queue.write_texture(
+        lit.texture().as_image_copy(),
+        &lit_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Emissive).as_image_copy(),
+        &em_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&mat_data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "glow".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![5, 6],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule {
+            fg: gf_cellgrid::FgRule::Flat(gf_cellgrid::Rgba8::new(10, 20, 30, 255)),
+            bg: gf_cellgrid::BgRule::Transparent,
+            palette: None,
+        },
+        glow: 0.2,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+    let settings = gf_cellgrid::GlyphizeSettings {
+        reset_history: true,
+        ..gf_cellgrid::GlyphizeSettings::default()
+    };
+    let uniforms = crate::GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        size.x,
+        size.y,
+        cell_px,
+        u32::try_from(reg.len()).unwrap_or(1),
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("glyphize emissive"),
+    });
+    pass.record(
+        queue,
+        &mut encoder,
+        &crate::GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: gbuffer.view(GBufferTarget::Emissive),
+            material_table: mat_table.buffer(),
+            descriptors: None,
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    queue.submit([encoder.finish()]);
+    let cells = world_cells.readback_cells(device, queue);
+    world_cells.swap_history();
+
+    assert_eq!(
+        gf_cellgrid::Rgba8::unpack(cells[0].fg),
+        gf_cellgrid::Rgba8::new(10, 20, 30, 255)
+    );
+    assert_eq!(
+        gf_cellgrid::Rgba8::unpack(cells[0].bg),
+        gf_cellgrid::Rgba8::TRANSPARENT
+    );
+    let flags = gf_cellgrid::CellFlags::from_bits(cells[0].flags);
+    assert!(flags.contains(gf_cellgrid::CellFlags::GLOW));
+    assert!(flags.fx_param() > 0);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glyphize_temporal_stability_and_static_frame_on_gpu() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [4_u32, 4];
+    let cols = 2_u32;
+    let rows = 1_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+
+    let write_lit = |luma: f32| {
+        let mut lit_bytes = Vec::with_capacity((size.x * size.y * 8) as usize);
+        let v = half_f16_bits(luma);
+        let one = half_f16_bits(1.0);
+        for _ in 0..(size.x * size.y) {
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&v.to_le_bytes());
+            lit_bytes.extend_from_slice(&one.to_le_bytes());
+        }
+        queue.write_texture(
+            lit.texture().as_image_copy(),
+            &lit_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.x * 8),
+                rows_per_image: Some(size.y),
+            },
+            wgpu::Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: 1,
+            },
+        );
+    };
+
+    write_lit(0.24);
+    let mat_data = vec![1_u16; (size.x * size.y) as usize];
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&mat_data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "ramp".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![10, 11, 12, 13, 14],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+
+    let dispatch = |reset: bool, world: &mut crate::WorldCellBuffers| {
+        let settings = gf_cellgrid::GlyphizeSettings {
+            reset_history: reset,
+            ..gf_cellgrid::GlyphizeSettings::default()
+        };
+        let uniforms = crate::GlyphizeUniforms::from_settings(
+            &settings,
+            cols,
+            rows,
+            size.x,
+            size.y,
+            cell_px,
+            u32::try_from(reg.len()).unwrap_or(1),
+        );
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("glyphize temporal"),
+        });
+        pass.record(
+            queue,
+            &mut encoder,
+            &crate::GlyphizeRecordCtx {
+                lit_view: lit.view(),
+                depth_view: gbuffer.view(GBufferTarget::Depth),
+                material_view: gbuffer.view(GBufferTarget::Material),
+                emissive_view: gbuffer.view(GBufferTarget::Emissive),
+                material_table: mat_table.buffer(),
+                descriptors: None,
+                world_cells: world,
+                uniforms,
+            },
+            None,
+        );
+        queue.submit([encoder.finish()]);
+        let cells = world.readback_cells(device, queue);
+        world.swap_history();
+        cells
+    };
+
+    // Frame 1 (reset) & Frame 2 (static): must be byte-identical.
+    let f1 = dispatch(true, &mut world_cells);
+    let f2 = dispatch(false, &mut world_cells);
+    assert_eq!(f1, f2, "static frame is byte-identical");
+
+    // Frame 3: small perturbation within hysteresis keeps the same glyph.
+    write_lit(0.28);
+    let f3 = dispatch(false, &mut world_cells);
+    assert_eq!(f3[0].glyph, f1[0].glyph, "hysteresis prevents flicker");
+
+    // Frame 4: large change with reset_history updates immediately.
+    write_lit(0.95);
+    let f4 = dispatch(true, &mut world_cells);
+    assert_eq!(f4[0].glyph, 14, "reset_history updates immediately");
+}
+
+#[test]
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+fn glyphize_cpu_gpu_parity() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [4_u32, 8];
+    let cols = 8_u32;
+    let rows = 4_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+    let px_count = (size.x * size.y) as usize;
+
+    let mut cpu_lit = vec![[0.0_f32; 4]; px_count];
+    let mut cpu_depth = vec![0.5_f32; px_count];
+    let mut cpu_mat = vec![1_u16; px_count];
+    let mut cpu_em = vec![[0.0_f32; 4]; px_count];
+
+    for y in 0..size.y {
+        for x in 0..size.x {
+            let cx = x / cell_px[0];
+            let cy = y / cell_px[1];
+            let ly = y % cell_px[1];
+            let lx = x % cell_px[0];
+            let idx = (y * size.x + x) as usize;
+
+            match cy {
+                0 => {
+                    // Row 0: Mode A horizontal gradient (material 1).
+                    let v = (cx as f32) / ((cols - 1) as f32);
+                    cpu_lit[idx] = [v, v * 0.8, v * 0.6, 1.0];
+                    cpu_mat[idx] = 1;
+                }
+                1 => {
+                    // Row 1: Mode B depth step on even cells (material 2).
+                    cpu_lit[idx] = [0.5, 0.5, 0.5, 1.0];
+                    cpu_mat[idx] = 2;
+                    if cx.is_multiple_of(2) {
+                        cpu_depth[idx] = if lx < 2 { 0.1 } else { 0.9 };
+                    }
+                }
+                2 => {
+                    // Row 2: Mode C top/bottom half shapes (material 3).
+                    let bright = if cx.is_multiple_of(2) {
+                        ly < 4
+                    } else {
+                        ly >= 4
+                    };
+                    let v = if bright { 1.0 } else { 0.0 };
+                    cpu_lit[idx] = [v, v, v, 1.0];
+                    cpu_mat[idx] = 3;
+                }
+                _ => {
+                    // Row 3: Emissive + Flat/Transparent (material 4), last cell out-of-range (99).
+                    cpu_lit[idx] = [0.4, 0.2, 0.6, 1.0];
+                    cpu_em[idx] = [0.5, 0.5, 0.5, 1.0];
+                    cpu_mat[idx] = if cx == cols - 1 { 99 } else { 4 };
+                }
+            }
+        }
+    }
+
+    let mut top_cov = [0_u8; 32];
+    top_cov[..16].fill(255);
+    let mut bot_cov = [0_u8; 32];
+    bot_cov[16..].fill(255);
+    let descriptors = vec![
+        gf_cellgrid::GlyphDesc::new(bot_cov, [0, 0]),
+        gf_cellgrid::GlyphDesc::new(top_cov, [0, 0]),
+        gf_cellgrid::GlyphDesc::new(top_cov, [0, 0]),
+    ];
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "m1_ramp".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![10, 11, 12, 13, 14, 15],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "m2_edge".to_owned(),
+        mode: gf_cellgrid::GlyphMode::EdgeRamp,
+        ramp: vec![20, 21, 22, 23],
+        edge_glyphs: vec![30, 31, 32, 33],
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "m3_shape".to_owned(),
+        mode: gf_cellgrid::GlyphMode::ShapeMatch,
+        ramp: vec![0, 1],
+        edge_glyphs: Vec::new(),
+        candidates: vec![0, 2, 1],
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "m4_glow".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![40, 41, 42],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule {
+            fg: gf_cellgrid::FgRule::Flat(gf_cellgrid::Rgba8::new(12, 34, 56, 255)),
+            bg: gf_cellgrid::BgRule::Transparent,
+            palette: None,
+        },
+        glow: 0.2,
+        weights: gf_cellgrid::Weights::default(),
+    });
+
+    let settings = gf_cellgrid::GlyphizeSettings {
+        reset_history: true,
+        ..gf_cellgrid::GlyphizeSettings::default()
+    };
+
+    // CPU reference run.
+    let cpu_buf = gf_cellgrid::reference_glyphize(
+        &gf_cellgrid::GlyphizeInputs {
+            width: size.x,
+            height: size.y,
+            cell_px,
+            lit: &cpu_lit,
+            depth: &cpu_depth,
+            material: &cpu_mat,
+            emissive: &cpu_em,
+            materials: reg.as_slice(),
+            placeholder_glyph: 63,
+            descriptors: &descriptors,
+            prev_cells: None,
+            prev_history: None,
+        },
+        &settings,
+    );
+
+    // GPU run over the exact same G-buffer data.
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+    let mut lit_bytes = Vec::with_capacity(px_count * 8);
+    let mut em_bytes = Vec::with_capacity(px_count * 8);
+    for i in 0..px_count {
+        for c in 0..4 {
+            lit_bytes.extend_from_slice(&half_f16_bits(cpu_lit[i][c]).to_le_bytes());
+            em_bytes.extend_from_slice(&half_f16_bits(cpu_em[i][c]).to_le_bytes());
+        }
+    }
+    queue.write_texture(
+        lit.texture().as_image_copy(),
+        &lit_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Emissive).as_image_copy(),
+        &em_bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 8),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Depth).as_image_copy(),
+        bytemuck::cast_slice(&cpu_depth),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 4),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.write_texture(
+        gbuffer.texture(GBufferTarget::Material).as_image_copy(),
+        bytemuck::cast_slice(&cpu_mat),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.x * 2),
+            rows_per_image: Some(size.y),
+        },
+        wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+    let desc_buf = crate::GlyphDescBuffer::new(device, queue, &descriptors);
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+    let uniforms = crate::GlyphizeUniforms::from_settings(
+        &settings,
+        cols,
+        rows,
+        size.x,
+        size.y,
+        cell_px,
+        u32::try_from(reg.len()).unwrap_or(1),
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("glyphize parity"),
+    });
+    pass.record(
+        queue,
+        &mut encoder,
+        &crate::GlyphizeRecordCtx {
+            lit_view: lit.view(),
+            depth_view: gbuffer.view(GBufferTarget::Depth),
+            material_view: gbuffer.view(GBufferTarget::Material),
+            emissive_view: gbuffer.view(GBufferTarget::Emissive),
+            material_table: mat_table.buffer(),
+            descriptors: Some(desc_buf.buffer()),
+            world_cells: &world_cells,
+            uniforms,
+        },
+        None,
+    );
+    queue.submit([encoder.finish()]);
+    let gpu_cells = world_cells.readback_cells(device, queue);
+    world_cells.swap_history();
+
+    let total = (cols * rows) as usize;
+    let mut glyph_matches = 0_usize;
+    for y in 0..rows {
+        for x in 0..cols {
+            let cpu_c = cpu_buf.get(x, y).unwrap();
+            let gpu_c = gpu_cells[(y * cols + x) as usize];
+            if cpu_c.glyph == gpu_c.glyph {
+                glyph_matches += 1;
+            }
+            assert_eq!(cpu_c.flags, gpu_c.flags, "flags mismatch at ({x}, {y})");
+            let cpu_fg = gf_cellgrid::Rgba8::unpack(cpu_c.fg);
+            let gpu_fg = gf_cellgrid::Rgba8::unpack(gpu_c.fg);
+            assert!(
+                cpu_fg.r.abs_diff(gpu_fg.r) <= 1
+                    && cpu_fg.g.abs_diff(gpu_fg.g) <= 1
+                    && cpu_fg.b.abs_diff(gpu_fg.b) <= 1,
+                "fg mismatch at ({x}, {y}): cpu={cpu_fg:?} gpu={gpu_fg:?}"
+            );
+        }
+    }
+    assert_eq!(glyph_matches, total, "100% CPU/GPU glyph parity");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn glyphize_ten_frame_static_flicker_free() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    let cell_px = [6_u32, 12];
+    let cols = 16_u32;
+    let rows = 8_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "ramp".to_owned(),
+        mode: gf_cellgrid::GlyphMode::Ramp,
+        ramp: vec![1, 2, 3, 4, 5],
+        edge_glyphs: Vec::new(),
+        candidates: Vec::new(),
+        edge_overlay: false,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+
+    let mut baseline = Vec::new();
+    for frame_idx in 0..10 {
+        let settings = gf_cellgrid::GlyphizeSettings {
+            reset_history: frame_idx == 0,
+            ..gf_cellgrid::GlyphizeSettings::default()
+        };
+        let uniforms = crate::GlyphizeUniforms::from_settings(
+            &settings,
+            cols,
+            rows,
+            size.x,
+            size.y,
+            cell_px,
+            u32::try_from(reg.len()).unwrap_or(1),
+        );
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("flicker test"),
+        });
+        pass.record(
+            queue,
+            &mut encoder,
+            &crate::GlyphizeRecordCtx {
+                lit_view: lit.view(),
+                depth_view: gbuffer.view(GBufferTarget::Depth),
+                material_view: gbuffer.view(GBufferTarget::Material),
+                emissive_view: gbuffer.view(GBufferTarget::Emissive),
+                material_table: mat_table.buffer(),
+                descriptors: None,
+                world_cells: &world_cells,
+                uniforms,
+            },
+            None,
+        );
+        queue.submit([encoder.finish()]);
+        let cells = world_cells.readback_cells(device, queue);
+        world_cells.swap_history();
+        if frame_idx == 1 {
+            baseline = cells;
+        } else if frame_idx > 1 {
+            assert_eq!(cells, baseline, "frame {frame_idx} drifted on static scene");
+        }
+    }
+}
+
+#[test]
+fn glyphize_perf_30k_cells() {
+    let _guard = gpu_lock();
+    let Some(context) = timestamp_context() else {
+        return;
+    };
+    let device = context.device();
+    let queue = context.queue();
+
+    // 240 x 125 = 30,000 cells of 6x12 pixels (1440x1500).
+    let cell_px = [6_u32, 12];
+    let cols = 240_u32;
+    let rows = 125_u32;
+    let size = UVec2::new(cols * cell_px[0], rows * cell_px[1]);
+    let gbuffer = GBuffer::new(device, size);
+    let lit = LitTarget::new(device, size);
+
+    let mut reg = crate::MaterialRegistry::new(63);
+    reg.register(gf_cellgrid::ResolvedGlyphMaterial {
+        id: "shape".to_owned(),
+        mode: gf_cellgrid::GlyphMode::ShapeMatch,
+        ramp: vec![0, 1, 2, 3],
+        edge_glyphs: vec![4, 5, 6, 7],
+        candidates: (0..10).collect(),
+        edge_overlay: true,
+        color: gf_cellgrid::ColorRule::default(),
+        glow: 0.0,
+        weights: gf_cellgrid::Weights::default(),
+    });
+    let mat_table = crate::MaterialTable::new(device);
+    mat_table.upload(queue, &mut reg);
+    let descriptors = vec![gf_cellgrid::GlyphDesc::default(); 16];
+    let desc_buf = crate::GlyphDescBuffer::new(device, queue, &descriptors);
+
+    let pass = crate::GlyphizePass::new(&context).expect("glyphize shader validates");
+    let mut world_cells = crate::WorldCellBuffers::new(device, cols, rows);
+    let mut timer = gf_gpu::FrameTimer::new(&context, 1);
+
+    let mut min_duration = std::time::Duration::MAX;
+    for frame_idx in 0..12 {
+        timer.begin();
+        let settings = gf_cellgrid::GlyphizeSettings {
+            sample_stride: 3,
+            reset_history: frame_idx == 0,
+            ..gf_cellgrid::GlyphizeSettings::default()
+        };
+        let uniforms = crate::GlyphizeUniforms::from_settings(
+            &settings,
+            cols,
+            rows,
+            size.x,
+            size.y,
+            cell_px,
+            u32::try_from(reg.len()).unwrap_or(1),
+        );
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("glyphize 30k bench"),
+        });
+        pass.record(
+            queue,
+            &mut encoder,
+            &crate::GlyphizeRecordCtx {
+                lit_view: lit.view(),
+                depth_view: gbuffer.view(GBufferTarget::Depth),
+                material_view: gbuffer.view(GBufferTarget::Material),
+                emissive_view: gbuffer.view(GBufferTarget::Emissive),
+                material_table: mat_table.buffer(),
+                descriptors: Some(desc_buf.buffer()),
+                world_cells: &world_cells,
+                uniforms,
+            },
+            Some((&timer, 0)),
+        );
+        queue.submit([encoder.finish()]);
+        timer.finish_frame(&context);
+        timer.wait(&context);
+        world_cells.swap_history();
+        if let Some(d) = timer.durations().first().copied()
+            && d > std::time::Duration::ZERO
+        {
+            min_duration = min_duration.min(d);
+        }
+    }
+    eprintln!("30k-cell glyphize GPU min time: {min_duration:?}");
+}
+
+fn half_f16_bits(v: f32) -> u16 {
+    if v == 0.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff).cast_signed() - 127 + 15;
+    let mant = ((bits >> 13) & 0x3ff) as u16;
+    if exp <= 0 {
+        sign
+    } else if exp >= 31 {
+        sign | 0x7c00
+    } else {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let exp_u16 = exp as u16;
+        sign | (exp_u16 << 10) | mant
+    }
+}

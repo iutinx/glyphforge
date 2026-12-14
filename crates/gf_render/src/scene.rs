@@ -691,61 +691,7 @@ impl ScenePass {
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some(SCENE_SHADER_NAME),
-                color_attachments: &[
-                    Some(RenderPassColorAttachment {
-                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Albedo),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: LoadOp::Clear(Color::TRANSPARENT),
-                            store: StoreOp::Store,
-                        },
-                    }),
-                    Some(RenderPassColorAttachment {
-                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Normal),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            // What the world does not draw is flat
-                            // ground: the encoded face-up normal.
-                            load: LoadOp::Clear(Color {
-                                r: 0.5,
-                                g: 0.5,
-                                b: 1.0,
-                                a: 0.0,
-                            }),
-                            store: StoreOp::Store,
-                        },
-                    }),
-                    Some(RenderPassColorAttachment {
-                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Depth),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: LoadOp::Clear(Color {
-                                r: 0.0,
-                                g: 0.0,
-                                b: 0.0,
-                                a: 0.0,
-                            }),
-                            store: StoreOp::Store,
-                        },
-                    }),
-                    Some(RenderPassColorAttachment {
-                        view: gbuffer.view(crate::gbuffer::GBufferTarget::Material),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: LoadOp::Clear(Color {
-                                r: 0.0,
-                                g: 0.0,
-                                b: 0.0,
-                                a: 0.0,
-                            }),
-                            store: StoreOp::Store,
-                        },
-                    }),
-                ],
+                color_attachments: &gbuffer_attachments(gbuffer),
                 depth_stencil_attachment: None,
                 timestamp_writes: timer.and_then(|timer| timer.writes(part)),
                 occlusion_query_set: None,
@@ -872,8 +818,49 @@ fn instance_layout() -> VertexBufferLayout<'static> {
     }
 }
 
-/// The four targets of the G-buffer, as the fragment stage writes them.
-fn gbuffer_targets() -> [Option<ColorTargetState>; 4] {
+fn gbuffer_attachments(gbuffer: &GBuffer) -> [Option<RenderPassColorAttachment<'_>>; 5] {
+    let clear = |target, load| {
+        Some(RenderPassColorAttachment {
+            view: gbuffer.view(target),
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: StoreOp::Store,
+            },
+        })
+    };
+    let zero = Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    };
+    [
+        clear(
+            crate::gbuffer::GBufferTarget::Albedo,
+            LoadOp::Clear(Color::TRANSPARENT),
+        ),
+        clear(
+            crate::gbuffer::GBufferTarget::Normal,
+            LoadOp::Clear(Color {
+                r: 0.5,
+                g: 0.5,
+                b: 1.0,
+                a: 0.0,
+            }),
+        ),
+        clear(crate::gbuffer::GBufferTarget::Depth, LoadOp::Clear(zero)),
+        clear(crate::gbuffer::GBufferTarget::Material, LoadOp::Clear(zero)),
+        clear(
+            crate::gbuffer::GBufferTarget::Emissive,
+            LoadOp::Clear(Color::TRANSPARENT),
+        ),
+    ]
+}
+
+/// The five targets of the G-buffer, as the fragment stage writes them.
+fn gbuffer_targets() -> [Option<ColorTargetState>; 5] {
     [
         Some(ColorTargetState {
             format: crate::gbuffer::ALBEDO_FORMAT,
@@ -892,6 +879,11 @@ fn gbuffer_targets() -> [Option<ColorTargetState>; 4] {
         }),
         Some(ColorTargetState {
             format: crate::gbuffer::MATERIAL_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(ColorTargetState {
+            format: crate::gbuffer::EMISSIVE_FORMAT,
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         }),

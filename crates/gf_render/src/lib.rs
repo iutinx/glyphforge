@@ -29,7 +29,9 @@
 pub mod error;
 pub mod extract;
 pub mod gbuffer;
+pub mod glyphize;
 pub mod lighting;
+pub mod material;
 pub mod offscreen;
 pub mod present;
 pub mod scene;
@@ -48,9 +50,14 @@ pub use extract::{
     extract,
 };
 pub use gbuffer::{GBuffer, GBufferTarget};
+pub use glyphize::{GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, WorldCellBuffers};
 pub use lighting::{
     FrameLights, GpuLight, LIT_FORMAT, LightingPass, LightingUniforms, LitTarget, MAX_LIGHTS,
     gpu_lights, shade,
+};
+pub use material::{
+    GpuMaterial, MAX_CANDIDATES, MAX_EDGE_GLYPHS, MAX_MATERIALS, MAX_RAMP_LEN, MaterialRegistry,
+    MaterialTable, PLACEHOLDER_MATERIAL_ID,
 };
 pub use offscreen::Offscreen;
 pub use present::{Layer, PresentPass};
@@ -58,5 +65,5 @@ pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene}
 pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
 pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoader, Tilesets};
 pub use uniforms::LayerUniforms;
-pub use upload::AtlasTexture;
+pub use upload::{AtlasTexture, GlyphDescBuffer};
 pub use viewer::{ViewMode, ViewPass, ViewUniforms};

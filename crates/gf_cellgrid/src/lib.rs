@@ -25,6 +25,7 @@ pub mod cell;
 pub mod color;
 pub mod desc;
 pub mod glyph_set;
+pub mod glyphize;
 pub mod layer;
 pub mod material;
 pub mod raster;
@@ -39,6 +40,10 @@ pub use desc::GlyphDesc;
 pub use glyph_set::{
     CodePointRange, GLYPH_SET_FILE_VERSION, GlyphRamp, GlyphSet, GlyphSetEntry, GlyphSetFile,
     GlyphSetId, GlyphSetLoader, GlyphTag,
+};
+pub use glyphize::{
+    CellHistory, GlyphizeInputs, GlyphizeSettings, reference_glyphize,
+    reference_glyphize_with_history,
 };
 pub use layer::{CellLayerDesc, GridSizing, LayerBlend, LayerFxMask, grid_dimensions, grid_origin};
 pub use material::{

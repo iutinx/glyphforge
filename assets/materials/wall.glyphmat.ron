@@ -1,0 +1,16 @@
+(
+    version: 1,
+    id: "wall",
+    mode: EdgeRamp,
+    ramp: " .:-=+*#%@",
+    edge_glyphs: "|/-\\",
+    candidates: "",
+    edge_overlay: true,
+    color: (
+        fg: FromScene(boost: 1.1, saturate: 0.95),
+        bg: Darken(0.2),
+        palette: None,
+    ),
+    glow: 0.0,
+    weights: (mean: 1.0, shape: 0.6, edge: 0.8),
+)

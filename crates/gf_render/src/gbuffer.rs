@@ -50,10 +50,17 @@ pub const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
 /// The format of the material: the number of it, sixteen bits.
 pub const MATERIAL_FORMAT: TextureFormat = TextureFormat::R16Uint;
 
+/// The format of the emissive target: HDR glow source, linear light.
+pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
 /// What a target of the G-buffer is used for. A target is drawn into,
-/// copied out of for the readback, and sampled by the debug view.
+/// copied out of for the readback, written to in tests, and sampled by
+/// the debug view.
 fn usages() -> TextureUsages {
-    TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING
+    TextureUsages::RENDER_ATTACHMENT
+        | TextureUsages::COPY_SRC
+        | TextureUsages::COPY_DST
+        | TextureUsages::TEXTURE_BINDING
 }
 
 /// One target of the G-buffer.
@@ -67,6 +74,8 @@ pub enum GBufferTarget {
     Depth,
     /// Which material the surfaces are.
     Material,
+    /// Emissive glow source.
+    Emissive,
 }
 
 impl GBufferTarget {
@@ -78,17 +87,19 @@ impl GBufferTarget {
             Self::Normal => NORMAL_FORMAT,
             Self::Depth => DEPTH_FORMAT,
             Self::Material => MATERIAL_FORMAT,
+            Self::Emissive => EMISSIVE_FORMAT,
         }
     }
 }
 
-/// The G-buffer: the four targets of one picture.
+/// The G-buffer: the five targets of one picture.
 pub struct GBuffer {
     size: UVec2,
     albedo: Target,
     normal: Target,
     depth: Target,
     material: Target,
+    emissive: Target,
 }
 
 /// One target: the texture and the view a pass draws into.
@@ -107,6 +118,7 @@ impl GBuffer {
             normal: target(device, size, "gbuffer normal", NORMAL_FORMAT),
             depth: target(device, size, "gbuffer depth", DEPTH_FORMAT),
             material: target(device, size, "gbuffer material", MATERIAL_FORMAT),
+            emissive: target(device, size, "gbuffer emissive", EMISSIVE_FORMAT),
         }
     }
 
@@ -137,6 +149,7 @@ impl GBuffer {
             GBufferTarget::Normal => &self.normal.view,
             GBufferTarget::Depth => &self.depth.view,
             GBufferTarget::Material => &self.material.view,
+            GBufferTarget::Emissive => &self.emissive.view,
         }
     }
 
@@ -148,6 +161,7 @@ impl GBuffer {
             GBufferTarget::Normal => &self.normal.texture,
             GBufferTarget::Depth => &self.depth.texture,
             GBufferTarget::Material => &self.material.texture,
+            GBufferTarget::Emissive => &self.emissive.texture,
         }
     }
 }

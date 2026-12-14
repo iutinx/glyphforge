@@ -12,6 +12,7 @@ per decision: `NNNN-short-title.md`.
 | [0002](0002-reserved-crate-layers.md) | Layer assignment for reserved crates | Accepted |
 | [0003](0003-fonts-and-bitmap-atlas.md) | The fonts, and the bitmap atlas | Accepted |
 | [0004](0004-glyph-material.md) | Glyph material lives in `gf_cellgrid` | Accepted |
+| [0005](0005-glyphize-gpu-layout-and-stability.md) | Glyphize GPU layout, tie-break, and temporal stability | Accepted |
 
 ## Spikes
 

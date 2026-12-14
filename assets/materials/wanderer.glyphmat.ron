@@ -1,0 +1,16 @@
+(
+    version: 1,
+    id: "wanderer",
+    mode: ShapeMatch,
+    ramp: " .:-=+*#%@",
+    edge_glyphs: "|/-\\",
+    candidates: " .:-=+*#%@oO|/",
+    edge_overlay: true,
+    color: (
+        fg: FromScene(boost: 1.25, saturate: 1.1),
+        bg: Darken(0.15),
+        palette: None,
+    ),
+    glow: 0.15,
+    weights: (mean: 1.0, shape: 0.6, edge: 0.8),
+)
