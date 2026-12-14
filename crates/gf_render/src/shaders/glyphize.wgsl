@@ -22,6 +22,10 @@ struct GlyphizeUniforms {
     world_origin_x: f32,
     world_origin_y: f32,
     flags: u32,
+    time_secs: f32,
+    palette_len: u32,
+    _pad_m5g: vec2<u32>,
+    palette: array<vec4<f32>, 32>,
 };
 
 struct GpuMaterial {
@@ -39,6 +43,7 @@ struct GpuMaterial {
     fg_param: vec4<f32>,
     bg_param: vec4<f32>,
     weights: vec4<f32>,
+    animation: vec4<f32>,
 };
 
 struct GpuGlyphDesc {
@@ -81,6 +86,57 @@ fn linear_to_srgb_channel(v_in: f32) -> u32 {
 
 fn pack_rgba8(r: u32, g: u32, b: u32, a: u32) -> u32 {
     return (r & 0xffu) | ((g & 0xffu) << 8u) | ((b & 0xffu) << 16u) | ((a & 0xffu) << 24u);
+}
+
+fn srgb_to_linear_channel(v: f32) -> f32 {
+    if (v <= 0.04045) {
+        return v / 12.92;
+    }
+    return pow((v + 0.055) / 1.055, 2.4);
+}
+
+fn quantize_linear(rgb: vec3<f32>) -> vec3<f32> {
+    if (u.palette_len == 0u) {
+        return rgb;
+    }
+    let count = min(u.palette_len, 32u);
+    var best = u.palette[0].rgb;
+    let d0 = rgb - best;
+    var best_d2 = dot(d0, d0);
+    for (var i = 1u; i < count; i += 1u) {
+        let cand = u.palette[i].rgb;
+        let d = rgb - cand;
+        let d2 = dot(d, d);
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            best = cand;
+        }
+    }
+    return best;
+}
+
+fn quantize_srgb_param(p: vec4<f32>) -> u32 {
+    if (u.palette_len == 0u || p.w <= 0.0) {
+        return pack_rgba8(
+            u32(round(p.x * 255.0)),
+            u32(round(p.y * 255.0)),
+            u32(round(p.z * 255.0)),
+            u32(round(p.w * 255.0)),
+        );
+    }
+    let lin = vec3<f32>(
+        srgb_to_linear_channel(p.x),
+        srgb_to_linear_channel(p.y),
+        srgb_to_linear_channel(p.z),
+    );
+    let q = quantize_linear(lin);
+    let a = u32(round(p.w * 255.0));
+    return pack_rgba8(
+        linear_to_srgb_channel(q.r),
+        linear_to_srgb_channel(q.g),
+        linear_to_srgb_channel(q.b),
+        a,
+    );
 }
 
 fn linear_to_packed_srgb(rgb: vec3<f32>, a: u32) -> u32 {
@@ -127,10 +183,11 @@ fn select_ramp(mat: GpuMaterial, luma_adj: f32, use_prev: bool, prev_glyph: u32)
     let best_glyph = mat.ramp[idx];
 
     if (use_prev) {
+        let eff_hyst = u.hysteresis * clamp(mat.animation.z, 0.0, 1.0);
         for (var i = 0u; i < mat.ramp_len; i += 1u) {
             if (mat.ramp[i] == prev_glyph) {
                 let prev_center = f32(i) / f32(last);
-                let margin = (0.5 + u.hysteresis) / f32(last);
+                let margin = (0.5 + eff_hyst) / f32(last);
                 if (abs(luma_adj - prev_center) <= margin) {
                     return GlyphChoice(prev_glyph, abs(luma_adj - prev_center));
                 }
@@ -230,7 +287,8 @@ fn select_shape_match(
             has_prev = true;
         }
     }
-    if (has_prev && (prev_score - best_score) <= u.hysteresis) {
+    let eff_hyst = u.hysteresis * clamp(mat.animation.z, 0.0, 1.0);
+    if (has_prev && (prev_score - best_score) <= eff_hyst) {
         return GlyphChoice(prev_glyph, prev_score);
     }
     return GlyphChoice(best_glyph, best_score);
@@ -394,31 +452,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let base_rgb = clamp(avg_color, vec3<f32>(0.0), vec3<f32>(1.0));
     var fg: u32;
     if (mat.fg_kind == 1u) {
-        fg = pack_rgba8(
-            u32(round(mat.fg_param.x * 255.0)),
-            u32(round(mat.fg_param.y * 255.0)),
-            u32(round(mat.fg_param.z * 255.0)),
-            u32(round(mat.fg_param.w * 255.0)),
-        );
+        fg = quantize_srgb_param(mat.fg_param);
     } else {
         let boosted = base_rgb * mat.fg_param.x;
         let lum = luminance(boosted);
         let sat = clamp(vec3<f32>(lum) + (boosted - vec3<f32>(lum)) * mat.fg_param.y, vec3<f32>(0.0), vec3<f32>(1.0));
-        fg = linear_to_packed_srgb(sat, 255u);
+        fg = linear_to_packed_srgb(quantize_linear(sat), 255u);
     }
 
     var bg: u32;
     if (mat.bg_kind == 1u) {
-        bg = pack_rgba8(
-            u32(round(mat.bg_param.x * 255.0)),
-            u32(round(mat.bg_param.y * 255.0)),
-            u32(round(mat.bg_param.z * 255.0)),
-            u32(round(mat.bg_param.w * 255.0)),
-        );
+        bg = quantize_srgb_param(mat.bg_param);
     } else if (mat.bg_kind == 2u) {
         bg = 0u;
     } else {
-        bg = linear_to_packed_srgb(base_rgb * clamp(mat.bg_param.x, 0.0, 1.0), 255u);
+        let darkened = base_rgb * clamp(mat.bg_param.x, 0.0, 1.0);
+        bg = linear_to_packed_srgb(quantize_linear(darkened), 255u);
     }
 
     let emissive_luma = luminance(emissive_avg);
@@ -432,12 +481,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         cell_flags = 2u | (param << 8u);
     }
 
+    let animated = mat.animation.y > 0.00001 && abs(mat.animation.x) > 0.00001;
     let reset_history = (u.flags & 2u) != 0u;
     let use_prev = !reset_history && dom_mat < u.material_count;
     let prev_c = cells_prev[cell_idx];
     let prev_h = history_prev[cell_idx];
 
-    if (use_prev) {
+    if (!animated && use_prev) {
         let luma_delta = abs(avg_luma - prev_h.prev_luma);
         let depth_delta = abs(avg_depth - prev_h.prev_depth);
         if (luma_delta < u.motion_luma_threshold
@@ -451,7 +501,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let dither = bayer_4x4(gid.x, gid.y) * u.dither_strength;
-    let luma_adj = clamp(pow(avg_luma, u.luma_curve) + dither, 0.0, 1.0);
+    var shimmer = 0.0;
+    if (animated) {
+        shimmer = sin(f32(gid.x) * 0.73 + f32(gid.y) * 1.37 + u.time_secs * mat.animation.x) * mat.animation.y;
+    }
+    let luma_adj = clamp(pow(avg_luma, u.luma_curve) + dither + shimmer, 0.0, 1.0);
     var choice: GlyphChoice;
     if (mat.mode == 2u) {
         choice = select_shape_match(

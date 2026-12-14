@@ -160,6 +160,66 @@ impl SimRng {
     }
 }
 
+/// Cosmetic random number generator for presentation-only state.
+///
+/// Kept distinct from [`SimRng`] by the type system so render-side effects
+/// (particles, screen shake, dithering) never accidentally share or perturb
+/// simulation RNG streams (docs/architecture.md 6.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderRng(SimRng);
+
+impl RenderRng {
+    /// Creates a cosmetic generator from a seed.
+    #[must_use]
+    pub fn from_seed(seed: u64) -> Self {
+        Self(SimRng::from_seed(seed))
+    }
+
+    /// Derives an independent cosmetic stream by name.
+    #[must_use]
+    pub fn stream(&self, name: &str) -> Self {
+        Self(self.0.stream(name))
+    }
+
+    /// Returns the next 64 random bits.
+    #[must_use]
+    pub fn next_u64(&mut self) -> u64 {
+        self.0.next_u64()
+    }
+
+    /// Returns the next 32 random bits.
+    #[must_use]
+    pub fn next_u32(&mut self) -> u32 {
+        self.0.next_u32()
+    }
+
+    /// Returns a value in `[0.0, 1.0)`.
+    #[must_use]
+    pub fn next_f32(&mut self) -> f32 {
+        const SCALE: f32 = 1.0 / 16_777_216.0; // 2^-24
+        #[allow(clippy::cast_precision_loss)]
+        let mantissa = (self.0.next_u32() >> 8) as f32;
+        mantissa * SCALE
+    }
+
+    /// Returns a value in `[0.0, 1.0)` with 53 bits of precision.
+    #[must_use]
+    pub fn next_f64(&mut self) -> f64 {
+        self.0.next_f64()
+    }
+
+    /// Returns a value in `[min, max)`.
+    ///
+    /// If `min >= max`, returns `min`.
+    #[must_use]
+    pub fn range_f32(&mut self, min: f32, max: f32) -> f32 {
+        if min >= max {
+            return min;
+        }
+        min + (max - min) * self.next_f32()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

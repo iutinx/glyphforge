@@ -50,6 +50,12 @@ pub struct GlyphizeSettings {
     pub world_origin_px: [f32; 2],
     /// When true, ignores `prev_cells` and `prev_history` (first frame / resize).
     pub reset_history: bool,
+    /// Elapsed time in seconds for animated materials (scaled by `reduce_motion` at caller).
+    pub time_secs: f32,
+    /// Optional palette colors in sRGB for nearest-color quantization.
+    pub palette_colors: [Rgba8; 32],
+    /// Number of valid entries in `palette_colors` (`0` = disabled).
+    pub palette_len: u8,
 }
 
 impl Default for GlyphizeSettings {
@@ -69,6 +75,9 @@ impl Default for GlyphizeSettings {
             dither_strength: 0.0,
             world_origin_px: [0.0, 0.0],
             reset_history: false,
+            time_secs: 0.0,
+            palette_colors: [Rgba8::BLACK; 32],
+            palette_len: 0,
         }
     }
 }
@@ -359,7 +368,7 @@ fn grid_gradient(grid: &[f32; COVERAGE_SAMPLES]) -> (f32, f32) {
     (sum_dx * inv, sum_dy * inv)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn evaluate_cell(
     inputs: &GlyphizeInputs<'_>,
     settings: &GlyphizeSettings,
@@ -388,10 +397,24 @@ fn evaluate_cell(
         return (cell, hist);
     };
 
-    let (fg, bg, flags) = compute_cell_colors(mat, stats);
+    let palette_count = usize::from(settings.palette_len).min(crate::palette::MAX_PALETTE_COLORS);
+    let palette_linear: Vec<[f32; 3]> = settings.palette_colors[..palette_count]
+        .iter()
+        .map(|c| {
+            [
+                srgb_to_linear_f32(f32::from(c.r) / 255.0),
+                srgb_to_linear_f32(f32::from(c.g) / 255.0),
+                srgb_to_linear_f32(f32::from(c.b) / 255.0),
+            ]
+        })
+        .collect();
+    let (fg, bg, flags) = compute_cell_colors(mat, stats, &palette_linear);
 
-    // Motion gating: if the cell barely changed and material matches, keep prev glyph.
-    if let (Some(prev_c), Some(prev_h)) = (prev_cell, prev_hist) {
+    let animated =
+        mat.animation.shimmer_amplitude > 1e-5 && mat.animation.shimmer_speed.abs() > 1e-5;
+    // Motion gating: if the cell barely changed and material matches, keep prev glyph
+    // (skipped for actively shimmering materials so water can animate on still frames).
+    if !animated && let (Some(prev_c), Some(prev_h)) = (prev_cell, prev_hist) {
         let luma_delta = (stats.avg_luma - prev_h.prev_luma).abs();
         let depth_delta = (stats.avg_depth - prev_h.prev_depth).abs();
         if luma_delta < settings.motion_luma_threshold
@@ -416,15 +439,27 @@ fn evaluate_cell(
 
     let dither =
         bayer_4x4(cx, cy, cell_w, cell_h, settings.world_origin_px) * settings.dither_strength;
+    #[allow(clippy::cast_precision_loss)]
+    let shimmer = if animated {
+        dmath::sinf(
+            (cx as f32) * 0.73
+                + (cy as f32) * 1.37
+                + settings.time_secs * mat.animation.shimmer_speed,
+        ) * mat.animation.shimmer_amplitude
+    } else {
+        0.0
+    };
     let luma_adj =
-        (dmath::powf(stats.avg_luma.clamp(0.0, 1.0), settings.luma_curve) + dither).clamp(0.0, 1.0);
+        (dmath::powf(stats.avg_luma.clamp(0.0, 1.0), settings.luma_curve) + dither + shimmer)
+            .clamp(0.0, 1.0);
+    let effective_hysteresis = settings.hysteresis * mat.animation.stability.clamp(0.0, 1.0);
 
     let (mut chosen_glyph, mut chosen_score) = match mat.mode {
         GlyphMode::Ramp => select_ramp(
             mat,
             luma_adj,
             prev_cell.map(|c| c.glyph),
-            settings.hysteresis,
+            effective_hysteresis,
         ),
         GlyphMode::EdgeRamp => {
             if stats.edge_strength > settings.edge_threshold && !mat.edge_glyphs.is_empty() {
@@ -437,7 +472,7 @@ fn evaluate_cell(
                     mat,
                     luma_adj,
                     prev_cell.map(|c| c.glyph),
-                    settings.hysteresis,
+                    effective_hysteresis,
                 )
             }
         }
@@ -446,7 +481,7 @@ fn evaluate_cell(
             stats,
             inputs.descriptors,
             prev_cell.map(|c| c.glyph),
-            settings.hysteresis,
+            effective_hysteresis,
         ),
     };
 
@@ -603,9 +638,36 @@ fn score_candidate(
     mat.weights.mean * mean_err + mat.weights.shape * shape_err + mat.weights.edge * edge_err
 }
 
+fn srgb_to_linear_f32(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        dmath::powf((v + 0.055) / 1.055, 2.4)
+    }
+}
+
+fn quantize_rgba(rgba: Rgba8, palette_linear: &[[f32; 3]]) -> Rgba8 {
+    if palette_linear.is_empty() || rgba.a == 0 {
+        return rgba;
+    }
+    let lin = [
+        srgb_to_linear_f32(f32::from(rgba.r) / 255.0),
+        srgb_to_linear_f32(f32::from(rgba.g) / 255.0),
+        srgb_to_linear_f32(f32::from(rgba.b) / 255.0),
+    ];
+    let q = crate::palette::quantize_linear(lin, palette_linear);
+    Rgba8::new(
+        linear_to_srgb(f64::from(q[0])),
+        linear_to_srgb(f64::from(q[1])),
+        linear_to_srgb(f64::from(q[2])),
+        rgba.a,
+    )
+}
+
 fn compute_cell_colors(
     mat: &ResolvedGlyphMaterial,
     stats: &CellStats,
+    palette_linear: &[[f32; 3]],
 ) -> (Rgba8, Rgba8, CellFlags) {
     let base_rgb = [
         stats.avg_color[0].clamp(0.0, 1.0),
@@ -626,27 +688,32 @@ fn compute_cell_colors(
                 (l + (boosted[1] - l) * saturate).clamp(0.0, 1.0),
                 (l + (boosted[2] - l) * saturate).clamp(0.0, 1.0),
             ];
+            let q = crate::palette::quantize_linear(sat, palette_linear);
             Rgba8::new(
-                linear_to_srgb(f64::from(sat[0])),
-                linear_to_srgb(f64::from(sat[1])),
-                linear_to_srgb(f64::from(sat[2])),
+                linear_to_srgb(f64::from(q[0])),
+                linear_to_srgb(f64::from(q[1])),
+                linear_to_srgb(f64::from(q[2])),
                 255,
             )
         }
-        FgRule::Flat(rgba) => rgba,
+        FgRule::Flat(rgba) => quantize_rgba(rgba, palette_linear),
     };
 
     let bg = match mat.color.bg {
         BgRule::Darken(factor) => {
             let f = factor.clamp(0.0, 1.0);
+            let q = crate::palette::quantize_linear(
+                [base_rgb[0] * f, base_rgb[1] * f, base_rgb[2] * f],
+                palette_linear,
+            );
             Rgba8::new(
-                linear_to_srgb(f64::from(base_rgb[0] * f)),
-                linear_to_srgb(f64::from(base_rgb[1] * f)),
-                linear_to_srgb(f64::from(base_rgb[2] * f)),
+                linear_to_srgb(f64::from(q[0])),
+                linear_to_srgb(f64::from(q[1])),
+                linear_to_srgb(f64::from(q[2])),
                 255,
             )
         }
-        BgRule::Flat(rgba) => rgba,
+        BgRule::Flat(rgba) => quantize_rgba(rgba, palette_linear),
         BgRule::Transparent => Rgba8::TRANSPARENT,
     };
 
@@ -713,6 +780,7 @@ mod tests {
             color: ColorRule::default(),
             glow: 0.0,
             weights: Weights::default(),
+            animation: crate::material::MaterialAnimation::default(),
         }
     }
 

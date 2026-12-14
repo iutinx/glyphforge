@@ -79,6 +79,14 @@ pub struct GlyphizeUniforms {
     pub world_origin_y: f32,
     /// Bit 0: `global_edge_overlay`, bit 1: `reset_history`.
     pub flags: u32,
+    /// Elapsed time in seconds for animated materials.
+    pub time_secs: f32,
+    /// Number of valid entries in `palette` (`0..=32`).
+    pub palette_len: u32,
+    /// Padding for 16-byte alignment of `palette`.
+    pub pad_m5g: [u32; 2],
+    /// Linear RGB palette entries (`[r, g, b, 1.0]`).
+    pub palette: [[f32; 4]; 32],
 }
 
 impl GlyphizeUniforms {
@@ -99,6 +107,19 @@ impl GlyphizeUniforms {
         }
         if settings.reset_history {
             flags |= 1 << 1;
+        }
+        let mut palette = [[0.0_f32; 4]; 32];
+        let palette_count = usize::from(settings.palette_len).min(32);
+        for (i, c) in settings.palette_colors[..palette_count].iter().enumerate() {
+            let srgb_to_lin = |v: u8| -> f32 {
+                let x = f32::from(v) / 255.0;
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    gf_core::dmath::powf((x + 0.055) / 1.055, 2.4)
+                }
+            };
+            palette[i] = [srgb_to_lin(c.r), srgb_to_lin(c.g), srgb_to_lin(c.b), 1.0];
         }
         Self {
             cols,
@@ -121,6 +142,10 @@ impl GlyphizeUniforms {
             world_origin_x: settings.world_origin_px[0],
             world_origin_y: settings.world_origin_px[1],
             flags,
+            time_secs: settings.time_secs,
+            palette_len: u32::try_from(palette_count).unwrap_or(0),
+            pad_m5g: [0; 2],
+            palette,
         }
     }
 }
@@ -572,6 +597,6 @@ mod tests {
     #[test]
     fn glyphize_uniforms_is_sixteen_byte_aligned() {
         assert_eq!(size_of::<GlyphizeUniforms>() % 16, 0);
-        assert_eq!(size_of::<GlyphizeUniforms>(), 80);
+        assert_eq!(size_of::<GlyphizeUniforms>(), 608);
     }
 }

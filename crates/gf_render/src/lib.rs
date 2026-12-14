@@ -26,15 +26,21 @@
 //! Must not: mutate sim state. Data flows one way — sim, then extract,
 //! then render.
 
+pub mod cell_fx;
 pub mod error;
 pub mod extract;
 pub mod gbuffer;
+pub mod glow;
 pub mod glyphize;
 pub mod lighting;
 pub mod material;
 pub mod offscreen;
+pub mod particles;
+pub mod phase;
+pub mod post_final;
 pub mod present;
 pub mod scene;
+pub mod shake;
 pub mod sheet;
 pub mod tileset;
 pub mod uniforms;
@@ -44,12 +50,14 @@ pub mod viewer;
 #[cfg(test)]
 mod device_tests;
 
+pub use cell_fx::{CellFxParams, CellFxPass, CellFxRecordCtx, CellFxUniforms};
 pub use error::RenderError;
 pub use extract::{
     ExtractCtx, ExtractedCamera, ExtractedLight, ExtractedSprite, ExtractedTileLayer, RenderWorld,
     extract,
 };
 pub use gbuffer::{GBuffer, GBufferTarget};
+pub use glow::{GlowPass, GlowRecordCtx, WORLD_HDR_FORMAT, WorldColorTarget};
 pub use glyphize::{GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, WorldCellBuffers};
 pub use lighting::{
     FrameLights, GpuLight, LIT_FORMAT, LightingPass, LightingUniforms, LitTarget, MAX_LIGHTS,
@@ -60,8 +68,12 @@ pub use material::{
     MaterialTable, PLACEHOLDER_MATERIAL_ID,
 };
 pub use offscreen::Offscreen;
-pub use present::{Layer, PresentPass};
+pub use particles::{FreeGlyph, FreeGlyphPass, GpuFreeGlyph, MAX_FREE_GLYPHS, ParticleSystem};
+pub use phase::{PassResources, PassSchedule, RenderPhase, ScheduleError};
+pub use post_final::{PostFinalParams, PostFinalPass, PostFinalRecordCtx};
+pub use present::{Layer, PresentPass, present_policy_for};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};
+pub use shake::ScreenShake;
 pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
 pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoader, Tilesets};
 pub use uniforms::LayerUniforms;

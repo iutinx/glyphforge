@@ -34,6 +34,7 @@ pub mod ecs;
 pub mod hash;
 pub mod projection;
 pub mod schedule;
+pub mod settings;
 
 pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
 pub use components::{
@@ -44,6 +45,10 @@ pub use ecs::{sorted_by_identity, spawn};
 pub use hash::state_hash;
 pub use projection::{Projection25, ScreenBox, ScreenPoint, WorldPoint};
 pub use schedule::WorldSchedule;
+pub use settings::{
+    DitherMode, FullscreenMode, GRAPHICS_SETTINGS_FILE_VERSION, GraphicsSettings,
+    GraphicsSettingsLoader, VsyncMode,
+};
 
 pub use gf_core::fixed::Vec2Fx;
 pub use gf_core::ids::SimId;
