@@ -1,0 +1,24 @@
+(
+    version: 1,
+    palette: {
+        "bg": "#000000",
+        "fg": "#ffffff",
+        "accent": "#ffe600",
+        "muted": "#b8b8b8",
+        "warn": "#ffae00",
+        "danger": "#ff4d4d",
+        "shadow": "#000000ff",
+    },
+    box_styles: {
+        "single":  (tl: '┌', tr: '┐', bl: '└', br: '┘', h: '─', v: '│'),
+        "double":  (tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║'),
+        "rounded": (tl: '╭', tr: '╮', bl: '╰', br: '╯', h: '─', v: '│'),
+        "ascii":   (tl: '+', tr: '+', bl: '+', br: '+', h: '-', v: '|'),
+    },
+    selection_marker: '>',
+    panel_border: "double",
+    panel_backplate: Opaque("bg"),
+    panel_shadow: false,
+    fallback_ascii: true,
+    protected: true,
+)

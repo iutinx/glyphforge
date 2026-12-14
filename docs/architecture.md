@@ -1602,7 +1602,7 @@ Read docs/architecture.md before changing any crate boundary or format.
 | O2 | Which exact first game / art direction for the vertical slice (genre, setting, tone)? | Milestone 3 | Turn-based RPG slice (explore + battle) |
 | O3 | Sim math: fixed-point everywhere vs floats with `libm` | Milestone 2 | Fixed-point for logic-affecting values |
 | O4 | ECS: `bevy_ecs` vs `hecs` (D6) | Milestone 2 | `bevy_ecs`, pinned |
-| O5 | Layout: taffy vs custom (D14) | Milestone 6 | Decided by spike S4 |
+| O5 | Layout: taffy vs custom (D14) | Milestone 6 | **Resolved (Spike S4, ADR 0006):** custom integer cell flexbox in `gf_ui::layout` |
 | O6 | Reflection: `bevy_reflect` vs custom (D16) | Editor E2 | `bevy_reflect` behind facade |
 | O7 | Source art pipeline (Blender passes vs painted + generated normals) | Milestone 3 | Blender pass export script + painted option |
 | O8 | Intel Mac support (universal vs Apple Silicon only) | Milestone 8 | Universal if CI cost is low |
@@ -1611,7 +1611,7 @@ Read docs/architecture.md before changing any crate boundary or format.
 | O11 | Scripting/mod support needed? (affects D11 and editor reload story) | After slice | No |
 | O12 | License of engine and dependency policy | Milestone 0 | Decide before accepting outside contributions |
 | O13 | Target minimum hardware (iGPU generation, Steam Deck) | Spike S2 | 2019+ integrated GPUs, Steam Deck |
-| O14 | Localization languages for the slice | Milestone 6 | English; layout ready for Cyrillic/Latin-extended |
+| O14 | Localization languages for the slice | Milestone 6 | **Resolved (M6b):** English `*.strings.ron` + Latin-extended, Cyrillic, and wide CJK layout |
 | O15 | Does the game need networking in the near term? | Anytime | No; keep readiness rules |
 | O16 | Camera snapping default (S8) | Milestone 4 | Decided by spike |
 | O17 | Glyphize supersample factor default | Spike S1/S2 | 2 |

@@ -11,3 +11,17 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+gf_assets.workspace = true
+gf_cellgrid.workspace = true
+gf_core.workspace = true
+gf_input.workspace = true
+gf_platform.workspace = true
+gf_world.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+ron.workspace = true

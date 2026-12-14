@@ -10,6 +10,7 @@ mod demo;
 mod look;
 mod plugin;
 mod scene;
+mod ui_demo;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

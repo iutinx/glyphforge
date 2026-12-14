@@ -298,6 +298,12 @@ impl Plugin for SandboxPlugin {
         app.assets_mut().add_loader(Box::new(TilesetLoader));
         app.assets_mut().add_loader(Box::new(SheetLoader));
         app.assets_mut().add_loader(Box::new(GlyphMaterialLoader));
+        app.assets_mut().add_loader(Box::new(gf_ui::ThemeLoader));
+        app.assets_mut()
+            .add_loader(Box::new(gf_ui::StringTableLoader));
+        app.assets_mut().add_loader(Box::new(gf_ui::GlyphArtLoader));
+        app.assets_mut()
+            .add_loader(Box::new(gf_input::PromptTableLoader));
 
         let state = Rc::new(RefCell::new(State::new(self)));
 
@@ -467,11 +473,21 @@ struct State {
     shake_pending: bool,
     /// Pending palette toggle (`p`).
     palette_toggle_pending: bool,
+    /// Interactive M6 Battle Menu + Dialog UI demo state.
+    #[allow(clippy::struct_field_names)]
+    ui_state: gf_ui::UiState,
+    /// Modal dialog node ID inside `ui_state.tree`.
+    ui_dialog_id: gf_ui::NodeId,
 }
 
 impl State {
     /// A state with what the plugin was asked for.
     fn new(plugin: &SandboxPlugin) -> Self {
+        let (tree, ui_dialog_id) = crate::ui_demo::build_battle_demo_tree();
+        let ui_state = gf_ui::UiState {
+            tree,
+            ..Default::default()
+        };
         Self {
             atlas: None,
             atlas_handle: None,
@@ -506,6 +522,8 @@ impl State {
             wave_toggle_pending: false,
             shake_pending: false,
             palette_toggle_pending: false,
+            ui_state,
+            ui_dialog_id,
         }
     }
 }
@@ -994,6 +1012,8 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     let wave_toggled;
     let shake_triggered;
     let palette_toggled;
+    let ui_demo_toggled;
+    let high_contrast_toggled;
     {
         let action_pressed = |name: &str| -> bool {
             app.input()
@@ -1007,6 +1027,8 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
         wave_toggled = action_pressed("toggle_wave");
         shake_triggered = action_pressed("trigger_shake");
         palette_toggled = action_pressed("toggle_palette");
+        ui_demo_toggled = action_pressed("toggle_ui_demo");
+        high_contrast_toggled = action_pressed("toggle_high_contrast");
     }
     if glow_toggled {
         let mut s = app
@@ -1034,6 +1056,21 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
             .get_resource_or_insert_with(GraphicsSettings::default);
         s.reduce_motion = !s.reduce_motion;
         tracing::info!(reduce_motion = s.reduce_motion, "toggled reduce_motion");
+    }
+    if high_contrast_toggled {
+        let mut s = app
+            .world_mut()
+            .get_resource_or_insert_with(GraphicsSettings::default);
+        s.high_contrast_ui = !s.high_contrast_ui;
+        tracing::info!(
+            high_contrast_ui = s.high_contrast_ui,
+            "toggled high_contrast_ui"
+        );
+    }
+    if ui_demo_toggled {
+        let mut guard = state.borrow_mut();
+        guard.ui_state.active = !guard.ui_state.active;
+        tracing::info!(ui_active = guard.ui_state.active, "toggled UI demo");
     }
     if wave_toggled || shake_triggered || palette_toggled {
         let mut guard = state.borrow_mut();
@@ -1070,7 +1107,7 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
     };
 
     let reading = reading(app.world(), app.input(), state);
-    let buffer = if state.world.is_some() {
+    let mut buffer = if state.world.is_some() {
         demo(
             atlas.table(),
             &state.look,
@@ -1084,6 +1121,29 @@ fn build_picture(app: &mut App, state: &Rc<RefCell<State>>) {
         // empty cells let what is under them show through.
         reading_only(atlas.table(), &state.look, world, &reading)
     };
+    if state.ui_state.active {
+        let settings = app
+            .world()
+            .get_resource::<GraphicsSettings>()
+            .cloned()
+            .unwrap_or_default();
+        state
+            .ui_state
+            .tree
+            .tick_with_settings(1.0 / 60.0, &settings);
+        let events = state
+            .ui_state
+            .tree
+            .handle_input(app.input(), &[], origin, state.cell_px);
+        let dialog_id = state.ui_dialog_id;
+        crate::ui_demo::handle_demo_events(&mut state.ui_state, dialog_id, &events);
+        state.ui_state.layout_and_render(
+            &mut buffer,
+            atlas.table(),
+            &settings,
+            app.input().active_device(),
+        );
+    }
     let uniforms = LayerUniforms::new(
         state.cell_px,
         world,

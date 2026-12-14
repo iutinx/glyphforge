@@ -94,6 +94,58 @@ pub enum MouseButton {
     Other(u16),
 }
 
+/// A gamepad button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum GamepadButton {
+    /// Bottom face button (A / Cross).
+    South,
+    /// Right face button (B / Circle).
+    East,
+    /// Left face button (X / Square).
+    West,
+    /// Top face button (Y / Triangle).
+    North,
+    /// D-pad up.
+    DPadUp,
+    /// D-pad down.
+    DPadDown,
+    /// D-pad left.
+    DPadLeft,
+    /// D-pad right.
+    DPadRight,
+    /// Left shoulder bumper.
+    LeftBumper,
+    /// Right shoulder bumper.
+    RightBumper,
+    /// Start / Menu button.
+    Start,
+    /// Select / View / Back button.
+    Select,
+    /// Left stick click.
+    LeftStick,
+    /// Right stick click.
+    RightStick,
+}
+
+/// A gamepad analog axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum GamepadAxis {
+    /// Left stick horizontal (`-1.0..=1.0`).
+    LeftX,
+    /// Left stick vertical (`-1.0..=1.0`).
+    LeftY,
+    /// Right stick horizontal (`-1.0..=1.0`).
+    RightX,
+    /// Right stick vertical (`-1.0..=1.0`).
+    RightY,
+    /// Left analog trigger (`0.0..=1.0`).
+    LeftTrigger,
+    /// Right analog trigger (`0.0..=1.0`).
+    RightTrigger,
+}
+
 /// A raw input event, before any action mapping.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RawInputEvent {
@@ -131,6 +183,24 @@ pub enum RawInputEvent {
         /// Vertical scroll.
         y: f64,
     },
+    /// A gamepad button was pressed or released.
+    GamepadButton {
+        /// The controller index.
+        id: u32,
+        /// The button.
+        button: GamepadButton,
+        /// Whether the button went down.
+        pressed: bool,
+    },
+    /// A gamepad analog axis moved.
+    GamepadAxis {
+        /// The controller index.
+        id: u32,
+        /// The axis.
+        axis: GamepadAxis,
+        /// Normalized axis value in `-1.0..=1.0` (or `0.0..=1.0` for triggers).
+        value: f32,
+    },
 }
 
 impl RawInputEvent {
@@ -141,6 +211,9 @@ impl RawInputEvent {
             Self::Key { .. } => Some(crate::input::DeviceKind::Keyboard),
             Self::MouseButton { .. } | Self::MouseMoved { .. } | Self::MouseScroll { .. } => {
                 Some(crate::input::DeviceKind::Mouse)
+            }
+            Self::GamepadButton { .. } | Self::GamepadAxis { .. } => {
+                Some(crate::input::DeviceKind::Gamepad)
             }
         }
     }
