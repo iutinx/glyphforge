@@ -88,6 +88,11 @@ fn fs_float(v: Varying) -> @location(0) vec4<f32> {
         // The normal: the stored bytes of it, shown as they are stored.
         return vec4<f32>(srgb_to_linear(raw.rgb), raw.a);
     }
+    if (u.mode == 6u) {
+        // The shadow: white is the light, and black is the shadow of a
+        // painted layer.
+        return vec4<f32>(vec3<f32>(raw.r), 1.0);
+    }
     // The colour of the surfaces. The target is sRGB, so what comes out
     // of the sample is linear light, and what goes into the surface is
     // encoded back the way it was authored.

@@ -55,6 +55,8 @@ pub enum PipelineViewMode {
     Material,
     /// Debug G-buffer emissive target.
     Emissive,
+    /// Debug G-buffer shadow target.
+    Shadow,
     /// Debug HDR lit target (tone-mapped).
     Lit,
 }
@@ -388,6 +390,9 @@ impl WorldPipeline {
             }
             PipelineViewMode::Emissive => {
                 Some((gbuffer.view(GBufferTarget::Emissive), ViewMode::Emissive))
+            }
+            PipelineViewMode::Shadow => {
+                Some((gbuffer.view(GBufferTarget::Shadow), ViewMode::Shadow))
             }
             PipelineViewMode::Lit => Some((lit.view(), ViewMode::Lit)),
             PipelineViewMode::FinalPicture | PipelineViewMode::WorldOnly => None,

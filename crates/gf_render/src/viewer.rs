@@ -48,6 +48,9 @@ pub enum ViewMode {
     Lit,
     /// The emissive glow source of the G-buffer.
     Emissive,
+    /// How much of the light reaches a surface: white is the light, black
+    /// is the shadow.
+    Shadow,
 }
 
 impl ViewMode {
@@ -61,6 +64,7 @@ impl ViewMode {
             Self::Material => 3,
             Self::Lit => 4,
             Self::Emissive => 5,
+            Self::Shadow => 6,
         }
     }
 

@@ -909,6 +909,7 @@ struct Targets {
     normal: Vec<u8>,
     depth: Vec<u8>,
     material: Vec<u8>,
+    shadow: Vec<u8>,
 }
 
 impl Targets {
@@ -929,6 +930,8 @@ impl Targets {
                 2,
             )
             .expect("the material is read"),
+            shadow: read_texture_block(context, gbuffer.texture(GBufferTarget::Shadow), size, 1)
+                .expect("the shadow is read"),
             size,
         }
     }
@@ -962,6 +965,11 @@ impl Targets {
                 .try_into()
                 .expect("four bytes"),
         )
+    }
+
+    /// The shadow of a pixel: how much of the light reaches it.
+    fn shadow_at(&self, x: u64, y: u64) -> u8 {
+        self.at(&self.shadow, x, y, 1).first().copied().unwrap_or(0)
     }
 
     /// The material of a pixel.
@@ -1018,6 +1026,9 @@ fn a_painted_layer_writes_its_maps_into_the_g_buffer() {
         height: 0,
         depth: 0.0,
         texture_set: id,
+        // The picture is wider and taller than the whole view: every pixel
+        // of the picture is this surface. The map of the set is one pixel,
+        // so it is the same at every place of the picture.
         size: Vec2Fx::new(256 * 400, 256 * 300),
     };
 
@@ -2002,6 +2013,136 @@ fn a_sheet_smaller_than_the_largest_draws_its_own_frames() {
         at(17, 12),
         [80, 180, 90, 255],
         "the right of the quad is the frame, not the padding"
+    );
+}
+
+/// A frame without lights is not lit.
+/// A painted layer carries its own shadow.
+///
+/// The shadow map of a set says how much of the light reaches a pixel of
+/// the picture: the left half of this one is in shadow, and the right half
+/// is in the light, and the lighting pass multiplies the light of a pixel
+/// by what the map says (docs/architecture.md 7.4).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_painted_layer_carries_its_own_shadow() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(64, 8);
+
+    let set = TextureSetAsset {
+        file: TextureSetFile {
+            depth_scale: 0,
+            ..TextureSetFile::default()
+        },
+        size: UVec2::new(2, 1),
+        maps: TextureSetMaps {
+            albedo: vec![220, 220, 220, 255, 220, 220, 220, 255],
+            normal: vec![128, 0, 128, 255, 128, 0, 128, 255],
+            depth: vec![0, 0],
+            material: vec![1, 2],
+            emissive: vec![0, 0, 0, 0, 0, 0, 0, 0],
+            // The left pixel is in the shadow, and the right one is in the
+            // light.
+            shadow: vec![0, 255],
+        },
+    };
+    let id = gf_assets::AssetId::from_path("painted/shadowed.ron");
+    let mut sets = TextureSets::new();
+    sets.insert(id, set);
+
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        painted_layers: vec![ExtractedPaintedLayer {
+            identity: SimId::new(1),
+            position: Vec2Fx::ZERO,
+            height: 0,
+            depth: 0.0,
+            texture_set: id,
+            // The picture of the test: 64 by 8 pixels, which is 64/6 by
+            // 8/6 units of the world at the projection of the camera.
+            size: Vec2Fx::new(2731, 341),
+        }],
+        lights: vec![ExtractedLight {
+            identity: SimId::new(2),
+            kind: LightKind::Ambient,
+            position: Vec2Fx::ZERO,
+            height: 0,
+            radius: 0,
+            intensity: 255,
+            colour: Rgba8::new(255, 255, 255, 255),
+        }],
+        ..RenderWorld::default()
+    };
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut Tilesets::new(),
+        &mut Sheets::new(),
+        None,
+        &mut sets,
+    );
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    let texture = TextureSetTexture::new(context.device(), context.queue(), &sets);
+    scene
+        .draw(
+            &context,
+            &gbuffer,
+            &frame,
+            &no_sheets(&context),
+            &texture,
+            None,
+            0,
+        )
+        .expect("the painted layer is drawn");
+
+    // The maps of the picture are read across the whole of it: the left
+    // half is the one pixel of the maps, and the right half the other.
+    let drawn = Targets::read(&context, &gbuffer);
+    assert_eq!(
+        drawn.shadow_at(8, 4),
+        0,
+        "the pixel of the shadow map is in the shadow"
+    );
+    assert_eq!(
+        drawn.shadow_at(56, 4),
+        255,
+        "the pixel of the light is in the light"
+    );
+    assert_eq!(
+        (drawn.material_at(8, 4), drawn.material_at(56, 4)),
+        (1, 2),
+        "the material of a pixel is the one the map says"
+    );
+
+    let lit = LitTarget::new(context.device(), size);
+    let mut lighting = LightingPass::new(&context).expect("the lighting shader validates");
+    lighting
+        .draw(
+            &context,
+            &gbuffer,
+            &lit,
+            render.camera.as_ref().expect("there is a camera"),
+            &render.lights,
+            None,
+            0,
+        )
+        .expect("the lighting is drawn");
+
+    let bytes = read_texture_block(&context, lit.texture(), size, 8).expect("the lit is read");
+    let bytes_per_row = u64::from(size.x) * 8;
+    let in_shadow = lit_at(&bytes, bytes_per_row, 8, 4);
+    let in_light = lit_at(&bytes, bytes_per_row, 56, 4);
+    assert!(
+        in_shadow[0].abs() < 0.01,
+        "no light reaches the pixel of the shadow: {in_shadow:?}"
+    );
+    assert!(
+        in_light[0] > 0.5,
+        "the light reaches the pixel of the light: {in_light:?}"
     );
 }
 

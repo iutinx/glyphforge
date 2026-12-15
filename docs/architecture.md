@@ -609,7 +609,7 @@ Plus **procedural/animated materials** evaluated in the scene pass shader (water
 
 - Light types: ambient, directional (fixed direction, e.g. sun), point (position with height, radius, falloff), optional spot.
 - Shading model: Lambert using the normal map, plus emissive, plus ambient. No PBR. Optional rim light for readability.
-- Shadows: **deferred feature.** First version: none. Later option: height-field shadow marching for tile layers, or baked shadows in painted layers.
+- Shadows: **baked in the painted layers** (built: the shadow map of a texture set is a target of the G-buffer, and the lighting pass multiplies the light of a pixel by it). A tile layer says nothing about its shadow, and the target is one for it. **Still deferred:** height-field shadow marching for the tile layers, which would need the height field of the tiles in the lighting pass.
 - Output: `lit_color` HDR (RGBA16F), emissive written separately for the glow pass.
 - Lighting runs in screen space over the G-buffer (one fullscreen pass, loop over a bounded light list per tile/cell).
 
@@ -700,6 +700,7 @@ app.add_render_pass(RenderPhase::CellFx, WaveDistortPass::new())
 | `gbuffer.depth` | `R32Float` (color attachment) plus hardware depth if needed | sorting + effects (fog, DOF-like fade) |
 | `gbuffer.material` | `R16Uint` | material ID index into material table |
 | `gbuffer.emissive` | `Rgba16Float` or `Rg11b10Ufloat` | glow source |
+| `gbuffer.shadow` | `R8Unorm` | how much of the light reaches a pixel: what the baked shadow map of a painted layer says, and one for a surface that says nothing (7.4) |
 | `gbuffer.entity` | `R32Uint` | picking (feature `pick`) |
 | `lit` | `Rgba16Float` | HDR lit color |
 | `cells.world` | storage buffer of `GpuCell` | glyphize output |

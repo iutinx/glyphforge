@@ -54,6 +54,9 @@ struct GpuLight {
 @group(0) @binding(2) var normal_t: texture_2d<f32>;
 @group(0) @binding(3) var depth_t: texture_2d<f32>;
 @group(0) @binding(4) var<storage, read> lights: array<GpuLight>;
+// How much of the light reaches a pixel: what the baked shadow map of a
+// painted layer says, and one for a surface that says nothing.
+@group(0) @binding(5) var shadow_t: texture_2d<f32>;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
@@ -125,14 +128,19 @@ fn fs_main(v: Varying) -> @location(0) vec4<f32> {
     let world = unproject(pixel, depth);
     let normal = the_normal(textureLoad(normal_t, texel, 0).rgb);
 
-    var light = u.ambient.rgb;
+    // The shadow of the surface: a pixel of a painted layer may be in the
+    // shadow of itself, and no light reaches it then. A tile says nothing
+    // about its shadow, and the target is one for it.
+    let shadow = clamp(textureLoad(shadow_t, texel, 0).r, 0.0, 1.0);
+
+    var light = u.ambient.rgb * shadow;
     for (var index = 0u; index < u.light_count; index = index + 1u) {
         let lamp = lights[index];
         let to_light = lamp.place.xyz - world;
         let distance = max(length(to_light), 1e-6);
         let lambert = max(dot(normal, to_light / distance), 0.0);
         let reached = falloff(distance, lamp.place.w) * lamp.tint.w * lambert;
-        light += lamp.tint.rgb * reached;
+        light += lamp.tint.rgb * reached * shadow;
     }
     return vec4<f32>(surface.rgb * light, surface.a);
 }

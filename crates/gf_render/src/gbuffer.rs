@@ -52,6 +52,9 @@ pub const MATERIAL_FORMAT: TextureFormat = TextureFormat::R16Uint;
 
 /// The format of the emissive target: HDR glow source, linear light.
 pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+/// The format of the target of the shadows: how much of the light reaches
+/// a pixel, of eight bits (a baked shadow of a painted layer).
+pub const SHADOW_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 
 /// What a target of the G-buffer is used for. A target is drawn into,
 /// copied out of for the readback, written to in tests, and sampled by
@@ -76,6 +79,9 @@ pub enum GBufferTarget {
     Material,
     /// Emissive glow source.
     Emissive,
+    /// How much of the light reaches a pixel: one is the light, and zero is
+    /// the shadow of a painted layer.
+    Shadow,
 }
 
 impl GBufferTarget {
@@ -88,6 +94,7 @@ impl GBufferTarget {
             Self::Depth => DEPTH_FORMAT,
             Self::Material => MATERIAL_FORMAT,
             Self::Emissive => EMISSIVE_FORMAT,
+            Self::Shadow => SHADOW_FORMAT,
         }
     }
 }
@@ -100,6 +107,7 @@ pub struct GBuffer {
     depth: Target,
     material: Target,
     emissive: Target,
+    shadow: Target,
 }
 
 /// One target: the texture and the view a pass draws into.
@@ -119,6 +127,7 @@ impl GBuffer {
             depth: target(device, size, "gbuffer depth", DEPTH_FORMAT),
             material: target(device, size, "gbuffer material", MATERIAL_FORMAT),
             emissive: target(device, size, "gbuffer emissive", EMISSIVE_FORMAT),
+            shadow: target(device, size, "gbuffer shadow", SHADOW_FORMAT),
         }
     }
 
@@ -150,6 +159,7 @@ impl GBuffer {
             GBufferTarget::Depth => &self.depth.view,
             GBufferTarget::Material => &self.material.view,
             GBufferTarget::Emissive => &self.emissive.view,
+            GBufferTarget::Shadow => &self.shadow.view,
         }
     }
 
@@ -162,6 +172,7 @@ impl GBuffer {
             GBufferTarget::Depth => &self.depth.texture,
             GBufferTarget::Material => &self.material.texture,
             GBufferTarget::Emissive => &self.emissive.texture,
+            GBufferTarget::Shadow => &self.shadow.texture,
         }
     }
 }

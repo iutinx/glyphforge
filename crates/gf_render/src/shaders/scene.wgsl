@@ -37,6 +37,7 @@ struct Viewport {
 @group(2) @binding(2) var painted_depth: texture_2d_array<f32>;
 @group(2) @binding(3) var painted_material: texture_2d_array<u32>;
 @group(2) @binding(4) var painted_emissive: texture_2d_array<f32>;
+@group(2) @binding(5) var painted_shadow: texture_2d_array<f32>;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
@@ -138,6 +139,10 @@ struct FragmentOut {
     @location(2) depth: f32,
     @location(3) material: u32,
     @location(4) emissive: vec4<f32>,
+    // How much of the light reaches the pixel: one for a surface that
+    // says nothing about it, and what the shadow map of a painted layer
+    // says for a pixel of one.
+    @location(5) shadow: f32,
 };
 
 @fragment
@@ -161,6 +166,7 @@ fn fs_main(surface: Varying) -> FragmentOut {
         out.depth = surface.depth;
         out.material = surface.material;
         out.emissive = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        out.shadow = 1.0;
     } else if (surface.kind == 2u) {
         // The painted layer: every pixel of the picture says what it is,
         // from the maps of the texture set. The maps are the layer of the
@@ -184,6 +190,7 @@ fn fs_main(surface: Varying) -> FragmentOut {
         out.material = textureLoad(painted_material, pixel, surface.layer, 0).r;
         let glow = textureLoad(painted_emissive, pixel, surface.layer, 0);
         out.emissive = vec4<f32>(glow.rgb * glow.a, 1.0);
+        out.shadow = textureLoad(painted_shadow, pixel, surface.layer, 0).r;
     } else {
         // The tile: the tileset holds its colour in sRGB, and the target
         // stores it back the way the tileset wrote it. The way a tile
@@ -195,6 +202,7 @@ fn fs_main(surface: Varying) -> FragmentOut {
         out.depth = surface.depth;
         out.material = surface.material;
         out.emissive = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        out.shadow = 1.0;
     }
     return out;
 }

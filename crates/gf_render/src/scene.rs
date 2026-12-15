@@ -559,6 +559,7 @@ struct SceneKey {
     normal: String,
     depth: String,
     material: String,
+    shadow: String,
 }
 
 /// The pass that draws the tiles and the sprites of the world into the
@@ -728,6 +729,10 @@ impl ScenePass {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(sets.emissive_view()),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(sets.shadow_view()),
+                },
             ],
         })
     }
@@ -783,13 +788,15 @@ impl ScenePass {
             normal: format!("{:?}", crate::gbuffer::NORMAL_FORMAT),
             depth: format!("{:?}", crate::gbuffer::DEPTH_FORMAT),
             material: format!("{:?}", crate::gbuffer::MATERIAL_FORMAT),
+            shadow: format!("{:?}", crate::gbuffer::SHADOW_FORMAT),
         };
         let inputs = Inputs::empty()
             .with_bytes(PASS_BODY.as_bytes())
             .with_bytes(key.albedo.as_bytes())
             .with_bytes(key.normal.as_bytes())
             .with_bytes(key.depth.as_bytes())
-            .with_bytes(key.material.as_bytes());
+            .with_bytes(key.material.as_bytes())
+            .with_bytes(key.shadow.as_bytes());
 
         cache
             .get_or_build(key, inputs, || -> Result<RenderPipeline, RenderError> {
@@ -977,6 +984,7 @@ fn texture_set_layout(device: &Device) -> BindGroupLayout {
                 count: None,
             },
             color(4),
+            color(5),
         ],
     })
 }
@@ -1056,7 +1064,7 @@ fn instance_layout() -> VertexBufferLayout<'static> {
     }
 }
 
-fn gbuffer_attachments(gbuffer: &GBuffer) -> [Option<RenderPassColorAttachment<'_>>; 5] {
+fn gbuffer_attachments(gbuffer: &GBuffer) -> [Option<RenderPassColorAttachment<'_>>; 6] {
     let clear = |target, load| {
         Some(RenderPassColorAttachment {
             view: gbuffer.view(target),
@@ -1094,11 +1102,15 @@ fn gbuffer_attachments(gbuffer: &GBuffer) -> [Option<RenderPassColorAttachment<'
             crate::gbuffer::GBufferTarget::Emissive,
             LoadOp::Clear(Color::TRANSPARENT),
         ),
+        clear(
+            crate::gbuffer::GBufferTarget::Shadow,
+            LoadOp::Clear(Color::WHITE),
+        ),
     ]
 }
 
 /// The five targets of the G-buffer, as the fragment stage writes them.
-fn gbuffer_targets() -> [Option<ColorTargetState>; 5] {
+fn gbuffer_targets() -> [Option<ColorTargetState>; 6] {
     [
         Some(ColorTargetState {
             format: crate::gbuffer::ALBEDO_FORMAT,
@@ -1122,6 +1134,11 @@ fn gbuffer_targets() -> [Option<ColorTargetState>; 5] {
         }),
         Some(ColorTargetState {
             format: crate::gbuffer::EMISSIVE_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        }),
+        Some(ColorTargetState {
+            format: crate::gbuffer::SHADOW_FORMAT,
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         }),

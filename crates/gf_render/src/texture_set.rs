@@ -43,6 +43,9 @@ const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
 const MATERIAL_FORMAT: TextureFormat = TextureFormat::R8Uint;
 /// The format of the map of the glow.
 const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+/// The format of the map of the shadows: a share of the light, of eight
+/// bits, which the shader reads as a number of zero to one.
+const SHADOW_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 
 /// A texture set as it is written to disk.
 ///
@@ -456,6 +459,7 @@ pub struct TextureSetTexture {
     depth: ArrayLayer,
     material: ArrayLayer,
     emissive: ArrayLayer,
+    shadow: ArrayLayer,
     size: UVec2,
     layers: u32,
 }
@@ -493,6 +497,7 @@ impl TextureSetTexture {
                 layers,
                 EMISSIVE_FORMAT,
             ),
+            shadow: ArrayLayer::new(device, "texture set shadow", size, layers, SHADOW_FORMAT),
             size,
             layers,
         };
@@ -531,6 +536,7 @@ impl TextureSetTexture {
             size,
             1,
         );
+        self.write(queue, &self.shadow, layer_index, &set.maps.shadow, size, 1);
 
         // The depth is a float a pixel, and the map of the file is one
         // byte a pixel: the byte is the share of the depth scale of the
@@ -665,6 +671,13 @@ impl TextureSetTexture {
     #[must_use]
     pub const fn emissive_view(&self) -> &TextureView {
         self.emissive.view()
+    }
+
+    /// The view of the map of the shadows: how much of the light reaches a
+    /// pixel of the picture.
+    #[must_use]
+    pub const fn shadow_view(&self) -> &TextureView {
+        self.shadow.view()
     }
 
     /// The size of a layer, in pixels.

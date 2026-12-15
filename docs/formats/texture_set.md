@@ -26,7 +26,7 @@ glows.
 | `depth` | The depth map, grayscale. How much deeper a pixel is than the plane of the layer, as a share of `depth_scale`. |
 | `material` | The material map, grayscale. The index of the material of a pixel, in the order the materials are loaded. |
 | `emissive` | The glow map, RGB. The light a pixel gives off. |
-| `shadow` | The baked shadow map, grayscale. How much of the light reaches a pixel: black is shadow, white is light. |
+| `shadow` | The baked shadow map, grayscale. How much of the light reaches a pixel: black is shadow, white is light. It is written into the shadow target of the G-buffer, and the lighting pass multiplies the light of the pixel by it. |
 | `depth_scale` | How much a unit of the depth map is, in sub-units of the world (256 sub-units is one unit). Default `128`. |
 
 Every map of the set is the size of the colour map, and a map of another

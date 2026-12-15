@@ -237,8 +237,9 @@ impl LightingPass {
         })
     }
 
-    /// The layout of the pass: the uniforms, the three targets of the
-    /// G-buffer, and the lights.
+    /// The layout of the pass: the uniforms, the four targets of the
+    /// G-buffer it reads (the colour, the way the surface faces, the depth
+    /// and the shadow), and the lights.
     fn layout(device: &Device) -> BindGroupLayout {
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(LIGHTING_SHADER_NAME),
@@ -256,6 +257,7 @@ impl LightingPass {
                 Self::target_entry(1),
                 Self::target_entry(2),
                 Self::target_entry(3),
+                Self::target_entry(5),
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: ShaderStages::FRAGMENT,
@@ -373,6 +375,12 @@ impl LightingPass {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: self.lights.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(
+                        gbuffer.view(crate::gbuffer::GBufferTarget::Shadow),
+                    ),
                 },
             ],
         });
