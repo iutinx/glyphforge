@@ -5,6 +5,7 @@ use std::sync::Arc;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
+use winit::window::Fullscreen;
 
 use crate::events::WindowEvent;
 
@@ -113,6 +114,13 @@ pub trait PlatformWindow {
     /// The window knows better than the event stream: the occlusion events
     /// are not always in step with the window's own state.
     fn is_minimized(&self) -> bool;
+
+    /// Puts the window into a fullscreen mode, or back into a window.
+    ///
+    /// Exclusive fullscreen needs a video mode of the current monitor; when
+    /// none is available, the borderless mode is the closest thing that
+    /// works (the same fallback window creation takes).
+    fn set_fullscreen(&self, mode: crate::config::FullscreenMode);
 }
 
 /// The live window.
@@ -181,6 +189,34 @@ impl PlatformWindow for NativeWindow {
 
     fn is_minimized(&self) -> bool {
         self.window.is_minimized().unwrap_or(false)
+    }
+
+    fn set_fullscreen(&self, mode: crate::config::FullscreenMode) {
+        match mode {
+            crate::config::FullscreenMode::Windowed => self.window.set_fullscreen(None),
+            crate::config::FullscreenMode::Borderless => {
+                self.window
+                    .set_fullscreen(Some(Fullscreen::Borderless(None)));
+            }
+            crate::config::FullscreenMode::Exclusive => {
+                // Exclusive fullscreen needs a video mode; without one the
+                // borderless mode is the closest thing that works.
+                match self
+                    .window
+                    .current_monitor()
+                    .and_then(|monitor| monitor.video_modes().next())
+                {
+                    Some(video) => {
+                        self.window
+                            .set_fullscreen(Some(Fullscreen::Exclusive(video)));
+                    }
+                    None => {
+                        self.window
+                            .set_fullscreen(Some(Fullscreen::Borderless(None)));
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1388,6 +1388,7 @@ dependencies = [
  "gf_ui",
  "gf_world",
  "proptest",
+ "ron",
  "thiserror 2.0.21",
  "tracing",
 ]

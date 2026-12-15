@@ -9,6 +9,7 @@ use gf_gpu::PresentPolicy;
 use gf_gpu::config::GpuConfig;
 use gf_sim::input::{ActionFrame, SimInput};
 use gf_sim::replay::Replay;
+use gf_world::GraphicsSettings;
 use vertical_slice::{
     BattleAction, SliceMode, SliceSim, VerticalSlicePlugin, sim::actions,
     verify_all_screens_readability,
@@ -16,7 +17,8 @@ use vertical_slice::{
 
 #[test]
 fn vertical_slice_full_loop_determinism_and_readability() {
-    verify_all_screens_readability().expect("all UI screens pass WCAG readability");
+    verify_all_screens_readability(&GraphicsSettings::default())
+        .expect("all UI screens pass WCAG readability");
 
     let mut sim_a = SliceSim::new(4242, None);
     let mut sim_b = SliceSim::new(4242, None);
@@ -100,6 +102,7 @@ fn vertical_slice_plugin_runs_headless_in_app() {
         PresentPolicy::default(),
         None,
         2026_1213,
+        GraphicsSettings::default(),
     ));
     app.run_headless(4).expect("headless app ticks cleanly");
 }

@@ -54,6 +54,8 @@ pub enum SliceMode {
     Battle,
     /// Pause menu.
     Pause,
+    /// Settings screen, reached from the pause menu.
+    Settings,
     /// Victory screen after defeating the Shadow Golem.
     Victory,
 }
@@ -257,6 +259,18 @@ impl SliceSim {
                     || input.is_pressed(actions::PAUSE)
                 {
                     self.mode = self.pre_pause_mode;
+                }
+            }
+            // The settings screen lives in the pause stack: back is the
+            // pause menu, and the pause menu's own cancel resumes the
+            // game. The settings themselves are presentation state and
+            // never enter the simulation (docs/architecture.md 6.2).
+            SliceMode::Settings => {
+                if input.is_pressed(actions::CANCEL)
+                    || input.is_pressed(actions::UI_CANCEL)
+                    || input.is_pressed(actions::PAUSE)
+                {
+                    self.mode = SliceMode::Pause;
                 }
             }
             SliceMode::Victory => {
@@ -534,6 +548,45 @@ fn dist_sq(a: Vec2Fx, b: Vec2Fx) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_open_from_pause_and_back_does_not_perturb_the_run() {
+        let mut sim_a = SliceSim::new(42, None);
+        let mut sim_b = SliceSim::new(42, None);
+        let mut audio = AudioEventQueue::new();
+
+        let mut confirm = ActionFrame::default();
+        confirm.pressed.push(actions::CONFIRM);
+        sim_a.step(&confirm, &mut audio);
+        sim_b.step(&confirm, &mut audio);
+        assert_eq!(sim_a.mode, SliceMode::Explore);
+
+        // Explore -> Pause -> Settings -> back to Pause -> resume. The
+        // two sims stay identical, and the hash across the detour is
+        // the hash of the run that never opened the settings.
+        let mut pause = ActionFrame::default();
+        pause.pressed.push(actions::PAUSE);
+        sim_a.step(&pause, &mut audio);
+        sim_b.step(&pause, &mut audio);
+        assert_eq!(sim_a.mode, SliceMode::Pause);
+
+        sim_a.mode = SliceMode::Settings;
+        let mut cancel = ActionFrame::default();
+        cancel.pressed.push(actions::UI_CANCEL);
+        sim_a.step(&cancel, &mut audio);
+        assert_eq!(
+            sim_a.mode,
+            SliceMode::Pause,
+            "cancel in settings is the pause menu"
+        );
+
+        sim_a.step(&pause, &mut audio);
+        sim_b.step(&cancel, &mut audio);
+        sim_b.step(&cancel, &mut audio);
+        assert_eq!(sim_a.mode, SliceMode::Explore);
+        assert_eq!(sim_b.mode, SliceMode::Explore);
+        assert_eq!(sim_a.state_hash(), sim_b.state_hash());
+    }
 
     #[test]
     fn deterministic_playthrough_and_save_load_round_trip() {

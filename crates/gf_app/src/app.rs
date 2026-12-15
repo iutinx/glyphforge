@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use gf_assets::AssetServer;
 use gf_input::Actions;
+use gf_platform::config::FullscreenMode;
 use gf_platform::window::{NativeWindowHandle, WindowState};
 use gf_sim::clock::{MAX_SIM_STEPS_PER_FRAME, SimClock};
 use gf_sim::schedule::SimStage;
@@ -113,6 +114,8 @@ pub struct App {
     window_state: WindowState,
     /// The handle of the window, when there is one.
     window_handle: Option<NativeWindowHandle>,
+    /// A fullscreen mode a plugin asked for, not yet applied.
+    fullscreen_request: Option<FullscreenMode>,
     /// The problem the app ran into, if any.
     error: Option<AppError>,
 }
@@ -144,6 +147,7 @@ impl App {
             last_frame: Instant::now(),
             window_state: WindowState::default(),
             window_handle: None,
+            fullscreen_request: None,
             error: None,
         };
         app.insert_resource(gf_world::TypeRegistry::with_core_components());
@@ -315,6 +319,19 @@ impl App {
     /// Remembers the handle of the window.
     pub fn set_window_handle(&mut self, handle: Option<NativeWindowHandle>) {
         self.window_handle = handle;
+    }
+
+    /// Asks for the window to change its fullscreen mode.
+    ///
+    /// The request is applied by the runner at the top of the next frame,
+    /// where the window lives; a headless run has no window and drops it.
+    pub fn request_fullscreen(&mut self, mode: FullscreenMode) {
+        self.fullscreen_request = Some(mode);
+    }
+
+    /// Takes the fullscreen request a plugin left, if there is one.
+    pub fn take_fullscreen_request(&mut self) -> Option<FullscreenMode> {
+        self.fullscreen_request.take()
     }
 
     /// The problem the app ran into, if any.

@@ -328,16 +328,16 @@ impl UiTree {
 
         // 2. Controller / keyboard UI navigation actions.
         if actions.just_pressed("ui.up") {
-            self.navigate_dir(FocusDir::Up);
+            self.navigate_dir(FocusDir::Up, &mut events);
         }
         if actions.just_pressed("ui.down") {
-            self.navigate_dir(FocusDir::Down);
+            self.navigate_dir(FocusDir::Down, &mut events);
         }
         if actions.just_pressed("ui.left") {
-            self.navigate_dir(FocusDir::Left);
+            self.navigate_dir(FocusDir::Left, &mut events);
         }
         if actions.just_pressed("ui.right") {
-            self.navigate_dir(FocusDir::Right);
+            self.navigate_dir(FocusDir::Right, &mut events);
         }
         if actions.just_pressed("ui.tab_next") {
             self.cycle_tabs(1, &mut events);
@@ -459,7 +459,7 @@ impl UiTree {
         self.focus.focused = candidates.first().map(|c| c.id);
     }
 
-    fn navigate_dir(&mut self, dir: FocusDir) {
+    fn navigate_dir(&mut self, dir: FocusDir, events: &mut Vec<UiEvent>) {
         if let Some(id) = self.focus.focused {
             let idx = id.0 as usize;
             if let Some(node) = self.nodes.get_mut(idx) {
@@ -477,6 +477,11 @@ impl UiTree {
                             } else if *selected >= *scroll + h {
                                 *scroll = *selected + 1 - h;
                             }
+                            events.push(UiEvent::MenuMoved {
+                                node: id,
+                                tag: node.tag.clone(),
+                                index: *selected,
+                            });
                             return;
                         }
                     }

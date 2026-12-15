@@ -27,12 +27,18 @@
 //! synthetic clock, which is how a test plays a game without a screen.
 
 pub mod app;
+pub mod crash;
 pub mod runner;
 pub mod stages;
 pub mod ui_plugin;
+pub mod user_config;
 
 pub use app::{App, AppError, FrameSystem, Plugin, PluginGroup};
+pub use crash::install_crash_hook;
 pub use stages::FrameStage;
 pub use ui_plugin::UiPlugin;
+pub use user_config::{
+    load_user_settings, read_settings_file, read_user_settings, save_user_settings,
+};
 
 pub use gf_sim::schedule::SimStage;

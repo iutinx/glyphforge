@@ -1,0 +1,23 @@
+// The project's own graphics settings — the project layer of the
+// configuration precedence (docs/architecture.md 12.4): the engine's
+// defaults are below this file, the user's config and the command line
+// above it. The game ships the defaults it was tuned with; the fields
+// are the ones of docs/architecture.md appendix F.
+(
+    version: 1,
+    world_cell_px: (6, 12),
+    ui_cell_px: (10, 20),
+    glyphize_mode: None,
+    supersample: 1,
+    hysteresis: 0.15,
+    dither: WorldAnchored,
+    palette_quant: None,
+    camera_snap: ToQuarter,
+    glow_strength: 0.6,
+    effects_intensity: 1.0,
+    crt: false,
+    reduce_motion: false,
+    high_contrast_ui: false,
+    vsync: Fifo,
+    fullscreen: Borderless,
+)

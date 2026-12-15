@@ -37,7 +37,6 @@ use crate::sim::{BattleAction, SliceMode, SliceSim};
 use crate::ui::build_ui_tree;
 
 const WORLD_CELL: UVec2 = UVec2::new(6, 12);
-const UI_CELL: UVec2 = UVec2::new(10, 20);
 
 /// Plugin that runs the *Ruins Outpost* vertical slice inside `gf_app::App`.
 pub struct VerticalSlicePlugin {
@@ -45,6 +44,7 @@ pub struct VerticalSlicePlugin {
     pub(crate) present: PresentPolicy,
     pub(crate) assets_pack: Option<PathBuf>,
     pub(crate) seed: u64,
+    pub(crate) graphics: GraphicsSettings,
 }
 
 /// ECS-stored deterministic simulation state and pending audio events.
@@ -119,18 +119,24 @@ fn step_slice_sim(
 
 impl VerticalSlicePlugin {
     /// Creates a new vertical slice plugin.
+    ///
+    /// `graphics` carries the settings the player owns — the merged
+    /// result of the engine defaults, the project file, the user's
+    /// config and the command line (docs/architecture.md 12.4).
     #[must_use]
     pub fn new(
         gpu_config: GpuConfig,
         present: PresentPolicy,
         assets_pack: Option<PathBuf>,
         seed: u64,
+        graphics: GraphicsSettings,
     ) -> Self {
         Self {
             gpu_config,
             present,
             assets_pack,
             seed,
+            graphics,
         }
     }
 
@@ -142,7 +148,12 @@ impl VerticalSlicePlugin {
         register_loaders(&mut server);
         app.set_assets(server);
 
-        let mut rt = SliceRuntime::new(self.gpu_config.clone(), self.present, self.seed);
+        let mut rt = SliceRuntime::new(
+            self.gpu_config.clone(),
+            self.present,
+            self.seed,
+            self.graphics.clone(),
+        );
         let initial_sim = rt.load_all(app);
         rt.spawn_render_world(app);
         app.insert_resource(Stored(SliceSimResource {
@@ -227,6 +238,12 @@ pub(crate) struct SliceRuntime {
     pub(crate) projection: Projection25,
     pub(crate) glyphize: GlyphizeSettings,
     pub(crate) graphics: GraphicsSettings,
+    /// Where each menu's cursor was last seen (ui.rs).
+    pub(crate) menu_cursors: crate::ui::MenuCursors,
+    /// The user's config directory access, for saving the settings.
+    native_fs: Option<gf_platform::fs::NativeFs>,
+    /// The UI atlases by their cell size; the text size picks one.
+    ui_atlas_by_size: Vec<(UVec2, AtlasAsset)>,
     pub(crate) view_mode: PipelineViewMode,
     pub(crate) render_world: Option<RenderWorld>,
     pub(crate) ui_state: UiState,
@@ -252,14 +269,21 @@ struct GpuState {
 }
 
 impl SliceRuntime {
-    fn new(gpu_config: GpuConfig, present: PresentPolicy, seed: u64) -> Self {
+    fn new(
+        gpu_config: GpuConfig,
+        present: PresentPolicy,
+        seed: u64,
+        graphics: GraphicsSettings,
+    ) -> Self {
         let mut audio_engine = AudioEngine::new();
         register_synth_audio(&mut audio_engine);
+        let ui_cell_px = graphics.ui_cell_px;
 
         Self {
             seed,
             audio_engine,
             dirs: UserDirs::new("glyphforge_vertical_slice"),
+            native_fs: Some(gf_platform::fs::NativeFs::new("glyphforge_vertical_slice")),
             gpu_config,
             present,
             gpu: None,
@@ -283,7 +307,9 @@ impl SliceRuntime {
             prompts: PromptTable::default_builtin(),
             projection: Projection25::default(),
             glyphize: GlyphizeSettings::default(),
-            graphics: GraphicsSettings::default(),
+            graphics,
+            menu_cursors: crate::ui::MenuCursors::default(),
+            ui_atlas_by_size: Vec::new(),
             view_mode: PipelineViewMode::FinalPicture,
             render_world: None,
             ui_state: UiState {
@@ -291,7 +317,7 @@ impl SliceRuntime {
                 ..UiState::default()
             },
             ui_buffer: None,
-            ui_cell_px: UI_CELL,
+            ui_cell_px,
             ui_origin_px: IVec2::ZERO,
             last_mode: SliceMode::Title,
             quit_requested: false,
@@ -314,6 +340,17 @@ impl SliceRuntime {
             let ui_h = assets.load::<AtlasAsset>(Path::new("fonts/bake/10x20/glyphs_regular.ron"));
             self.ui_atlas = assets.get(&ui_h).cloned();
             self.ui_atlas_handle = Some(ui_h);
+
+            // The UI atlases of every text size the settings screen can
+            // pick: the cell size a layer draws at must be the cell size
+            // the atlas was baked at (§8.7).
+            for size in [UVec2::new(10, 20), UVec2::new(12, 24), UVec2::new(20, 40)] {
+                let path = format!("fonts/bake/{}x{}/glyphs_regular.ron", size.x, size.y);
+                let handle = assets.load::<AtlasAsset>(Path::new(&path));
+                if let Some(atlas) = assets.get(&handle).cloned() {
+                    self.ui_atlas_by_size.push((size, atlas));
+                }
+            }
 
             // Bindings
             let bind_h = assets.load::<Bindings>(Path::new("bindings.ron"));
@@ -387,12 +424,16 @@ impl SliceRuntime {
             // Scene
             let scene_h = assets.load::<SceneFile>(Path::new("scenes/ruins_outpost.scene.ron"));
             scene = assets.get(&scene_h).cloned();
+
+            // The settings themselves arrive merged through the plugin
+            // (main.rs owns the precedence of docs/architecture.md 12.4:
+            // engine < project < user < command line).
         }
         if let Some(bindings) = loaded_bindings {
             app.set_input(actions_from_bindings(bindings));
         }
         let sim = SliceSim::new(self.seed, scene.as_ref());
-        self.ui_state.tree = build_ui_tree(&sim);
+        self.ui_state.tree = build_ui_tree(&sim, &self.graphics, &self.menu_cursors);
         self.last_mode = sim.mode;
         sim
     }
@@ -465,12 +506,17 @@ impl SliceRuntime {
     #[allow(clippy::too_many_lines)]
     fn on_pre_render(&mut self, app: &mut App) {
         let scale = app.window_state().scale_factor.max(1.0);
+
+        // The text size the player picked, at the DPI of the screen —
+        // but the atlas a layer draws with has to be the atlas baked at
+        // that very cell size (§8.7), so the effective size is the
+        // largest bake that covers the wish, and the cell follows it.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let ui_cell = UVec2::new(
-            (f64::from(UI_CELL.x) * scale).round() as u32,
-            (f64::from(UI_CELL.y) * scale).round() as u32,
-        )
-        .max(UI_CELL);
+        let wanted = UVec2::new(
+            (f64::from(self.graphics.ui_cell_px.x) * scale).round() as u32,
+            (f64::from(self.graphics.ui_cell_px.y) * scale).round() as u32,
+        );
+        let ui_cell = self.pick_ui_atlas(wanted);
         self.ui_cell_px = ui_cell;
 
         let ui_events = self
@@ -479,7 +525,7 @@ impl SliceRuntime {
             .handle_input(app.input(), &[], UVec2::ZERO, ui_cell);
 
         let mut audio_q = AudioEventQueue::new();
-        let (player_pos, tree_snapshot) = {
+        let (player_pos, tree_snapshot, fullscreen_request) = {
             let Some(mut sim_res) = app
                 .world_mut()
                 .get_resource_mut::<Stored<SliceSimResource>>()
@@ -487,63 +533,56 @@ impl SliceRuntime {
                 return;
             };
             let sim = &mut sim_res.0.sim;
+
+            // A rebuilt tree forgets its cursor; the game remembers
+            // where each menu's cursor went and builds the next tree
+            // with it (ui.rs).
+            let mut fullscreen_request = None;
             for ev in &ui_events {
-                if let UiEvent::MenuSelected { tag, index, .. } = ev {
-                    match (tag.as_deref(), *index) {
-                        (Some("title_menu"), 0) => sim.mode = SliceMode::Explore,
-                        (Some("title_menu"), 1) | (Some("pause_menu"), 3) => {
-                            self.quit_requested = true;
-                        }
-                        (Some("battle_menu"), 0) => {
-                            sim.apply_battle_action(BattleAction::Attack, &mut audio_q);
-                        }
-                        (Some("battle_menu"), 1) => {
-                            sim.apply_battle_action(BattleAction::RunicStrike, &mut audio_q);
-                        }
-                        (Some("battle_menu"), 2) => {
-                            sim.apply_battle_action(BattleAction::Potion, &mut audio_q);
-                        }
-                        (Some("battle_menu"), 3) => {
-                            sim.apply_battle_action(BattleAction::Guard, &mut audio_q);
-                        }
-                        (Some("battle_menu"), _) => {
-                            sim.apply_battle_action(BattleAction::Flee, &mut audio_q);
-                        }
-                        (Some("pause_menu"), 0) => sim.mode = sim.pre_pause_mode,
-                        (Some("pause_menu"), 1) => {
-                            if let Some(d) = &self.dirs
-                                && let Some(save_dir) = d.dir(UserDirKind::Saves)
-                                && let Ok(bytes) = sim.save_to_bytes()
-                            {
-                                let _ = std::fs::create_dir_all(&save_dir);
-                                let _ = std::fs::write(save_dir.join("quicksave.gfsav"), bytes);
-                            }
-                            sim.mode = sim.pre_pause_mode;
-                        }
-                        (Some("pause_menu"), 2) => {
-                            if let Some(d) = &self.dirs
-                                && let Some(save_dir) = d.dir(UserDirKind::Saves)
-                                && let Ok(bytes) = std::fs::read(save_dir.join("quicksave.gfsav"))
-                            {
-                                let _ = sim.load_from_bytes(&bytes);
-                            }
-                        }
-                        _ => {}
+                match ev {
+                    UiEvent::MenuMoved {
+                        tag: Some(tag),
+                        index,
+                        ..
+                    } => {
+                        crate::ui::remember_cursor(&mut self.menu_cursors, tag, *index);
                     }
+                    UiEvent::MenuSelected { tag, index, .. } => {
+                        let Some(tag) = tag.as_deref() else {
+                            continue;
+                        };
+                        crate::ui::remember_cursor(&mut self.menu_cursors, tag, *index);
+                        if let Some(request) = self.on_menu_selected(sim, tag, *index, &mut audio_q)
+                        {
+                            fullscreen_request = Some(request);
+                        }
+                    }
+                    _ => {}
                 }
             }
             if sim.mode != self.last_mode {
                 self.last_mode = sim.mode;
-                (sim.player_pos, Some(build_ui_tree(sim)))
+                (
+                    sim.player_pos,
+                    Some(build_ui_tree(sim, &self.graphics, &self.menu_cursors)),
+                    fullscreen_request,
+                )
             } else if matches!(
                 sim.mode,
                 SliceMode::Explore | SliceMode::Dialog | SliceMode::Battle
             ) {
-                (sim.player_pos, Some(build_ui_tree(sim)))
+                (
+                    sim.player_pos,
+                    Some(build_ui_tree(sim, &self.graphics, &self.menu_cursors)),
+                    fullscreen_request,
+                )
             } else {
-                (sim.player_pos, None)
+                (sim.player_pos, None, fullscreen_request)
             }
         };
+        if let Some(mode) = fullscreen_request {
+            app.request_fullscreen(mode);
+        }
         if let Some(tree) = tree_snapshot {
             self.ui_state.tree = tree;
         }
@@ -592,6 +631,151 @@ impl SliceRuntime {
         if self.quit_requested {
             app.fail_stage(FrameStage::PreRender, "quit requested");
         }
+    }
+
+    /// Acts on a menu confirmation. Returns the fullscreen mode to ask
+    /// the app for, if the change was one — the request has to be made
+    /// after the simulation resource is released.
+    fn on_menu_selected(
+        &mut self,
+        sim: &mut SliceSim,
+        tag: &str,
+        index: usize,
+        audio_q: &mut AudioEventQueue,
+    ) -> Option<gf_platform::config::FullscreenMode> {
+        let mut request = None;
+        match (tag, index) {
+            ("title_menu", 0) => sim.mode = SliceMode::Explore,
+            ("title_menu", 1) | ("pause_menu", 4) => {
+                self.quit_requested = true;
+            }
+            ("pause_menu", 0) => sim.mode = sim.pre_pause_mode,
+            ("pause_menu", 1) => sim.mode = SliceMode::Settings,
+            ("pause_menu", 2) => {
+                if let Some(d) = &self.dirs
+                    && let Some(save_dir) = d.dir(UserDirKind::Saves)
+                    && let Ok(bytes) = sim.save_to_bytes()
+                {
+                    let _ = std::fs::create_dir_all(&save_dir);
+                    let _ = std::fs::write(save_dir.join("quicksave.gfsav"), bytes);
+                }
+                sim.mode = sim.pre_pause_mode;
+            }
+            ("pause_menu", 3) => {
+                if let Some(d) = &self.dirs
+                    && let Some(save_dir) = d.dir(UserDirKind::Saves)
+                    && let Ok(bytes) = std::fs::read(save_dir.join("quicksave.gfsav"))
+                {
+                    let _ = sim.load_from_bytes(&bytes);
+                }
+            }
+            ("battle_menu", 0) => {
+                sim.apply_battle_action(BattleAction::Attack, audio_q);
+            }
+            ("battle_menu", 1) => {
+                sim.apply_battle_action(BattleAction::RunicStrike, audio_q);
+            }
+            ("battle_menu", 2) => {
+                sim.apply_battle_action(BattleAction::Potion, audio_q);
+            }
+            ("battle_menu", 3) => {
+                sim.apply_battle_action(BattleAction::Guard, audio_q);
+            }
+            ("battle_menu", _) => {
+                sim.apply_battle_action(BattleAction::Flee, audio_q);
+            }
+            ("settings_menu", _) => request = self.on_settings_selected(sim, index),
+            _ => {}
+        }
+        request
+    }
+
+    /// Acts on a settings row confirmation: cycle the value, apply the
+    /// side effect it needs, and save the settings to the user's config
+    /// (fail-soft: a write that fails is one warning).
+    fn on_settings_selected(
+        &mut self,
+        sim: &mut SliceSim,
+        index: usize,
+    ) -> Option<gf_platform::config::FullscreenMode> {
+        let row = *crate::settings::SETTINGS_ROWS.get(index)?;
+        if row == crate::settings::SettingsRow::Back {
+            sim.mode = SliceMode::Pause;
+            return None;
+        }
+        let change = crate::settings::cycle_settings_row(&mut self.graphics, row);
+        let request = match change {
+            // Both are read again every frame: the intensities directly,
+            // and the atlas of a new text size at the next PreRender,
+            // where the DPI is known.
+            crate::settings::SettingsChange::None | crate::settings::SettingsChange::TextSize => {
+                None
+            }
+            // The present mode lives in the surface; a new one is made
+            // with it, and the uploads are made again with the pipeline.
+            crate::settings::SettingsChange::Vsync => {
+                self.gpu = None;
+                self.world_atlas_dirty = self.world_atlas.is_some();
+                self.materials_dirty = !self.materials.is_empty();
+                self.sheets_dirty = true;
+                None
+            }
+            crate::settings::SettingsChange::Fullscreen => {
+                // The window takes the request at the top of the next
+                // frame, where it lives.
+                Some(match self.graphics.fullscreen {
+                    gf_world::settings::FullscreenMode::Windowed => {
+                        gf_platform::config::FullscreenMode::Windowed
+                    }
+                    gf_world::settings::FullscreenMode::Borderless => {
+                        gf_platform::config::FullscreenMode::Borderless
+                    }
+                    gf_world::settings::FullscreenMode::Exclusive => {
+                        gf_platform::config::FullscreenMode::Exclusive
+                    }
+                    _ => gf_platform::config::FullscreenMode::Borderless,
+                })
+            }
+        };
+        if let Some(fs) = &self.native_fs
+            && let Err(error) = gf_app::save_user_settings(fs, &self.graphics)
+        {
+            tracing::warn!(%error, "the settings could not be saved");
+        }
+        request
+    }
+
+    /// Picks the UI atlas of the wanted cell size, and makes the layer
+    /// draw at the atlas's own size: the cells of a layer and the cells
+    /// of its atlas have to agree (§8.7). Returns the cell size used.
+    fn pick_ui_atlas(&mut self, wanted: UVec2) -> UVec2 {
+        // The smallest bake that covers the wish, or the largest bake
+        // there is when the wish is beyond them all.
+        let chosen = self
+            .ui_atlas_by_size
+            .iter()
+            .filter(|(size, _)| size.x >= wanted.x && size.y >= wanted.y)
+            .map(|(size, _)| *size)
+            .min_by_key(|size| size.x * size.y)
+            .or_else(|| {
+                self.ui_atlas_by_size
+                    .iter()
+                    .map(|(size, _)| *size)
+                    .max_by_key(|size| size.x * size.y)
+            });
+        let Some(chosen) = chosen else {
+            return wanted;
+        };
+        if self.ui_cell_px != chosen
+            && let Some((_, atlas)) = self
+                .ui_atlas_by_size
+                .iter()
+                .find(|(size, _)| *size == chosen)
+        {
+            self.ui_atlas = Some(atlas.clone());
+            tracing::info!(?chosen, "ui text size changed");
+        }
+        chosen
     }
 
     #[allow(clippy::cast_possible_truncation)]

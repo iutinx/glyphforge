@@ -13,9 +13,12 @@ use gf_gpu::PresentPolicy;
 use gf_gpu::config::GpuConfig;
 use gf_platform::config::{PlatformConfig, USAGE};
 use gf_platform::error::PlatformError;
+use gf_render::present_policy_for;
 use gf_sim::input::ActionFrame;
 use gf_sim::replay::Replay;
+use gf_world::GraphicsSettings;
 use gf_world::scene::{SceneFile, SceneLoader};
+use gf_world::settings::GraphicsSettingsLoader;
 use vertical_slice::plugin::gpu_backend_from_platform;
 use vertical_slice::{
     BattleAction, SliceMode, SliceSim, VerticalSlicePlugin, sim::actions,
@@ -65,6 +68,33 @@ fn run_inner(
         .and_then(|pos| args.get(pos + 1))
         .map(PathBuf::from);
     let no_vsync = args.iter().any(|a| a == "--no-vsync");
+    let gfx_settings = args
+        .iter()
+        .position(|a| a == "--gfx-settings")
+        .and_then(|pos| args.get(pos + 1))
+        .map(PathBuf::from);
+
+    // The crash hook of §12.3 goes in before anything can panic; the
+    // crash log lands in the user's Logs directory.
+    #[cfg(feature = "editor")]
+    let crash_buffer = log_buffer.clone();
+    #[cfg(not(feature = "editor"))]
+    let crash_buffer: Option<gf_core::logging::LogBuffer> = None;
+    let dirs = gf_platform::dirs::UserDirs::new("glyphforge_vertical_slice");
+    let logs_dir = dirs
+        .as_ref()
+        .and_then(|d| d.dir(gf_platform::fs::UserDirKind::Logs));
+    gf_app::install_crash_hook(crash_buffer, logs_dir);
+
+    #[cfg(debug_assertions)]
+    assert!(
+        !args.iter().any(|a| a == "--crash-test"),
+        "the deliberate panic of --crash-test"
+    );
+    #[cfg(not(debug_assertions))]
+    if args.iter().any(|a| a == "--crash-test") {
+        eprintln!("--crash-test is a debug build flag; ignored");
+    }
 
     if args.iter().any(|a| a == "--headless-smoke") {
         return run_headless_smoke(assets_pack.as_deref());
@@ -88,6 +118,8 @@ fn run_inner(
     };
     cfg.title = "Glyphforge — Ruins Outpost".to_string();
 
+    let graphics = merged_settings(gfx_settings.as_deref(), assets_pack.as_deref())?;
+
     let gpu_config = GpuConfig {
         backend: gpu_backend_from_platform(cfg.backend),
         adapter_filter: cfg.adapter.clone(),
@@ -97,11 +129,17 @@ fn run_inner(
     let present = if no_vsync {
         PresentPolicy::Immediate
     } else {
-        PresentPolicy::default()
+        present_policy_for(graphics.vsync)
     };
 
     let mut app = App::new();
-    let plugin = VerticalSlicePlugin::new(gpu_config.clone(), present, assets_pack, 2026_1213);
+    let plugin = VerticalSlicePlugin::new(
+        gpu_config.clone(),
+        present,
+        assets_pack,
+        2026_1213,
+        graphics,
+    );
 
     #[cfg(feature = "editor")]
     {
@@ -134,10 +172,10 @@ fn strip_slice_flags(args: &[String]) -> Vec<String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--assets-pack" => {
+            "--assets-pack" | "--gfx-settings" => {
                 i += 2;
             }
-            "--no-vsync" => {
+            "--no-vsync" | "--crash-test" => {
                 i += 1;
             }
             other => {
@@ -147,6 +185,48 @@ fn strip_slice_flags(args: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// Where a `--gfx-settings` file may live, when the path is bare.
+fn default_settings_roots() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("games/vertical_slice/assets"),
+        PathBuf::from("assets"),
+    ]
+}
+
+/// The settings, in the precedence of docs/architecture.md 12.4: engine
+/// defaults, then the project's own file, then the user's config, then
+/// the command line. The last layer that exists wins.
+fn merged_settings(
+    gfx_settings: Option<&Path>,
+    assets_pack: Option<&Path>,
+) -> Result<GraphicsSettings> {
+    if let Some(path) = gfx_settings {
+        return gf_app::read_settings_file(path, default_settings_roots())
+            .map_err(|error| anyhow::anyhow!("--gfx-settings {}: {error}", path.display()));
+    }
+    let fs = gf_platform::fs::NativeFs::new("glyphforge_vertical_slice");
+    if let Some(from_user) = gf_app::read_user_settings(&fs) {
+        return Ok(from_user);
+    }
+    Ok(project_settings(assets_pack).unwrap_or_default())
+}
+
+/// The project's own settings file, when the project ships one.
+#[allow(dead_code)]
+fn project_settings(assets_pack: Option<&Path>) -> Option<GraphicsSettings> {
+    let dev_roots = vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+        PathBuf::from("games/vertical_slice/assets"),
+        PathBuf::from("assets"),
+    ];
+    let candidates = AssetServer::default_archive_candidates(assets_pack);
+    let mut server = AssetServer::from_bundle_or_dirs(&candidates, &dev_roots);
+    server.add_loader(Box::new(GraphicsSettingsLoader));
+    let handle = server.load::<GraphicsSettings>(Path::new("settings.gfx.ron"));
+    server.get(&handle).cloned()
 }
 
 fn load_scene_from_server(assets_pack: Option<&Path>) -> Option<SceneFile> {
@@ -162,7 +242,7 @@ fn load_scene_from_server(assets_pack: Option<&Path>) -> Option<SceneFile> {
 }
 
 fn run_headless_smoke(assets_pack: Option<&Path>) -> Result<()> {
-    verify_all_screens_readability().map_err(|e| anyhow::anyhow!(e))?;
+    verify_all_screens_readability(&GraphicsSettings::default()).map_err(|e| anyhow::anyhow!(e))?;
 
     let scene = load_scene_from_server(assets_pack);
     anyhow::ensure!(
