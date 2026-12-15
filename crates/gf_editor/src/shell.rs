@@ -35,6 +35,7 @@ use crate::command::{
 };
 use crate::console::{ConsoleActions, ConsolePanel};
 use crate::error::EditorError;
+use crate::panels::assets::AssetsBrowserPanel;
 use crate::panels::cell_inspector::cell_inspector_ui;
 use crate::panels::glyph_picker::GlyphPickerPanel;
 use crate::panels::hierarchy::{HierarchyAction, HierarchyPanel};
@@ -88,6 +89,8 @@ pub struct EditorState {
     pub replay_panel: ReplayPanel,
     /// The project file, and the build of the project.
     pub project_panel: ProjectPanel,
+    /// The files of the project, and the import of new ones.
+    pub assets_panel: AssetsBrowserPanel,
     /// The directory of the project, which the panel builds.
     pub project_dir: PathBuf,
     /// Currently selected simulation entity ID in Hierarchy / Inspector.
@@ -129,6 +132,7 @@ impl EditorState {
             readability: ReadabilityPanel::default(),
             replay_panel: ReplayPanel::default(),
             project_panel: ProjectPanel::default(),
+            assets_panel: AssetsBrowserPanel::default(),
             project_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             selected_entity: None,
             sim_paused: true,
@@ -619,6 +623,17 @@ impl TabViewer for EditorTabViewer<'_> {
             }
             PanelTab::Replay => {
                 self.state.replay_panel.ui(ui);
+            }
+            PanelTab::Assets => {
+                // A file dropped on the window is a file of the project
+                // (docs/architecture.md 13.5): the import is the panel's.
+                let dropped: Vec<PathBuf> = ui
+                    .ctx()
+                    .input(|input| input.raw.dropped_files.clone())
+                    .into_iter()
+                    .map(|file| file.path().to_path_buf())
+                    .collect();
+                self.state.assets_panel.ui(ui, &dropped);
             }
             PanelTab::Project => {
                 let directory = self.state.project_dir.clone();

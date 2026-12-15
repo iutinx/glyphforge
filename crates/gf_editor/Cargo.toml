@@ -26,6 +26,9 @@ gf_render.workspace = true
 gf_sim.workspace = true
 gf_ui.workspace = true
 gf_world.workspace = true
+# The picture of an imported sprite: its size is what a sheet descriptor
+# says.
+png.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true

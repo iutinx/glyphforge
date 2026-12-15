@@ -1625,6 +1625,7 @@ dependencies = [
  "gf_sim",
  "gf_ui",
  "gf_world",
+ "png",
  "ron",
  "serde",
  "thiserror 2.0.21",

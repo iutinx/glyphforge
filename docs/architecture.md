@@ -1301,11 +1301,13 @@ Default recommendation: start with `bevy_reflect` and wrap it behind `gf_world::
 | **E3 Authoring** | Select/move entities in scene view, tile painting, light placement, create/delete entities, prefab instantiate, scene save | Build the vertical-slice scenes in-editor |
 | **E4 Full** | Play-in-editor, replay panel, asset browser import flow, prefab editing, project settings, build/package buttons | Day-to-day production use |
 
-Status: **E1 and E2 are done** (M7, branch `m7-editor`), **E3 is done and
-play-in-editor with the replay panel is in** (M9, branch `m9-authoring`) —
-so E4 keeps only the asset browser import flow, prefab editing, project
-settings and the build/package buttons. The remaining E4 items are parked
-in `docs/next-steps.md` §3.
+Status: **E1 and E2 are done** (M7), **E3 is done and play-in-editor with
+the replay panel is in** (M9). **E4 is nearly done** (M11): the project
+settings panel reads and writes `project.ron` and builds the assets and the
+bundle, and the asset browser lists the files of the project with their ids
+and imports a dropped file (a picture gets a sheet descriptor beside it).
+**What E4 still keeps:** prefab editing — a prefab read into the world,
+edited with the same inspector, and written back.
 
 **Target for the first game: E2, with E3 only as far as tile painting and entity placement require.**
 

@@ -40,6 +40,8 @@ pub enum PanelTab {
     Replay,
     /// The project file, and the build of the project.
     Project,
+    /// The files of the project, and the import of new ones.
+    Assets,
 }
 
 impl PanelTab {
@@ -59,6 +61,7 @@ impl PanelTab {
             Self::Readability => "Readability",
             Self::Replay => "Replay",
             Self::Project => "Project",
+            Self::Assets => "Assets",
         }
     }
 }
@@ -124,6 +127,7 @@ pub fn default_dock_state() -> DockState<PanelTab> {
             PanelTab::Readability,
             PanelTab::Replay,
             PanelTab::Project,
+            PanelTab::Assets,
         ],
     );
     state
