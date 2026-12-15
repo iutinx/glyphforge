@@ -40,7 +40,8 @@ On `main`, with **605 passing tests**.
 | **M7** editor E1 + E2 | done (`S5 + M7a–M7i`) | `main` (`m7-editor`) |
 | **M8** vertical slice & packaging | done (`Pre-M8 + S7 + M8.0–M8.5`) | `main` (`m8-vertical-slice`) |
 | **M9** editor E3 + play-in-editor | done (`M9a–M9d`) | `main` (`m9-authoring`) |
-| **M10** ship-the-slice polish | **next** | `m10-polish` (to be cut) |
+| **M10** ship-the-slice polish | done | `main` (`m10-polish`) |
+| **M11** the content model, the last editor stage, and the promises | **in progress** | `m11` (to be cut) |
 
 What the tree provides:
 
@@ -118,18 +119,44 @@ Notes:
 
 ---
 
+## 2.1 Milestone 11: the content model, and the last of the editor
+
+The milestone the plan of the session before this one asked for: everything
+the engine had promised and not built. The slices landed, in this order:
+
+| Slice | What landed | Test count |
+|---|---|---|
+| **M11.1** asset identity | `AssetId` is the UUIDv5 of the canonical path of the file, so the same file has the same id in two runs, in the pack and on every machine; a data file names its asset by the **path** or by the id, and both read as the same asset; the archive's index is the id of the path; the name-patching of the slice's scene is gone; `gf_cli id <path>` prints the id | 640 |
+| **M11.0** the project model | `gf_assets::project::ProjectFile` (`project.ron`), read through the versioned reader, written by `gf_cli new <name>`, which scaffolds a project: the manifest, a starter scene with a tileset, the font bake and the materials of the engine, and a game crate that loads the scene and draws it; `gf_assetc validate` reads it and checks the startup scene | 646 |
+| **M11.2** painted layers | the third layer type of [[architecture]] §7.3: `TextureSetFile` (albedo, normal, depth, material, emissive, shadow) and its loader; `PaintedLayer`; the scene format v2 with a v1→v2 migration; the extract; the scene pass writes every pixel of the picture into the G-buffer (the colour, the normal, the depth — the plane of the layer plus what the map says — the material and the glow), one draw call, the painter's order shared with the tiles and the sprites | 656 |
+| **M11.3** the art pipeline | `gf_assetc derive-maps` (the normal and the depth of a set from a height map, a pure function of the map), `tools/blender/export_painted_layer.py` (the five passes of a rendered scene as a set), `tools/blender/make_demo_painted_layer.py` (the demo set of the sandbox, which is a wall of rock with moss at its foot), `docs/formats/texture_set.md` | 663 |
+| **M11.4** shadows | baked shadows in the painted layers: the shadow map of a set is a sixth target of the G-buffer, and the lighting pass multiplies the light of a pixel by it; a tile says nothing about its shadow, and the target is one for it | 664 |
+| **M11.5 + M11.8** the project panel | the editor reads, edits and writes `project.ron`, says when the project was made with another engine, and builds the assets (`gf_assetc build`) and the bundle (`gf_cli package`) with the commands the CI runs | 667 |
+| **M11.6** the assets browser | the files of `assets/` with the id of each (the id of its path), a filter, and the import of a dropped file: a picture is copied into `assets/imported/` and gets a sheet descriptor beside it | 671 |
+| **M11.7** prefab editing | a `*.prefab.ron` is read, placed in the scene as an undoable command, and the selected entity is written back as a prefab — the last item of the editor's stage E4 | 674 |
+| **M11.10** rebinding | `gf_input::rebind::RebindSession` (the next key or button becomes the binding, escape cancels), the file of the user beside the file of its settings, `merged(project, user)`, the raw event on the app, and a Controls row in the settings screen of the slice | 681 |
+
+**What M11 still keeps: §8.5, the procedural scene materials** (the hook a
+plugin registers a snippet with, for animated water and fire). It is the one
+slice the milestone did not land: it is a change to the composition of the
+scene shader, and the design is written in [[architecture]] §8.5, where the
+status says what it takes. Everything else of the plan is built.
+
 ## 3. Parked (do not start without the author's go)
 
-- **M11 — painted layers.** The deferred third layer type ([[architecture]]
-  §7.3, the reference "waterfall" look): texture-set asset (albedo/normal/
-  depth/material_id/emissive), per-pixel depth into the scene pass, and the
-  Blender pass export script (§11.8, open question O7), with goldens and
-  parity tests.
-- **E4 editor leftovers.** Asset browser import flow, prefab editing, a
-  project settings panel, build/package buttons (§13.9). PIE and the replay
-  panel are already in (M9).
-- **Lighting v2 / shadows** (§7.4 deferred: height-field shadow marching or
-  baked), and the networking study (`gf_net` stays reserved).
+- **M12 — the procedural scene materials** ([[architecture]] §8.5): the
+  hook a plugin registers an animated material with. The design and the
+  fail-soft path are written where the status says so; it is the one slice
+  of M11 that did not land.
+- **M12 — the height-field shadows of the tile layers** (§7.4): the baked
+  shadow of the painted layers is in; the marching of the height field of
+  the tiles needs the height field in the lighting pass.
+- **The `.meta` sidecar of an asset** (§11.1): the id of a file is the id of
+  its path, so a rename breaks the references to it. A sidecar that
+  outlives a rename is the missing piece, and the asset browser is where a
+  rename would be caught.
+- **The networking study** (`gf_net` stays reserved), and Steam (O10,
+  deferred).
 
 ---
 

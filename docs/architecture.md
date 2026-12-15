@@ -745,6 +745,17 @@ app.register_scene_material(SceneMaterial {
 
 Materials write into the same G-buffer outputs (albedo, normal, emissive, material ID). This is how animated water, foliage sway and fire work without CPU per-pixel code.
 
+**Status: not built (M11 deferred it).** The scene pass has no hook for a
+registered snippet yet: the fragment stage writes the G-buffer from the
+maps of a surface and nothing else. What it takes, when it is built: a
+`SceneMaterials` registry in `gf_render` (the id, the snippet, the params),
+the scene shader composed from the registered snippets at pipeline-build
+time (the snippet defines `fn shade_<id>(surface: SceneSurface) ->
+SceneSurface`, and a generated switch dispatches on the material id), a
+uniform buffer of the params of the materials, and the fail-soft path: a
+snippet that does not validate keeps the pipeline without the materials,
+with one warning. The composition has to be part of the pipeline cache key.
+
 ### 8.6 Layers and presentation
 
 Each render layer is an independent grid:
@@ -1539,11 +1550,15 @@ Estimates assume a single developer working part-time with Claude Code assistanc
 ### Milestone 9+: Authoring (E3), polish, optional Steam, networking study
 - Decide next scope based on slice learnings.
 
-> **Status:** E3 authoring and play-in-editor are done (M9, `m9-authoring`).
-> The next scope is decided: **M10 — ship-the-slice polish** (user config +
-> in-game accessibility settings, crash handling, real signing/packaging,
-> optional perf harness), planned slice by slice in `docs/next-steps.md`.
-> Painted layers (the deferred §7.3 layer type) are parked as M11.
+> **Status:** E3 authoring and play-in-editor are done (M9), the
+> ship-the-slice polish is done (M10), and **M11 is built**: the third layer
+> type of the content model (§7.3, the painted layers with their maps, the
+> art pipeline of §11.8 and the baked shadows of §7.4), the id of an asset
+> as the id of its path (§11.1), the project file and `gf_cli new` (§13.10),
+> the last of the editor (§13.9, the stage E4) and the rebinding of §12.1.
+> **What M11 did not land is §8.5**, the procedural scene materials, whose
+> status says what it takes; it is the first thing of M12, with the
+> height-field shadows of the tile layers (§7.4).
 
 ### Dependency graph of milestones
 

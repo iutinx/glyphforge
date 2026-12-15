@@ -77,6 +77,38 @@ fields so a foreign file is refused with "not of this kind". The slice
 loads its scene and strings through the full registry now, and a new
 acceptance test pins it. **623 tests pass.**
 
+Updated a tenth time, the same day, and then again: milestone 11 is built
+(the branch `m11`, nine slices of it). The plan of the session before was
+"everything the engine promised and has not built", and this is what of it
+is in the tree now:
+
+- **the third layer type** (§7.3): a painted layer is a picture standing in
+  the world whose every pixel says what it is — the colour, the way it
+  faces, how deep it is, which material it is, how much of it glows and how
+  much of the light reaches it. The maps are a texture set, the set is made
+  by `gf_assetc derive-maps` from a height map or by the Blender exporter,
+  and the sandbox shows one: a wall of rock with moss at its foot. The
+  baked shadow of the picture is in the lighting now.
+- **the id of an asset is the id of its path** (§11.1): the same file has
+  the same id in two runs, in the pack and on every machine, and a data
+  file names its asset by the path or by the id. The slice's scene names
+  its tileset and its sheets by path, and the name-patching that was in the
+  game is gone.
+- **the project file** (§13.10) and `gf_cli new`: a project is a manifest
+  and a scaffold, and the editor reads it, writes it and builds it.
+- **the editor's stage E4 is done**: the project panel (with the build and
+  the package), the assets browser (with the import of a dropped file), and
+  the prefab panel (place a prefab, write the selection as one).
+- **rebinding** (§12.1): the next key or button of the player becomes the
+  binding of an action, and is written to the file of the user.
+
+**What is not in it: §8.5, the procedural scene materials** — the hook a
+plugin registers an animated material with. The design is written where the
+status says so; it is the one slice of the plan that did not land, and it
+is the first thing of M12.
+
+**681 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
