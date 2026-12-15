@@ -42,6 +42,8 @@ pub enum PanelTab {
     Project,
     /// The files of the project, and the import of new ones.
     Assets,
+    /// The prefabs of the project.
+    Prefabs,
 }
 
 impl PanelTab {
@@ -62,6 +64,7 @@ impl PanelTab {
             Self::Replay => "Replay",
             Self::Project => "Project",
             Self::Assets => "Assets",
+            Self::Prefabs => "Prefabs",
         }
     }
 }
@@ -128,6 +131,7 @@ pub fn default_dock_state() -> DockState<PanelTab> {
             PanelTab::Replay,
             PanelTab::Project,
             PanelTab::Assets,
+            PanelTab::Prefabs,
         ],
     );
     state

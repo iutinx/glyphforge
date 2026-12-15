@@ -1306,8 +1306,9 @@ the replay panel is in** (M9). **E4 is nearly done** (M11): the project
 settings panel reads and writes `project.ron` and builds the assets and the
 bundle, and the asset browser lists the files of the project with their ids
 and imports a dropped file (a picture gets a sheet descriptor beside it).
-**What E4 still keeps:** prefab editing — a prefab read into the world,
-edited with the same inspector, and written back.
+**E4 is done:** the prefab panel reads a `*.prefab.ron`, places it in the
+scene as an undoable command, and writes the selected entity back as a
+prefab.
 
 **Target for the first game: E2, with E3 only as far as tile painting and entity placement require.**
 

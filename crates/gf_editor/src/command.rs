@@ -500,6 +500,53 @@ pub fn capture_entity_blueprint(world: &World, entity: Entity, sim_id: SimId) ->
     }
 }
 
+/// Places the root of a prefab in the world (undoable).
+///
+/// The prefab is a file of the project (`*.prefab.ron`): a root entity and
+/// what it carries. Placing it is the first half of authoring with prefabs;
+/// the other half is writing a prefab from what is in the world, which the
+/// prefab panel does.
+pub struct InstantiatePrefabCmd {
+    /// Human-readable command label.
+    pub cmd_label: String,
+    /// The prefab to place.
+    pub prefab: gf_world::scene::PrefabFile,
+    /// Where it is placed, added to the transform of the root.
+    pub offset: gf_core::fixed::Vec2Fx,
+    /// The identity of what was placed, for the undo.
+    pub placed: Option<SimId>,
+}
+
+impl EditorCommand for InstantiatePrefabCmd {
+    fn label(&self) -> &str {
+        &self.cmd_label
+    }
+
+    fn apply(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let mut alloc = SimIdAllocator::new();
+        let entity =
+            gf_world::scene::spawn_prefab(ctx.world, &self.prefab, &mut alloc, self.offset);
+        self.placed = ctx.world.get::<Identity>(entity).map(|id| id.0);
+        Ok(())
+    }
+
+    fn revert(&mut self, ctx: &mut EditorCommandCtx<'_>) -> Result<(), EditorError> {
+        let Some(id) = self.placed else {
+            return Err(EditorError::Command(
+                "InstantiatePrefabCmd placed nothing".to_owned(),
+            ));
+        };
+        let entity = find_entity_by_sim_id(ctx.world, id)
+            .ok_or_else(|| EditorError::Command(format!("entity {id:?} not found")))?;
+        ctx.world.despawn(entity);
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Spawns a new entity from `blueprint` with a fixed [`SimId`] (undoable).
 pub struct CreateEntityCmd {
     /// Human-readable command label.

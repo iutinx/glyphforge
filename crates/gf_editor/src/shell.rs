@@ -30,8 +30,9 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
 use crate::command::{
-    CommandStack, CreateEntityCmd, DeleteEntityCmd, EditorCommandCtx, MoveEntityCmd, PaintTilesCmd,
-    allocate_next_sim_id, capture_entity_blueprint, find_entity_by_sim_id,
+    CommandStack, CreateEntityCmd, DeleteEntityCmd, EditorCommandCtx, InstantiatePrefabCmd,
+    MoveEntityCmd, PaintTilesCmd, allocate_next_sim_id, capture_entity_blueprint,
+    find_entity_by_sim_id,
 };
 use crate::console::{ConsoleActions, ConsolePanel};
 use crate::error::EditorError;
@@ -41,6 +42,7 @@ use crate::panels::glyph_picker::GlyphPickerPanel;
 use crate::panels::hierarchy::{HierarchyAction, HierarchyPanel};
 use crate::panels::inspector::inspector_ui;
 use crate::panels::material_editor::MaterialEditorPanel;
+use crate::panels::prefab::{PrefabAction, PrefabPanel};
 use crate::panels::project::ProjectPanel;
 use crate::panels::readability::ReadabilityPanel;
 use crate::panels::replay::ReplayPanel;
@@ -91,6 +93,8 @@ pub struct EditorState {
     pub project_panel: ProjectPanel,
     /// The files of the project, and the import of new ones.
     pub assets_panel: AssetsBrowserPanel,
+    /// The prefabs of the project.
+    pub prefab_panel: PrefabPanel,
     /// The directory of the project, which the panel builds.
     pub project_dir: PathBuf,
     /// Currently selected simulation entity ID in Hierarchy / Inspector.
@@ -133,6 +137,7 @@ impl EditorState {
             replay_panel: ReplayPanel::default(),
             project_panel: ProjectPanel::default(),
             assets_panel: AssetsBrowserPanel::default(),
+            prefab_panel: PrefabPanel::default(),
             project_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             selected_entity: None,
             sim_paused: true,
@@ -634,6 +639,35 @@ impl TabViewer for EditorTabViewer<'_> {
                     .map(|file| file.path().to_path_buf())
                     .collect();
                 self.state.assets_panel.ui(ui, &dropped);
+            }
+            PanelTab::Prefabs => {
+                let selected = self.state.selected_entity;
+                if let Some(action) = self
+                    .state
+                    .prefab_panel
+                    .ui(ui, self.app.world_mut(), selected)
+                    && let PrefabAction::Place { prefab, offset } = action
+                {
+                    let mut materials = copy_materials_map(self.host);
+                    let mut glyphize = *self.host.glyphize_settings();
+                    let mut graphics = self.host.graphics_settings().clone();
+                    let mut ctx = EditorCommandCtx {
+                        world: self.app.world_mut(),
+                        glyphize_settings: &mut glyphize,
+                        graphics_settings: &mut graphics,
+                        materials: &mut materials,
+                        dirty_materials: &mut self.state.dirty_materials,
+                    };
+                    let _ = self.state.commands.execute(
+                        Box::new(InstantiatePrefabCmd {
+                            cmd_label: format!("Place {}", prefab.name),
+                            prefab,
+                            offset: gf_core::fixed::Vec2Fx::new(offset.0, offset.1),
+                            placed: None,
+                        }),
+                        &mut ctx,
+                    );
+                }
             }
             PanelTab::Project => {
                 let directory = self.state.project_dir.clone();

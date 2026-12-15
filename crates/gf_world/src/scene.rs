@@ -198,6 +198,17 @@ impl Versioned for PrefabFile {
     const VERSION: u32 = PREFAB_FILE_VERSION;
 }
 
+/// Reads a prefab file (`*.prefab.ron`).
+///
+/// # Errors
+///
+/// Returns an error when the file is not a prefab, when its version is one
+/// the engine does not know, or when it has fields the engine does not know
+/// and `strict` is set.
+pub fn read_prefab(bytes: &[u8], path: &Path, strict: bool) -> Result<PrefabFile, AssetError> {
+    read_versioned(bytes, path, PREFAB_MIGRATIONS, strict, &["root"])
+}
+
 /// Spawns every entity in `scene` into `world` deterministically.
 pub fn spawn_scene(
     world: &mut World,

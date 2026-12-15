@@ -6,6 +6,7 @@ pub mod glyph_picker;
 pub mod hierarchy;
 pub mod inspector;
 pub mod material_editor;
+pub mod prefab;
 pub mod project;
 pub mod readability;
 pub mod replay;
