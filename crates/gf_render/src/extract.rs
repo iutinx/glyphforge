@@ -170,9 +170,6 @@ pub struct ExtractedPaintedLayer {
     pub texture_set: AssetId,
     /// How wide and how tall it is in the world, in sub-units.
     pub size: Vec2Fx,
-    /// How much a unit of the depth map moves the depth of a pixel, in
-    /// sub-units.
-    pub depth_scale: i32,
 }
 
 /// A light, as the renderer lights with it.
@@ -396,7 +393,6 @@ fn the_painted_layers(
             depth,
             texture_set: layer.texture_set,
             size: layer.size,
-            depth_scale: layer.depth_scale,
         });
     }
     layers

@@ -24,7 +24,9 @@ use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::glam::UVec2;
 use gf_core::ids::AssetId;
 use gf_world::camera::Camera25;
-use gf_world::components::{Light25, LightKind, Sprite, TileLayer, Transform25};
+use std::path::Path;
+
+use gf_world::components::{Light25, LightKind, PaintedLayer, Sprite, TileLayer, Transform25};
 
 use crate::plugin::repository_root;
 
@@ -114,6 +116,29 @@ const WANDERER_AT: (i32, i32) = (3, 6);
 
 /// How big the wanderer is, in sub-units: a unit wide and two tall.
 const WANDERER_SIZE: (i32, i32) = (SUB, 2 * SUB);
+
+/// The path of the texture set of the painted layer of the demo.
+#[must_use]
+pub fn painted_path() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/painted/cliff.texture.ron")
+}
+
+/// Spawns the painted layer of the demo: a wall of rock behind the world.
+///
+/// The layer names its texture set by the path of the file, and the id of
+/// a path is the same on every machine and in every build
+/// (docs/architecture.md 11.1), so the scene needs no patching.
+pub fn spawn_painted_layer(app: &mut App) {
+    app.spawn((
+        Transform25::at(Vec2Fx::new(0, 14 * SUB)),
+        PaintedLayer {
+            texture_set: AssetId::from_path("painted/cliff.texture.ron"),
+            // Sixteen units wide and six tall: a wall behind the map.
+            // How deep it is is said by the maps of its set.
+            size: Vec2Fx::new(16 * SUB, 6 * SUB),
+        },
+    ));
+}
 
 /// Spawns the wanderer: a sprite that names the sheet, standing on the
 /// grass beside the road.

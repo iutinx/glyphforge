@@ -88,26 +88,17 @@ pub struct PaintedLayer {
     /// The asset of the texture set: the maps of the picture.
     pub texture_set: AssetId,
     /// How wide and how tall it is in the world, in sub-units.
-    pub size: Vec2Fx,
-    /// How much a unit of the depth map moves the depth of a pixel, in
-    /// sub-units. The depth map is one byte per pixel, and a pixel of it
-    /// is this much deeper than the plane of the layer: a waterfall that
-    /// bulges towards the camera, a wall that leans.
     ///
-    /// Zero (the default) is a flat picture.
-    #[serde(default)]
-    pub depth_scale: i32,
+    /// How deep the picture is does not live here: it is a property of the
+    /// maps of the texture set, and the set says it.
+    pub size: Vec2Fx,
 }
 
 impl PaintedLayer {
-    /// A painted layer of the given texture set, flat.
+    /// A painted layer of the given texture set.
     #[must_use]
     pub fn new(texture_set: AssetId, size: Vec2Fx) -> Self {
-        Self {
-            texture_set,
-            size,
-            depth_scale: 0,
-        }
+        Self { texture_set, size }
     }
 }
 

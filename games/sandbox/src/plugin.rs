@@ -47,8 +47,8 @@ use gf_render::{
     Layer, LayerUniforms, LightingPass, LitTarget, MaterialRegistry, MaterialTable, ParticleSystem,
     PostFinalParams, PostFinalPass, PostFinalRecordCtx, PresentPass, RenderError, RenderWorld,
     SceneFrame, ScenePass, ScreenShake, SheetAsset, SheetLoader, SheetTexture, Sheets,
-    TextureSetTexture, TextureSets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass,
-    WORLD_HDR_FORMAT, WorldCellBuffers, WorldColorTarget, build_scene,
+    TextureSetLoader, TextureSetTexture, TextureSets, TilesetAsset, TilesetLoader, Tilesets,
+    ViewMode, ViewPass, WORLD_HDR_FORMAT, WorldCellBuffers, WorldColorTarget, build_scene,
 };
 use gf_world::GraphicsSettings;
 use gf_world::components::{Light25, LightKind, Sprite, TickInput, Transform25};
@@ -291,6 +291,7 @@ impl SandboxPlugin {
         app.assets_mut().add_loader(Box::new(BindingsLoader));
         app.assets_mut().add_loader(Box::new(TilesetLoader));
         app.assets_mut().add_loader(Box::new(SheetLoader));
+        app.assets_mut().add_loader(Box::new(TextureSetLoader));
         app.assets_mut().add_loader(Box::new(GlyphMaterialLoader));
         app.assets_mut().add_loader(Box::new(gf_ui::ThemeLoader));
         app.assets_mut()
@@ -318,6 +319,11 @@ impl SandboxPlugin {
             // The wanderer stands on the grass, and he walks.
             scene::spawn_wanderer(app, sheet);
         }
+        // The painted layer of the demo: a wall of rock behind the world,
+        // whose colour, normal, depth and material come from the maps of
+        // its texture set (docs/architecture.md 7.3).
+        load_texture_sets(app, &mut state.borrow_mut());
+        scene::spawn_painted_layer(app);
 
         // The simulation: a counter of the ticks, which the reading of
         // the frame shows, so that the window proves the simulation
@@ -827,6 +833,31 @@ fn load_tileset(app: &mut App, state: &mut State) -> Option<gf_core::ids::AssetI
     state.tileset_handle = Some(handle);
     tracing::info!(tiles = ?state.tilesets.get(id).map(|t| t.file.tiles.len()), "the tileset is loaded");
     Some(id)
+}
+
+/// Loads the texture sets of the painted layers, and puts them in the
+/// store.
+///
+/// The store is the CPU side; the five array textures of the maps are
+/// built by the Render stage, when the sets have changed.
+fn load_texture_sets(app: &mut App, state: &mut State) {
+    let path = scene::painted_path();
+    if let Err(error) = app
+        .assets_mut()
+        .watch(path.parent().unwrap_or(Path::new(".")))
+    {
+        tracing::error!(%error, "the texture set cannot be watched");
+    }
+    let handle = app.assets_mut().load::<gf_render::TextureSetAsset>(&path);
+    let Some(set) = app.assets().get(&handle).cloned() else {
+        tracing::warn!(
+            path = %path.display(),
+            "the texture set was not loaded; the painted layer draws nothing"
+        );
+        return;
+    };
+    state.texture_sets.insert(handle.id(), set);
+    state.texture_sets_dirty = true;
 }
 
 /// Loads the sprite sheet of the wanderer, and puts it in the store.

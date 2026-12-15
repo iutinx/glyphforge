@@ -122,6 +122,9 @@ impl FileSource for DiskFileSource {
     }
 }
 
+/// Deriving the maps of a painted layer from a height map.
+pub mod derive;
+
 /// Builds a [`LoaderRegistry`] populated with all engine asset loaders.
 #[must_use]
 pub fn default_loader_registry() -> LoaderRegistry {

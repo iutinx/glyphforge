@@ -1112,6 +1112,7 @@ CLI used by the editor and CI:
 gf_assetc validate <project>        # parse all assets, read project.ron, check the startup scene
 gf_assetc build    <project> --out <dir> [--platform mac|win] [--profile dev|release]
 gf_assetc bake-fonts <project>      # run gf_fontbake for configured cell sizes
+gf_assetc derive-maps <height.png> --out <dir>   # the normal and the depth of a painted layer (11.8)
 gf_assetc clean
 ```
 
@@ -1139,9 +1140,10 @@ Responsibilities:
 ### 11.8 Source art guidelines for 2.5D layers
 
 Recommended pipelines for painted layers (documented for artists, and suited to the reference look):
-- Render 3D scenes in Blender (or similar) with passes: **albedo, normal, depth (Z), material ID (cryptomatte-like flat index), emissive**. A provided Blender export script can write these as a set (tooling task).
-- Or paint 2D art and generate normals/depth with tooling, then author the material ID map as an indexed image.
+- Render 3D scenes in Blender (or similar) with passes: **albedo, normal, depth (Z), material ID (cryptomatte-like flat index), emissive**. `tools/blender/export_painted_layer.py` writes the passes as a set: the maps beside the descriptor that names them.
+- Or paint 2D art and generate normals/depth with tooling, then author the material ID map as an indexed image. `gf_assetc derive-maps <height.png>` derives the normal and the depth of a set from a height map (the leaning of the surface, and the height itself as the depth), and writes the descriptor with them.
 - Resolution: author at **cell-pixel multiples** of the target G-buffer resolution to avoid resampling blur (e.g. 2x supersample).
+- The format of the set is `docs/formats/texture_set.md`; the derivation is a pure function of the map (`gf_assetc::derive`), so the maps of a set can be rebuilt in the continuous integration. `tools/blender/make_demo_painted_layer.py` is the worked example: it makes the demo set of the sandbox.
 
 ---
 

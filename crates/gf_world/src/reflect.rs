@@ -433,18 +433,6 @@ impl_reflect_struct!(
                 affects_sim: true,
             }
         ),
-        (
-            depth_scale,
-            FieldAttrs {
-                min: Some(-4096.0),
-                max: Some(4096.0),
-                step: Some(16.0),
-                unit: Some("fx"),
-                readonly: false,
-                hidden: false,
-                affects_sim: false,
-            }
-        ),
     ]
 );
 

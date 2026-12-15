@@ -375,7 +375,6 @@ mod tests {
             painted_layer: Some((
                 texture_set: "painted/waterfall.ron",
                 size: (x: 1024, y: 768),
-                depth_scale: 128,
             )),
         ),
     ],
@@ -390,7 +389,6 @@ mod tests {
             AssetId::from_path("painted/waterfall.ron")
         );
         assert_eq!(layer.size, Vec2Fx::new(1024, 768));
-        assert_eq!(layer.depth_scale, 128);
     }
 
     #[test]

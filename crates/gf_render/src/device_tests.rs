@@ -992,7 +992,10 @@ fn a_painted_layer_writes_its_maps_into_the_g_buffer() {
     // A set of one pixel: red, leaning to the right, half a unit deeper
     // than the plane of the layer, material three, and a little glow.
     let set = TextureSetAsset {
-        file: TextureSetFile::default(),
+        file: TextureSetFile {
+            depth_scale: 256,
+            ..TextureSetFile::default()
+        },
         size: UVec2::new(1, 1),
         maps: TextureSetMaps {
             albedo: vec![255, 0, 0, 255],
@@ -1009,20 +1012,25 @@ fn a_painted_layer_writes_its_maps_into_the_g_buffer() {
 
     // The picture is wider and taller than the whole view: every pixel of
     // the picture is this surface.
-    let layer = |depth_scale| ExtractedPaintedLayer {
+    let layer = ExtractedPaintedLayer {
         identity: SimId::new(1),
         position: Vec2Fx::ZERO,
         height: 0,
         depth: 0.0,
         texture_set: id,
         size: Vec2Fx::new(256 * 400, 256 * 300),
-        depth_scale,
     };
 
-    let mut draw = |depth_scale: i32| -> (GBuffer, f32) {
+    // The depth scale is a property of the maps: the same picture is
+    // drawn once flat and once half a unit deep, and the difference of the
+    // two depths is what the map says.
+    let draw = |depth_scale: i32, sets: &mut TextureSets| -> (GBuffer, f32) {
+        let mut set = sets.get(id).cloned().expect("the set is there");
+        set.file.depth_scale = depth_scale;
+        sets.insert(id, set);
         let render = RenderWorld {
             camera: Some(scene_camera()),
-            painted_layers: vec![layer(depth_scale)],
+            painted_layers: vec![layer.clone()],
             ..RenderWorld::default()
         };
         let frame = build_scene(
@@ -1031,13 +1039,13 @@ fn a_painted_layer_writes_its_maps_into_the_g_buffer() {
             &mut Tilesets::new(),
             &mut Sheets::new(),
             None,
-            &mut sets,
+            sets,
         );
         assert_eq!(frame.instances.len(), 1, "the picture is one instance");
         assert_eq!(frame.instances[0].kind, 2);
         let gbuffer = GBuffer::new(context.device(), size);
         let mut scene = ScenePass::new(&context).expect("the scene shader validates");
-        let texture = TextureSetTexture::new(context.device(), context.queue(), &sets);
+        let texture = TextureSetTexture::new(context.device(), context.queue(), sets);
         scene
             .draw(
                 &context,
@@ -1053,8 +1061,8 @@ fn a_painted_layer_writes_its_maps_into_the_g_buffer() {
         (gbuffer, targets.depth_at(32, 24))
     };
 
-    let (flat, depth_flat) = draw(0);
-    let (_, depth_scaled) = draw(256);
+    let (flat, depth_flat) = draw(0, &mut sets);
+    let (_, depth_scaled) = draw(256, &mut sets);
 
     let targets = Targets::read(&context, &flat);
     let colour = targets.albedo_at(32, 24);

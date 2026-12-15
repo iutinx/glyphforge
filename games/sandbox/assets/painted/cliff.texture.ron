@@ -1,0 +1,8 @@
+(
+    version: 1,
+    albedo: "cliff_albedo.png",
+    normal: Some("cliff_normal.png"),
+    depth: Some("cliff_depth.png"),
+    material: Some("cliff_material.png"),
+    depth_scale: 128,
+)

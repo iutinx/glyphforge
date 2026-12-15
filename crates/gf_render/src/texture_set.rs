@@ -49,7 +49,7 @@ const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 /// The maps are PNGs beside the file, and every map of them is the same
 /// size: the size of the set is the size of the colour map, and a map of
 /// another size is refused.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextureSetFile {
     /// The version of the format.
@@ -70,6 +70,27 @@ pub struct TextureSetFile {
     /// The baked shadow map: how much of the light reaches a pixel. A
     /// black pixel is in shadow, a white one is in the light.
     pub shadow: Option<String>,
+    /// How much a unit of the depth map is, in sub-units of the world:
+    /// the distance between the plane of the layer and a pixel of it that
+    /// the depth map says is the deepest. The layer of a scene places the
+    /// picture; the map says how deep it is.
+    pub depth_scale: i32,
+}
+
+impl Default for TextureSetFile {
+    /// A set of a colour alone, half a unit deep at the deepest.
+    fn default() -> Self {
+        Self {
+            version: TEXTURE_SET_FILE_VERSION,
+            albedo: String::new(),
+            normal: None,
+            depth: None,
+            material: None,
+            emissive: None,
+            shadow: None,
+            depth_scale: 128,
+        }
+    }
 }
 
 impl Versioned for TextureSetFile {

@@ -1,9 +1,11 @@
-//! Asset compiler CLI: `validate`, `build`, `bake-fonts`, `clean` (docs/architecture.md 11.5).
+//! Asset compiler CLI: `validate`, `build`, `bake-fonts`, `derive-maps`, `clean`
+//! (docs/architecture.md 11.5, 11.8).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context as _, Result, bail};
+use gf_assetc::derive::{derive_maps, read_height_map, write_derived};
 use gf_assetc::{BuildProfile, TargetPlatform, build_project, clean_project, validate_project};
 
 const USAGE: &str = "\
@@ -14,6 +16,8 @@ Commands:
   build <project> --out <dir> [--platform mac|win] [--profile dev|release]
                                                            Validate and pack assets into <dir>/assets.gfpack
   bake-fonts <project>                                     Bake font atlases via gf_fontbake
+  derive-maps <height.png> --out <dir> [--name <n>] [--albedo <png>] [--material <png>] [--strength <f>] [--depth-scale <n>]
+                                                           Derive the normal and the depth of a painted layer from a height map
   clean <project>                                          Remove <project>/build artifacts
   help                                                     Show this message";
 
@@ -33,6 +37,7 @@ fn run() -> Result<()> {
         Some("validate") => cmd_validate(&args[1..]),
         Some("build") => cmd_build(&args[1..]),
         Some("bake-fonts") => cmd_bake_fonts(&args[1..]),
+        Some("derive-maps") => cmd_derive_maps(&args[1..]),
         Some("clean") => cmd_clean(&args[1..]),
         None | Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
@@ -113,6 +118,103 @@ fn cmd_build(args: &[String]) -> Result<()> {
             "gf_assetc build: up to date ({}/assets.gfpack)",
             out_dir.display()
         );
+    }
+    Ok(())
+}
+
+/// Derives the maps of a painted layer from a height map
+/// (docs/architecture.md 11.8): the normal and the depth of the layer,
+/// and, when a colour map is named, the descriptor of the set.
+fn cmd_derive_maps(args: &[String]) -> Result<()> {
+    let mut height: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut name: Option<String> = None;
+    let mut albedo: Option<String> = None;
+    let mut material: Option<String> = None;
+    let mut strength = 1.0_f32;
+    let mut depth_scale = 128_i32;
+
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--out" => {
+                index += 1;
+                out = Some(PathBuf::from(
+                    args.get(index).context("--out requires a directory")?,
+                ));
+            }
+            "--name" => {
+                index += 1;
+                name = Some(args.get(index).context("--name requires a name")?.clone());
+            }
+            "--albedo" => {
+                index += 1;
+                albedo = Some(args.get(index).context("--albedo requires a file")?.clone());
+            }
+            "--material" => {
+                index += 1;
+                material = Some(
+                    args.get(index)
+                        .context("--material requires a file")?
+                        .clone(),
+                );
+            }
+            "--strength" => {
+                index += 1;
+                strength = args
+                    .get(index)
+                    .context("--strength requires a number")?
+                    .parse()
+                    .context("--strength requires a number")?;
+            }
+            "--depth-scale" => {
+                index += 1;
+                depth_scale = args
+                    .get(index)
+                    .context("--depth-scale requires a number")?
+                    .parse()
+                    .context("--depth-scale requires a number")?;
+            }
+            flag if flag.starts_with("--") => bail!("unknown flag `{flag}`"),
+            other => {
+                if height.is_some() {
+                    bail!("`derive-maps` takes one height map, not `{other}` as well");
+                }
+                height = Some(PathBuf::from(other));
+            }
+        }
+        index += 1;
+    }
+
+    let height = height.context("usage: gf_assetc derive-maps <height.png> --out <dir>")?;
+    let out = out.context("missing required --out <dir>")?;
+    let name = name.unwrap_or_else(|| {
+        height
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("painted")
+            .to_owned()
+    });
+
+    let (width, height_px, pixels) = read_height_map(&height)?;
+    let derived = derive_maps(&pixels, width, height_px, strength);
+    let files = write_derived(
+        &derived,
+        &out,
+        &name,
+        albedo.as_deref(),
+        material.as_deref(),
+        depth_scale,
+    )?;
+    println!(
+        "gf_assetc derive-maps: wrote {} and {} ({}x{})",
+        files.normal.display(),
+        files.depth.display(),
+        width,
+        height_px
+    );
+    if let Some(set) = files.set {
+        println!("gf_assetc derive-maps: wrote the set {}", set.display());
     }
     Ok(())
 }

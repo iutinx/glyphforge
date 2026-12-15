@@ -47,7 +47,7 @@ use crate::extract::{
 use crate::gbuffer::GBuffer;
 use crate::sheet::{SheetAsset, SheetTexture, Sheets};
 use crate::texture_set::TextureSetTexture;
-use crate::texture_set::TextureSets;
+use crate::texture_set::{TextureSetAsset, TextureSets};
 use crate::tileset::{TileDef, Tilesets};
 
 /// The name the scene shader is known by.
@@ -455,7 +455,7 @@ fn painted_instances(
             continue;
         };
         let map_layer = u16::try_from(map_layer).unwrap_or(u16::MAX);
-        let instance = painted_instance(camera, layer, set.size, map_layer);
+        let instance = painted_instance(camera, layer, set, map_layer);
         if let Some(picture) = picture {
             let reached = projection.screen_box_at(
                 layer.position,
@@ -491,9 +491,10 @@ fn painted_instances(
 fn painted_instance(
     camera: &ExtractedCamera,
     layer: &ExtractedPaintedLayer,
-    size: UVec2,
+    set: &TextureSetAsset,
     map_layer: u16,
 ) -> TileInstance {
+    let size = set.size;
     let projection = projection_of(camera);
     let base = projection.project_at(
         layer.position,
@@ -539,7 +540,7 @@ fn painted_instance(
         // The depth of an instance is in units of the world, and the
         // scale of the map is said in sub-units: the one is the other
         // over `SUB`.
-        depth_scale: as_f32(i64::from(layer.depth_scale)) / as_f32(i64::from(SUB)),
+        depth_scale: as_f32(i64::from(set.file.depth_scale)) / as_f32(i64::from(SUB)),
         layer: map_layer,
         padding: [0; 3],
     }
@@ -1488,7 +1489,10 @@ mod tests {
         store.insert(
             id,
             TextureSetAsset {
-                file: TextureSetFile::default(),
+                file: TextureSetFile {
+                    depth_scale: 128,
+                    ..TextureSetFile::default()
+                },
                 size: UVec2::new(2, 2),
                 maps: TextureSetMaps {
                     albedo: [[255_u8, 0, 0, 255]; 4].concat(),
@@ -1503,7 +1507,7 @@ mod tests {
         (store, id)
     }
 
-    /// A painted layer at a place, of a size, with a scale of the map.
+    /// A painted layer at a place, of a size.
     fn painted_layer(
         id: u64,
         set: AssetId,
@@ -1511,7 +1515,6 @@ mod tests {
         y: i32,
         width: i32,
         height: i32,
-        depth_scale: i32,
     ) -> ExtractedPaintedLayer {
         ExtractedPaintedLayer {
             identity: SimId::new(id),
@@ -1520,7 +1523,6 @@ mod tests {
             depth: 0.0,
             texture_set: set,
             size: Vec2Fx::new(width, height),
-            depth_scale,
         }
     }
 
@@ -1529,7 +1531,7 @@ mod tests {
         let (mut sets, set) = texture_sets();
         let render = RenderWorld {
             camera: Some(camera_at(0, 0, 1.0)),
-            painted_layers: vec![painted_layer(7, set, 0, 0, 512, 256, 128)],
+            painted_layers: vec![painted_layer(7, set, 0, 0, 512, 256)],
             ..RenderWorld::default()
         };
 
@@ -1554,7 +1556,7 @@ mod tests {
         assert_eq!(instance.material, 0);
         assert!(
             (instance.depth_scale - 0.5).abs() < 1.0e-4,
-            "128 sub-units of the map is half a unit of the world"
+            "the depth scale of the set, in units of the world: {instance:?}"
         );
     }
 
@@ -1565,8 +1567,8 @@ mod tests {
         let render = RenderWorld {
             camera: Some(camera_at(0, 0, 1.0)),
             painted_layers: vec![
-                painted_layer(1, set, 0, 0, 256, 256, 0),
-                painted_layer(2, missing, 0, 0, 256, 256, 0),
+                painted_layer(1, set, 0, 0, 256, 256),
+                painted_layer(2, missing, 0, 0, 256, 256),
             ],
             ..RenderWorld::default()
         };

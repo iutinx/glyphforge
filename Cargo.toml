@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
+# The Blender scripts under `tools/blender` are not a crate: they are
+# the art pipeline of the painted layers (docs/architecture.md 11.8).
 members = ["crates/*", "tools/*", "games/*"]
+exclude = ["tools/blender"]
 
 [workspace.package]
 version = "0.1.0"
