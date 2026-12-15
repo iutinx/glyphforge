@@ -40,6 +40,7 @@ use crate::panels::glyph_picker::GlyphPickerPanel;
 use crate::panels::hierarchy::{HierarchyAction, HierarchyPanel};
 use crate::panels::inspector::inspector_ui;
 use crate::panels::material_editor::MaterialEditorPanel;
+use crate::panels::project::ProjectPanel;
 use crate::panels::readability::ReadabilityPanel;
 use crate::panels::replay::ReplayPanel;
 use crate::panels::tuner::GlyphizeTunerPanel;
@@ -85,6 +86,10 @@ pub struct EditorState {
     pub readability: ReadabilityPanel,
     /// Play-in-Editor replay & determinism scrubber panel.
     pub replay_panel: ReplayPanel,
+    /// The project file, and the build of the project.
+    pub project_panel: ProjectPanel,
+    /// The directory of the project, which the panel builds.
+    pub project_dir: PathBuf,
     /// Currently selected simulation entity ID in Hierarchy / Inspector.
     pub selected_entity: Option<SimId>,
     /// Whether the simulation is paused (Play/Pause transport).
@@ -123,6 +128,8 @@ impl EditorState {
             material_editor: MaterialEditorPanel::default(),
             readability: ReadabilityPanel::default(),
             replay_panel: ReplayPanel::default(),
+            project_panel: ProjectPanel::default(),
+            project_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             selected_entity: None,
             sim_paused: true,
             step_one_tick: false,
@@ -612,6 +619,12 @@ impl TabViewer for EditorTabViewer<'_> {
             }
             PanelTab::Replay => {
                 self.state.replay_panel.ui(ui);
+            }
+            PanelTab::Project => {
+                let directory = self.state.project_dir.clone();
+                self.state
+                    .project_panel
+                    .ui(ui, &directory, env!("CARGO_PKG_VERSION"));
             }
         }
     }

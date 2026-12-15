@@ -38,6 +38,8 @@ pub enum PanelTab {
     Readability,
     /// Play-in-Editor replay recording & determinism scrubber.
     Replay,
+    /// The project file, and the build of the project.
+    Project,
 }
 
 impl PanelTab {
@@ -56,6 +58,7 @@ impl PanelTab {
             Self::Profiler => "Profiler",
             Self::Readability => "Readability",
             Self::Replay => "Replay",
+            Self::Project => "Project",
         }
     }
 }
@@ -120,6 +123,7 @@ pub fn default_dock_state() -> DockState<PanelTab> {
             PanelTab::CellInspector,
             PanelTab::Readability,
             PanelTab::Replay,
+            PanelTab::Project,
         ],
     );
     state
