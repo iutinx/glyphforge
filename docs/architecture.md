@@ -1109,7 +1109,7 @@ New asset types are added by plugins registering a loader. `gf_assets` itself st
 CLI used by the editor and CI:
 
 ```
-gf_assetc validate <project>        # parse all assets, check references, report errors/warnings
+gf_assetc validate <project>        # parse all assets, read project.ron, check the startup scene
 gf_assetc build    <project> --out <dir> [--platform mac|win] [--profile dev|release]
 gf_assetc bake-fonts <project>      # run gf_fontbake for configured cell sizes
 gf_assetc clean
@@ -1317,7 +1317,15 @@ MyGame/
 └── build/               # outputs (gitignored)
 ```
 
-`project.ron` records `engine_version`; opening a project from an older engine version triggers the migration flow (backup, run migrations, report).
+The model is `gf_assets::project::ProjectFile` (the format page is
+`docs/formats/project.md`): `name`, `engine_version`, `startup_scene`, the
+cell sizes of the layers and the window settings. It is read with the
+versioned reader (§11.3), and `gf_assetc validate` checks that the startup
+scene is in `assets/`. `gf_cli new <name>` writes a project: the manifest,
+a starter scene with a tileset and the font bake and materials of the
+engine, and a game crate that loads the scene and draws it.
+
+`project.ron` records `engine_version`; opening a project from an older engine version triggers the migration flow (backup, run migrations, report). A project made with another engine version than the one reading it is reported by `ProjectFile::is_of_another_engine`.
 
 ### 13.11 Editor settings
 

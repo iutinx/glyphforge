@@ -165,6 +165,38 @@ pub fn validate_project(project_dir: &Path) -> Result<ValidationReport> {
         return Ok(report);
     }
 
+    // The project file (docs/architecture.md 13.10): when the project has
+    // one, it is read as the versioned file it is, and the scene it starts
+    // in has to be in the assets.
+    let manifest = project_dir.join("project.ron");
+    if manifest.is_file() {
+        report.files_checked += 1;
+        let read = fs::read(&manifest)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                gf_assets::project::read_project(&bytes, &manifest, true)
+                    .map_err(|error| error.to_string())
+            });
+        match read {
+            Ok(project) => {
+                if !project.startup_scene.is_empty() {
+                    let scene = assets_dir.join(&project.startup_scene);
+                    if !scene.is_file() {
+                        report.errors.push(format!(
+                            "project.ron: the startup scene `{}` is not in assets/",
+                            project.startup_scene
+                        ));
+                    }
+                }
+            }
+            Err(message) => report.errors.push(format!("project.ron: {message}")),
+        }
+    } else {
+        report
+            .warnings
+            .push("no project.ron: the project file of docs/architecture.md 13.10".to_owned());
+    }
+
     let files = collect_files_sorted(&assets_dir)?;
     let source = DiskFileSource {
         root: assets_dir.clone(),
@@ -424,6 +456,56 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gf_assetc_{label}_{nanos}"));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[test]
+    fn the_startup_scene_of_the_project_file_has_to_be_there() {
+        let proj = temp_dir("project_file");
+        let assets = proj.join("assets");
+        fs::create_dir_all(assets.join("scenes")).expect("mkdir");
+        fs::write(
+            proj.join("project.ron"),
+            "(version: 1, name: \"start\", startup_scene: \"scenes/start.scene.ron\")\n",
+        )
+        .expect("write the project file");
+
+        let report = validate_project(&proj).expect("validate");
+        assert_eq!(
+            report.errors,
+            vec![
+                "project.ron: the startup scene `scenes/start.scene.ron` is not in assets/"
+                    .to_owned()
+            ]
+        );
+
+        fs::write(
+            assets.join("scenes/start.scene.ron"),
+            "(version: 1, name: \"start\", entities: [])\n",
+        )
+        .expect("write the scene");
+        let report = validate_project(&proj).expect("validate");
+        assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+    }
+
+    #[test]
+    fn a_project_file_of_another_version_is_an_error() {
+        let proj = temp_dir("project_file_version");
+        fs::create_dir_all(proj.join("assets")).expect("mkdir");
+        fs::write(
+            proj.join("project.ron"),
+            "(version: 7, name: \"start\", startup_scene: \"\")\n",
+        )
+        .expect("write the project file");
+
+        let report = validate_project(&proj).expect("validate");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.contains("version 7")),
+            "errors: {:?}",
+            report.errors
+        );
     }
 
     #[test]

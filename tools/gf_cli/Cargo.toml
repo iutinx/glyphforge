@@ -13,4 +13,5 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 cargo_metadata.workspace = true
+gf_assets.workspace = true
 gf_core.workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "{{NAME}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The project is a workspace of its own, so that it builds wherever it is
+# put, and never inside another workspace.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+gf_app = { path = "{{ENGINE}}/crates/gf_app" }
+gf_assets = { path = "{{ENGINE}}/crates/gf_assets" }
+gf_cellgrid = { path = "{{ENGINE}}/crates/gf_cellgrid" }
+gf_core = { path = "{{ENGINE}}/crates/gf_core" }
+gf_gpu = { path = "{{ENGINE}}/crates/gf_gpu" }
+gf_platform = { path = "{{ENGINE}}/crates/gf_platform" }
+gf_render = { path = "{{ENGINE}}/crates/gf_render" }
+gf_sim = { path = "{{ENGINE}}/crates/gf_sim" }
+gf_world = { path = "{{ENGINE}}/crates/gf_world" }
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"

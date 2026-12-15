@@ -1,0 +1,8 @@
+(
+    version: 1,
+    name: "ruins_outpost",
+    engine_version: "0.1.0",
+    startup_scene: "scenes/ruins_outpost.scene.ron",
+    layers: (world_cell_px: (6, 12), ui_cell_px: (10, 20)),
+    platform: (window_width: 1280, window_height: 720, fullscreen: false),
+)

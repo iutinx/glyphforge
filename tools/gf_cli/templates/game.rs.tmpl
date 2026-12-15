@@ -1,0 +1,349 @@
+//! The game: one plugin, which loads the scene of the project and draws it.
+//!
+//! A game is a plugin (docs/architecture.md 5.1). It adds the systems of
+//! the frame to the app, and it talks to the engine through the app: the
+//! assets, the world, the window. The state of the renderer lives here,
+//! in the runtime, and nothing of it reaches back into the simulation.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gf_app::{App, FrameStage, Plugin};
+use gf_assets::AssetServer;
+use gf_assets::project::ProjectFile;
+use gf_cellgrid::atlas::{AtlasAsset, AtlasLoader};
+use gf_cellgrid::glyphize::GlyphizeSettings;
+use gf_cellgrid::material::{GlyphMaterialAsset, GlyphMaterialLoader};
+use gf_core::glam::UVec2;
+use gf_gpu::config::GpuConfig;
+use gf_gpu::{AcquireOutcome, GpuContext, GpuSurface};
+use gf_render::present_policy_for;
+use gf_render::{
+    ExtractCtx, PipelineViewMode, RenderWorld, SheetLoader, Sheets, TilesetAsset, TilesetLoader,
+    Tilesets, WorldPipeline, extract,
+};
+use gf_sim::ids::SimIdAllocator;
+use gf_world::GraphicsSettings;
+use gf_world::projection::Projection25;
+use gf_world::scene::{SceneFile, SceneLoader, spawn_scene};
+
+/// The cell size of the world layer, in logical points.
+///
+/// The runner multiplies it by the scale factor of the window, which is
+/// how the picture stays crisp on a high-DPI screen (docs/architecture.md
+/// 8.7). A project can say its own in `project.ron`.
+const WORLD_CELL: UVec2 = UVec2::new(6, 12);
+
+/// The game: a plugin with nothing in it.
+///
+/// The state of the game lives in the runtime the plugin makes in
+/// [`Plugin::build`], which the systems of the frame share between them.
+/// A plugin has to be `Send + Sync`, and the state is not (it holds a GPU
+/// surface), so it is not kept in the plugin itself.
+#[derive(Default)]
+pub struct GamePlugin;
+
+impl GamePlugin {
+    /// A game with nothing loaded yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Plugin for GamePlugin {
+    fn name(&self) -> &'static str {
+        "game"
+    }
+
+    fn build(&self, app: &mut App) {
+        // The asset server of the game: the pack when there is one, and
+        // the `assets` directory of the project when there is not.
+        let mut assets = AssetServer::from_bundle_or_dirs(
+            &AssetServer::default_archive_candidates(None),
+            &dev_roots(),
+        );
+        assets.add_loader(Box::new(SceneLoader));
+        assets.add_loader(Box::new(TilesetLoader));
+        assets.add_loader(Box::new(SheetLoader));
+        assets.add_loader(Box::new(GlyphMaterialLoader));
+        assets.add_loader(Box::new(AtlasLoader));
+        app.set_assets(assets);
+
+        let runtime = Rc::new(RefCell::new(Game::new()));
+
+        // The project is read before the game starts: it says which scene
+        // the game begins in (docs/architecture.md 13.10).
+        runtime.borrow_mut().project = project_file();
+
+        let first = Rc::clone(&runtime);
+        app.add_frame_system(FrameStage::First, move |app| {
+            first.borrow_mut().on_first(app);
+        });
+        let extract = Rc::clone(&runtime);
+        app.add_frame_system(FrameStage::Extract, move |app| {
+            extract.borrow_mut().on_extract(app);
+        });
+        let render = Rc::clone(&runtime);
+        app.add_frame_system(FrameStage::Render, move |app| {
+            render.borrow_mut().on_render(app);
+        });
+    }
+}
+
+/// The state of the game, between frames.
+pub struct Game {
+    /// The project file, when it was found.
+    project: Option<ProjectFile>,
+    /// The font atlas the world is drawn with.
+    atlas: Option<AtlasAsset>,
+    /// The glyph materials of the world: what each surface is drawn with.
+    materials: Vec<GlyphMaterialAsset>,
+    /// Whether the atlas and the materials have been given to the
+    /// renderer yet.
+    atlas_dirty: bool,
+    /// The tilesets of the world, by the id of their file.
+    tilesets: Tilesets,
+    /// The sprite sheets of the world, by the id of their file.
+    sheets: Sheets,
+    /// The projection the picture is drawn with.
+    projection: Projection25,
+    /// How the glyphs are chosen.
+    glyphize: GlyphizeSettings,
+    /// The presentation settings of the frame.
+    graphics: GraphicsSettings,
+    /// The state of the world, as the renderer sees it.
+    render_world: Option<RenderWorld>,
+    /// Whether the scene has been spawned into the world.
+    started: bool,
+    /// The GPU state, made when the window is there.
+    gpu: Option<Gpu>,
+}
+
+impl Game {
+    /// A game with nothing loaded yet.
+    fn new() -> Self {
+        Self {
+            project: None,
+            atlas: None,
+            materials: Vec::new(),
+            atlas_dirty: false,
+            tilesets: Tilesets::new(),
+            sheets: Sheets::new(),
+            projection: Projection25::oblique(),
+            glyphize: GlyphizeSettings::default(),
+            graphics: GraphicsSettings::default(),
+            render_world: None,
+            started: false,
+            gpu: None,
+        }
+    }
+}
+
+/// The GPU state of the game: the device, the window it draws into, and
+/// the pipeline of the passes.
+struct Gpu {
+    context: GpuContext,
+    surface: GpuSurface<'static>,
+    pipeline: WorldPipeline,
+}
+
+impl Game {
+    /// Loads what the game needs, once the assets are there.
+    ///
+    /// The scene of the project is spawned into the world, and the font
+    /// atlas and the tilesets are kept for the renderer.
+    fn on_first(&mut self, app: &mut App) {
+        app.assets_mut().poll();
+        let _ = app.assets_mut().drain_events();
+        if self.started {
+            return;
+        }
+
+        let scene_path = self
+            .project
+            .as_ref()
+            .map_or("scenes/main.scene.ron".to_owned(), |project| {
+                project.startup_scene.clone()
+            });
+        let scene_handle = app.assets_mut().load::<SceneFile>(Path::new(&scene_path));
+        let Some(scene) = app.assets().get(&scene_handle).cloned() else {
+            // The scene is not there: the game has nothing to show. The
+            // asset layer has already said why in the log.
+            return;
+        };
+
+        let atlas_handle =
+            app.assets_mut()
+                .load::<AtlasAsset>(Path::new("fonts/bake/6x12/glyphs_regular.ron"));
+        if let Some(atlas) = app.assets().get(&atlas_handle).cloned() {
+            self.atlas = Some(atlas);
+            self.atlas_dirty = true;
+        }
+
+        let tileset_handle =
+            app.assets_mut()
+                .load::<TilesetAsset>(Path::new("tilesets/ground.ron"));
+        if let Some(tileset) = app.assets().get(&tileset_handle).cloned() {
+            self.tilesets.insert(tileset_handle.id(), tileset);
+        }
+
+        // The glyph materials, in the order the tiles of the tileset name
+        // them: the material id of a tile is the place of the material in
+        // this list (docs/architecture.md 9.4).
+        for name in ["default", "grass", "stone", "water", "earth"] {
+            let path = format!("materials/{name}.glyphmat.ron");
+            let handle = app.assets_mut().load::<GlyphMaterialAsset>(Path::new(&path));
+            if let Some(material) = app.assets().get(&handle).cloned() {
+                self.materials.push(material);
+            }
+        }
+
+        let mut allocator = SimIdAllocator::new();
+        spawn_scene(app.world_mut(), &scene, &mut allocator);
+        self.started = true;
+    }
+
+    /// Copies what the renderer needs out of the world.
+    fn on_extract(&mut self, app: &mut App) {
+        let size = app.window_state().size;
+        let context = ExtractCtx {
+            projection: self.projection,
+            viewport_px: (size.0 > 0 && size.1 > 0).then_some(size),
+            alpha: app.clock().alpha(),
+        };
+        self.render_world = Some(extract(app.world_mut(), &context));
+    }
+
+    /// Draws the frame.
+    ///
+    /// The GPU is made when the window is there, and the assets are given
+    /// to the renderer once. A failure here is logged and the next frame
+    /// is tried: the engine fails soft (docs/architecture.md 1.4).
+    fn on_render(&mut self, app: &mut App) {
+        let Some(handle) = app.window_handle().cloned() else {
+            return;
+        };
+        let size = app.window_state().size;
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
+
+        if self.gpu.is_none() {
+            let Ok(context) = GpuContext::new(&GpuConfig::default()) else {
+                return;
+            };
+            let policy = present_policy_for(self.graphics.vsync);
+            let Ok(surface) = GpuSurface::create(&context, handle, policy) else {
+                return;
+            };
+            let Ok(pipeline) = WorldPipeline::new(&context) else {
+                return;
+            };
+            self.gpu = Some(Gpu {
+                context,
+                surface,
+                pipeline,
+            });
+        }
+
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        if self.atlas_dirty
+            && let Some(atlas) = self.atlas.as_ref()
+        {
+            gpu.pipeline.set_atlas(&gpu.context, atlas);
+            gpu.pipeline
+                .set_materials(&gpu.context, atlas, &self.materials);
+            self.atlas_dirty = false;
+        }
+        gpu.pipeline.set_sheets(&gpu.context, &self.sheets);
+        if gpu.surface.size() != size {
+            gpu.surface.resize(size.0, size.1);
+        }
+
+        let Some(render_world) = self.render_world.as_ref() else {
+            return;
+        };
+        match gpu.surface.acquire() {
+            Ok(AcquireOutcome::Ready | AcquireOutcome::Suboptimal) => {}
+            Ok(AcquireOutcome::Skipped(_)) => return,
+            Err(error) => {
+                tracing::warn!(%error, "the surface could not be acquired");
+                return;
+            }
+        }
+        let Some(target) = gpu.surface.view() else {
+            return;
+        };
+
+        let scale = app.window_state().scale_factor.max(1.0);
+        let cell_px = if scale >= 1.5 {
+            WORLD_CELL * 2
+        } else {
+            WORLD_CELL
+        };
+        let (width, height) = gpu.surface.size();
+        if let Err(error) = gpu.pipeline.render_to_view(
+            &gpu.context,
+            target,
+            gpu.surface.format(),
+            UVec2::new(width, height),
+            cell_px,
+            render_world,
+            &mut self.tilesets,
+            &mut self.sheets,
+            &mut self.glyphize,
+            &self.graphics,
+            PipelineViewMode::FinalPicture,
+            None,
+        ) {
+            tracing::error!(%error, "the frame could not be drawn");
+        }
+        gpu.surface.present();
+    }
+}
+
+/// The project file, from the directory the game runs in or from beside
+/// the executable.
+///
+/// `project.ron` is the manifest of the project, not one of its assets
+/// (docs/architecture.md 13.10), so it is read directly rather than
+/// through the asset server.
+#[must_use]
+pub fn project_file() -> Option<ProjectFile> {
+    for candidate in project_file_paths() {
+        let Ok(bytes) = std::fs::read(&candidate) else {
+            continue;
+        };
+        if let Ok(project) = gf_assets::project::read_project(&bytes, &candidate, false) {
+            return Some(project);
+        }
+    }
+    None
+}
+
+/// Where `project.ron` may be: the directory the game runs in, and beside
+/// the executable (the bundle of a packaged game).
+fn project_file_paths() -> Vec<PathBuf> {
+    let mut paths = vec![PathBuf::from("project.ron")];
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        paths.push(directory.join("project.ron"));
+        paths.push(directory.join("../Resources/project.ron"));
+    }
+    paths
+}
+
+/// Where the assets of the project are, in the order they are looked at:
+/// the `assets` directory of the project, and the same directory beside
+/// the crate (for a game run from elsewhere).
+fn dev_roots() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("assets"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets"),
+    ]
+}

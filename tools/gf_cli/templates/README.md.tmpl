@@ -1,0 +1,38 @@
+# {{NAME}}
+
+A [Glyphforge](https://github.com/iutinx/glyphforge) game: a 2.5D world drawn
+as ASCII glyphs.
+
+```sh
+cargo run                  # play it
+cargo run -- --help        # the flags of the platform
+```
+
+## The layout
+
+```
+project.ron        the manifest: the name, the startup scene, the cell sizes
+assets/            the source assets (RON, PNG)
+  scenes/          the scenes; `project.ron` says which one starts the game
+  tilesets/        the tiles of a tile layer, and what they are made of
+  materials/       the glyph materials: which glyphs a surface is drawn with
+  fonts/bake/      the baked font atlases
+src/               the game: one plugin (`src/game.rs`) that loads and draws
+```
+
+An asset is named in a file by its path (`tileset: "tilesets/ground.ron"`) or
+by its id, and `gf_cli id <path>` prints the id of a path. The id of a file is
+the same in every build and on every machine, so a scene keeps working when it
+is rebuilt (docs/architecture.md 11.1).
+
+## What to change first
+
+- **The look:** the ramps in `assets/materials/*.glyphmat.ron` say which glyphs
+  a surface is drawn with; `assets/scenes/main.scene.ron` places the lights.
+- **The world:** `assets/scenes/main.scene.ron` is RON, and the editor reads
+  and writes it too.
+- **The game:** `src/game.rs` is the plugin. It spawns the scene, and the
+  simulation is a `gf_sim` schedule on top of the world.
+
+The engine's own games (`games/vertical_slice`, `games/sandbox`) are the
+reference for anything this starter does not show yet.
