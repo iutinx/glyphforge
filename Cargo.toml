@@ -65,6 +65,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "registry"] }
+# The benches of the perf harness (docs/architecture.md 15.1), dev only.
+criterion = "0.8.2"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
 uuid = { version = "1.29.3", features = ["serde", "v4"] }

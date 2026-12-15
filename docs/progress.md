@@ -57,6 +57,13 @@ deleted, and a regression test for the empty-instances draw guard
 (`974f277`) was added. **606 tests pass.** The forward look is
 `docs/next-steps.md`, which now carries the plan for milestone 10.
 
+Updated an eighth time, the same day: milestone 10 is built — the
+settings screen with its user config (M10a), the crash hook (M10b), the
+notarization of the packager and the release runbook (M10c), and the
+criterion benches (M10d). **619 tests pass.** What the author still owes
+the milestone is in `docs/packaging.md`: the Apple Developer ID run of
+the notarization, and the Windows checklist on real hardware.
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
@@ -128,7 +135,7 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets --all-features -- -D warnings  # clean
-cargo test --workspace                                 # 606 tests
+cargo test --workspace                                 # 619 tests
 cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 191 edges)"
 cargo deny check                                       # all four checks ok
 ```

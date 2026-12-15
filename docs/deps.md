@@ -34,7 +34,7 @@ rather than trusting this table.
 | `postcard` | 1.1.1 | MIT OR Apache-2.0 | `gf_sim` | The binary format of the replays and of the saves (architecture.md 11.4). It is small, exact and built on serde, so the types of the engine travel in it without a second set of derives | `bincode` (a second set of derives, and its format is not as stable); `rkyv` (faster, but it needs zero-copy reading and unsafe); RON for the replays (readable, but a long replay becomes a large file) |
 | `notify` | 9.0.0 | MIT OR Apache-2.0 | `gf_assets` | Watches the files of the assets, so that a change to one is noticed while the game runs (architecture.md 11.6). It runs on a thread of its own, as the file watching always does | `inotify`/`FSEvents` by hand (a backend per platform, and the macOS one is not small); polling the modification times of the files (a busy wait, and it misses the files that are written and renamed) |
 | `ab_glyph` | 0.2.32 | MIT OR Apache-2.0 | `gf_fontbake` | Rasterises the outlines of a font into the coverage of a cell, offline (architecture.md 9.9). The same library the editor uses for its own text | `fontdue` (architecture.md 9.9 names it as the alternative; it rasterises with its own parser and is less used); `rusttype` (does not rasterise); writing a scanline rasteriser (a month of work for no gain) |
-| `ron` | 0.12.3 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_assets`, `gf_cellgrid` (dev), `sandbox` | The format of the data files (architecture.md 19.3). The atlas file is RON, and the asset layer of milestone 2 reads RON too | `toml` (no binary literals, and the format of the data files is already decided); `serde_json` (not the house format) |
+| `ron` | 0.12.3 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_assets`, `gf_app`, `gf_cellgrid` (dev), `sandbox` | The format of the data files (architecture.md 19.3). The atlas file is RON, the asset layer of milestone 2 reads RON, and the user's settings file is RON too | `toml` (no binary literals, and the format of the data files is already decided); `serde_json` (not the house format) |
 | `png` | 0.18.1 | MIT OR Apache-2.0 | `gf_fontbake`, `gf_cellgrid`, `gf_render`, `sandbox` | Reads and writes the images: the atlas of the glyphs, the image of a sprite sheet, and the screenshots (architecture.md 14.1). The crate does the compression, so the engine does not carry an image library | `image` (much heavier, and pulls in decoders the engine does not need); writing a PNG encoder by hand (deflate by hand) |
 | `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | `gf_ui` | Unicode East Asian Width cell measurement (1 vs 2 cells) for text layout and wide-glyph placement (architecture.md 10.3) | Hand-rolled codepoint tables (error-prone across Unicode updates) |
 | `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 | `gf_ui` | Extended grapheme cluster and word-boundary iteration for cell text wrapping and typewriter reveal (architecture.md 10.3) | Splitting on `char` (breaks combining marks and multi-codepoint graphemes) |
@@ -43,6 +43,7 @@ rather than trusting this table.
 | `egui_dock` | 0.23.0 | MIT | `gf_editor` | Unity-like dockable split/tabbed editor workspace layout with RON persistence (architecture.md 13.4) | `egui_tiles` (less tab-drag polish out of the box); fixed panels |
 | `gilrs` | 0.11.2 | Apache-2.0 OR MIT | `gf_platform` | Gamepad polling and hot-plug across macOS, Windows, and Linux (architecture.md 12.1) | Platform-specific HID/XInput backends by hand (much more code) |
 | `kira` | 0.12.6 | MIT OR Apache-2.0 | `gf_audio` | Game audio engine: mixer tracks, music crossfades, and sound playback on `cpal` (architecture.md 12.2) | Raw `cpal` (much more mixing/resampling code to own); `rodio` (fewer game-audio primitives) |
+| `criterion` | 0.8.2 | MIT OR Apache-2.0 | `gf_cellgrid` (dev), `games/vertical_slice` (dev) | The perf harness of the testing strategy (architecture.md 15.1): tracks the CPU reference glyphize and the sim tick cost run to run, so a regression shows before a player feels it | `divan` (younger, less proven); `gungraun` (Linux perf only, needs kernel tooling); hand-timed tests (no statistics) |
 
 `wgpu` is used with **default features off** (`std`, `metal`, `dx12`,
 `vulkan`, `wgsl`, `naga-ir`): the defaults pull in the webgpu backend and
@@ -105,7 +106,7 @@ the architecture document.
 | UI layout | `taffy` | decision D14, resolved by spike S4 |
 | Audio | `kira` (on `cpal`) | |
 | Dirs | `directories` | user paths, never next to the executable |
-| Testing | `insta`, `criterion` | snapshots and benchmarks |
+| Testing | `insta` | snapshots (`criterion` has since been added for the benches) |
 | Tooling | `cargo-deny`, `cargo-packager` or `cargo-bundle` | |
 | Steam (optional) | `steamworks` | feature-gated |
 

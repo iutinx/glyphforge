@@ -31,3 +31,10 @@ gf_world.workspace = true
 ron.workspace = true
 serde.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "sim"
+harness = false
