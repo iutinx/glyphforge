@@ -70,19 +70,24 @@ impl ArchiveWriter {
     }
 
     /// Adds or replaces a blob at `relative_path`.
+    ///
+    /// The id of the blob is the id of its path
+    /// ([`AssetId::from_path`]), which is the id the asset server gives
+    /// the same file when it loads it: the two agree, so the index of the
+    /// archive answers the question a handle asks (docs/architecture.md
+    /// 11.1, 11.4).
     pub fn add_blob(
         &mut self,
         relative_path: impl Into<String>,
-        id: AssetId,
         kind: impl Into<String>,
         version: u32,
         data: Vec<u8>,
     ) {
         let normalized = normalize_path(&relative_path.into());
         self.blobs.insert(
-            normalized,
+            normalized.clone(),
             PendingBlob {
-                id,
+                id: AssetId::from_path(&normalized),
                 kind: kind.into(),
                 version,
                 data,
@@ -357,21 +362,14 @@ mod tests {
     #[test]
     fn archive_round_trips_and_verifies_hashes() {
         let mut writer = ArchiveWriter::new();
-        let id = AssetId::new();
+        let id = AssetId::from_path("materials/stone.glyphmat.ron");
         writer.add_blob(
             "materials/stone.glyphmat.ron",
-            id,
             "glyphmat.ron",
             2,
             b"(version: 2)".to_vec(),
         );
-        writer.add_blob(
-            "textures/hero.png",
-            AssetId::default(),
-            "png",
-            1,
-            vec![1, 2, 3, 4],
-        );
+        writer.add_blob("textures/hero.png", "png", 1, vec![1, 2, 3, 4]);
 
         let mut buf = Vec::new();
         let toc = writer.write_to(&mut buf).expect("write");
@@ -398,7 +396,7 @@ mod tests {
     #[test]
     fn detects_corrupted_blob() {
         let mut writer = ArchiveWriter::new();
-        writer.add_blob("a.txt", AssetId::default(), "txt", 1, b"hello".to_vec());
+        writer.add_blob("a.txt", "txt", 1, b"hello".to_vec());
         let mut buf = Vec::new();
         writer.write_to(&mut buf).expect("write");
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gf_app::App;
-use gf_assets::{ArchiveWriter, AssetId, AssetServer};
+use gf_assets::{ArchiveWriter, AssetServer};
 use gf_audio::AudioEventQueue;
 use gf_gpu::PresentPolicy;
 use gf_gpu::config::GpuConfig;
@@ -43,12 +43,38 @@ fn the_scene_and_the_strings_load_through_every_registered_loader() {
         !scene.entities.is_empty(),
         "the scene has its entities: the ruins are there"
     );
-    assert!(
-        scene
-            .entities
-            .iter()
-            .any(|bp| bp.name.as_deref() == Some("wanderer")),
-        "the wanderer is in the scene"
+    let wanderer = scene
+        .entities
+        .iter()
+        .find(|bp| bp.name.as_deref() == Some("wanderer"))
+        .expect("the wanderer is in the scene");
+
+    // The scene names its assets by their paths, and a path has one id on
+    // every machine and in every build (docs/architecture.md 11.1). What
+    // the scene says and what the game loads are the same asset, so the
+    // world has its tiles and its sprites without the game patching them
+    // in by name.
+    let tileset_handle =
+        server.load::<gf_render::TilesetAsset>(Path::new("tilesets/ruins_tileset.ron"));
+    assert_eq!(
+        wanderer
+            .tile_layer
+            .as_ref()
+            .map(|layer| layer.tileset)
+            .or_else(|| {
+                scene
+                    .entities
+                    .iter()
+                    .find_map(|bp| bp.tile_layer.as_ref().map(|layer| layer.tileset))
+            }),
+        Some(tileset_handle.id()),
+        "the tile layer of the scene is the tileset the game loads"
+    );
+    let sheet_handle = server.load::<gf_render::SheetAsset>(Path::new("sprites/wanderer.ron"));
+    assert_eq!(
+        wanderer.sprite.as_ref().map(|sprite| sprite.sheet),
+        Some(sheet_handle.id()),
+        "the sprite of the scene is the sheet the game loads"
     );
 
     let strings_handle = server.load::<StringTable>(std::path::Path::new("strings/en.strings.ron"));
@@ -171,7 +197,7 @@ fn vertical_slice_packed_bundle_runs_outside_workspace() {
                     .to_string_lossy()
                     .replace('\\', "/");
                 let bytes = std::fs::read(&p).expect("read asset");
-                writer.add_blob(rel, AssetId::default(), "asset", 1, bytes);
+                writer.add_blob(rel, "asset", 1, bytes);
             }
         }
     }

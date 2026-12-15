@@ -289,7 +289,11 @@ impl AssetServer {
         let (id, state, was_known) = if let Some((id, state)) = known {
             (id, state, true)
         } else {
-            let state = Arc::new(HandleState::new(AssetId::new()));
+            // The id of a file is the id of its path: the same file has
+            // the same id in two runs, in the packed archive and on every
+            // machine (docs/architecture.md 11.1).
+            let id = AssetId::from_path(&path.to_string_lossy());
+            let state = Arc::new(HandleState::new(id));
             (state.id(), state, false)
         };
         let handle = Handle::from_state(Arc::clone(&state));
@@ -369,17 +373,21 @@ impl AssetServer {
         if store.remove(&handle.id()).is_none() {
             return false;
         }
-        if let Some(source) = self
+        // The source is found by the kind as well as by the id: the same
+        // file can be read as two kinds, and removing one leaves the
+        // other alone.
+        let key = self
             .sources
-            .values()
-            .find(|source| source.id == handle.id() && source.kind == kind)
+            .iter()
+            .find(|(_, source)| source.kind == kind && source.id == handle.id())
+            .map(|(key, _)| key.clone());
+        if let Some(key) = key
+            && let Some(source) = self.sources.remove(&key)
         {
             source.state.kill();
-            let path = source.path.clone();
-            self.sources.retain(|_, source| source.id != handle.id());
             self.events.push_back(AssetEvent::Removed {
                 id: handle.id(),
-                path,
+                path: source.path,
             });
         }
         true
@@ -443,32 +451,39 @@ impl AssetServer {
     }
 
     /// Loads the asset of a file again.
+    ///
+    /// A file can be the source of more than one kind of asset (the
+    /// loader dispatch of docs/architecture.md 11.3 reads it as each in
+    /// turn), so every kind of it is loaded again.
     fn reload(&mut self, path: &Path) {
-        let Some((id, kind)) = self
+        let sources: Vec<(TypeId, AssetId)> = self
             .sources
-            .iter()
-            .find(|(_, source)| source.path == *path)
-            .map(|(_, source)| (source.id, source.kind))
-        else {
+            .values()
+            .filter(|source| source.path == *path)
+            .map(|source| (source.kind, source.id))
+            .collect();
+        if sources.is_empty() {
             return;
-        };
+        }
 
-        match self.read(path, kind) {
-            Ok(value) => {
-                self.stores.entry(kind).or_default().insert(id, value);
-                self.events.push_back(AssetEvent::Modified {
-                    id,
-                    path: path.to_path_buf(),
-                });
-            }
-            Err(error) => {
-                // The asset that is there stays: a file that is being
-                // written is often broken for a moment.
-                tracing::error!(path = %path.display(), %error, "the asset was not loaded again");
-                self.events.push_back(AssetEvent::Failed {
-                    path: path.to_path_buf(),
-                    message: error.to_string(),
-                });
+        for (kind, id) in sources {
+            match self.read(path, kind) {
+                Ok(value) => {
+                    self.stores.entry(kind).or_default().insert(id, value);
+                    self.events.push_back(AssetEvent::Modified {
+                        id,
+                        path: path.to_path_buf(),
+                    });
+                }
+                Err(error) => {
+                    // The asset that is there stays: a file that is being
+                    // written is often broken for a moment.
+                    tracing::error!(path = %path.display(), %error, "the asset was not loaded again");
+                    self.events.push_back(AssetEvent::Failed {
+                        path: path.to_path_buf(),
+                        message: error.to_string(),
+                    });
+                }
             }
         }
     }
@@ -525,6 +540,36 @@ mod tests {
         }
     }
 
+    /// A loader that reads the same file as a larger whole number, so that
+    /// a file can be the source of two kinds of asset.
+    struct Numbers64;
+
+    impl AssetLoader for Numbers64 {
+        fn extension(&self) -> &'static str {
+            "num"
+        }
+
+        fn load(
+            &self,
+            bytes: &[u8],
+            path: &Path,
+            _files: &dyn FileSource,
+        ) -> Result<Box<dyn Any>, AssetError> {
+            let text = std::str::from_utf8(bytes).map_err(|error| AssetError::Parse {
+                path: path.to_path_buf(),
+                message: error.to_string(),
+            })?;
+            let number: u64 = text
+                .trim()
+                .parse::<u64>()
+                .map_err(|error| AssetError::Parse {
+                    path: path.to_path_buf(),
+                    message: error.to_string(),
+                })?;
+            Ok(Box::new(number))
+        }
+    }
+
     /// The directory of the files of a test.
     ///
     /// Every test has a directory of its own, so that the tests do not
@@ -549,6 +594,58 @@ mod tests {
         assert_eq!(server.get(&handle), Some(&42));
         assert!(server.contains(&handle));
         assert!(handle.is_alive());
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_id_of_a_file_is_the_id_of_its_path() {
+        // Two servers, and so two runs: the same file has the same id,
+        // which is what makes a reference to it in a data file stable
+        // (docs/architecture.md 11.1).
+        let directory = test_directory("the_id_of_a_file_is_the_id_of_its_path");
+        let path = directory.join("number.num");
+        std::fs::write(&path, "42").expect("the file is written");
+
+        let mut one = AssetServer::new();
+        one.add_loader(Box::new(Numbers));
+        let mut other = AssetServer::new();
+        other.add_loader(Box::new(Numbers));
+
+        let handle = one.load::<u32>(&path);
+        let again = other.load::<u32>(&path);
+        assert_eq!(handle.id(), again.id());
+        assert_eq!(handle.id(), AssetId::from_path(&path.to_string_lossy()));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_file_read_as_two_kinds_keeps_both_of_them() {
+        // The loader dispatch reads a file as each kind in turn, so one
+        // file can be the source of two assets. Both sources stay, and
+        // taking one kind away leaves the other (docs/architecture.md 11.3).
+        let directory = test_directory("a_file_read_as_two_kinds_keeps_both_of_them");
+        let path = directory.join("number.num");
+        std::fs::write(&path, "42").expect("the file is written");
+
+        let mut server = AssetServer::new();
+        server.add_loader(Box::new(Numbers));
+        server.add_loader(Box::new(Numbers64));
+
+        let small = server.load::<u32>(&path);
+        let big = server.load::<u64>(&path);
+        assert_eq!(server.get(&small), Some(&42));
+        assert_eq!(server.get(&big), Some(&42));
+        // One file, one id: the kind is what tells the two assets apart.
+        assert_eq!(small.id(), big.id());
+
+        assert!(server.remove(&small));
+        assert!(!server.contains(&small));
+        assert!(
+            server.contains(&big),
+            "the other kind of the file is still there"
+        );
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -721,8 +818,8 @@ mod tests {
         // 2. Packed archive mode.
         let pack_path = directory.join("assets.gfpack");
         let mut writer = ArchiveWriter::new();
-        writer.add_blob("sub/a.num", AssetId::default(), "num", 1, b"42".to_vec());
-        writer.add_blob("sub/b.num", AssetId::default(), "num", 1, b"99".to_vec());
+        writer.add_blob("sub/a.num", "num", 1, b"42".to_vec());
+        writer.add_blob("sub/b.num", "num", 1, b"99".to_vec());
         let file = std::fs::File::create(&pack_path).expect("create pack");
         writer.write_to(file).expect("write pack");
 

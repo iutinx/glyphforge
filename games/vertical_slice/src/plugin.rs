@@ -155,7 +155,7 @@ impl VerticalSlicePlugin {
             self.graphics.clone(),
         );
         let initial_sim = rt.load_all(app);
-        rt.spawn_render_world(app);
+        SliceRuntime::spawn_render_world(app);
         app.insert_resource(Stored(SliceSimResource {
             sim: initial_sim,
             pending_audio: Vec::new(),
@@ -221,10 +221,8 @@ pub(crate) struct SliceRuntime {
     ui_atlas_handle: Option<Handle<AtlasAsset>>,
     pub(crate) ui_atlas: Option<AtlasAsset>,
     pub(crate) tilesets: Tilesets,
-    pub(crate) tileset_id: gf_assets::AssetId,
     pub(crate) sheets: Sheets,
     pub(crate) sheets_dirty: bool,
-    sheet_ids: SliceSheetIds,
     material_handles: Vec<Handle<GlyphMaterialAsset>>,
     pub(crate) materials: Vec<GlyphMaterialAsset>,
     pub(crate) materials_dirty: bool,
@@ -252,14 +250,6 @@ pub(crate) struct SliceRuntime {
     pub(crate) ui_origin_px: IVec2,
     last_mode: SliceMode,
     quit_requested: bool,
-}
-
-#[derive(Default)]
-struct SliceSheetIds {
-    wanderer: gf_assets::AssetId,
-    archivist: gf_assets::AssetId,
-    shadow_golem: gf_assets::AssetId,
-    brazier: gf_assets::AssetId,
 }
 
 struct GpuState {
@@ -293,10 +283,8 @@ impl SliceRuntime {
             ui_atlas_handle: None,
             ui_atlas: None,
             tilesets: Tilesets::new(),
-            tileset_id: gf_assets::AssetId::default(),
             sheets: Sheets::new(),
             sheets_dirty: false,
-            sheet_ids: SliceSheetIds::default(),
             material_handles: Vec::new(),
             materials: Vec::new(),
             materials_dirty: false,
@@ -394,29 +382,24 @@ impl SliceRuntime {
             // Tileset
             let ts_h = assets.load::<TilesetAsset>(Path::new("tilesets/ruins_tileset.ron"));
             if let Some(ts) = assets.get(&ts_h).cloned() {
-                self.tileset_id = ts_h.id();
-                self.tilesets.insert(self.tileset_id, ts);
+                self.tilesets.insert(ts_h.id(), ts);
             }
 
             // Sprite sheets
             let w_h = assets.load::<SheetAsset>(Path::new("sprites/wanderer.ron"));
             if let Some(s) = assets.get(&w_h).cloned() {
-                self.sheet_ids.wanderer = w_h.id();
                 self.sheets.insert(w_h.id(), s);
             }
             let a_h = assets.load::<SheetAsset>(Path::new("sprites/archivist.ron"));
             if let Some(s) = assets.get(&a_h).cloned() {
-                self.sheet_ids.archivist = a_h.id();
                 self.sheets.insert(a_h.id(), s);
             }
             let g_h = assets.load::<SheetAsset>(Path::new("sprites/shadow_golem.ron"));
             if let Some(s) = assets.get(&g_h).cloned() {
-                self.sheet_ids.shadow_golem = g_h.id();
                 self.sheets.insert(g_h.id(), s);
             }
             let b_h = assets.load::<SheetAsset>(Path::new("sprites/brazier.ron"));
             if let Some(s) = assets.get(&b_h).cloned() {
-                self.sheet_ids.brazier = b_h.id();
                 self.sheets.insert(b_h.id(), s);
             }
             self.sheets_dirty = true;
@@ -438,27 +421,18 @@ impl SliceRuntime {
         sim
     }
 
-    fn spawn_render_world(&mut self, app: &mut App) {
+    /// Spawns the scene the game starts in.
+    ///
+    /// The scene names its assets by their paths, and a path has one id on
+    /// every machine (docs/architecture.md 11.1), so nothing of what the
+    /// scene says has to be patched in here.
+    fn spawn_render_world(app: &mut App) {
         let scene_h = app
             .assets_mut()
             .load::<SceneFile>(Path::new("scenes/ruins_outpost.scene.ron"));
-        let Some(mut scene) = app.assets().get(&scene_h).cloned() else {
+        let Some(scene) = app.assets().get(&scene_h).cloned() else {
             return;
         };
-        for bp in &mut scene.entities {
-            if let Some(tl) = &mut bp.tile_layer {
-                tl.tileset = self.tileset_id;
-            }
-            if let Some(sp) = &mut bp.sprite {
-                sp.sheet = match bp.name.as_deref() {
-                    Some("wanderer") => self.sheet_ids.wanderer,
-                    Some("archivist_npc") => self.sheet_ids.archivist,
-                    Some("shadow_golem") => self.sheet_ids.shadow_golem,
-                    Some("brazier_west" | "brazier_east") => self.sheet_ids.brazier,
-                    _ => sp.sheet,
-                };
-            }
-        }
         let mut alloc = gf_sim::ids::SimIdAllocator::new();
         let _ = spawn_scene(app.world_mut(), &scene, &mut alloc);
     }

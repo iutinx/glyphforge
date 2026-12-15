@@ -71,6 +71,32 @@ version it reads. The samples live in `tests/data/` of the crate that owns
 the format, one file per version, and a test holds each of them to the step
 that reads it.
 
+## Naming an asset in a file
+
+A field that refers to another asset (`AssetId`) takes **the path of the
+file or the id of it**, and both read as the same asset
+(docs/architecture.md 11.1):
+
+```ron
+(
+    version: 1,
+    name: "ruins_outpost",
+    entities: [
+        (name: Some("courtyard"),
+         tile_layer: Some((tileset: "tilesets/ruins.ron", columns: 16, height: 0, tiles: [5, 1]))),
+        (name: Some("wanderer"),
+         sprite: Some((sheet: "sprites/wanderer.ron", frame: 0, size: (x: 200, y: 300)))),
+    ],
+)
+```
+
+The path is relative to the asset root. The id is the UUIDv5 of the
+canonical path, so `gf_cli id <path>` prints what the engine writes when
+it saves a file itself; the files of the engine before this rule carried
+the uuid in the `("…")` form, and they still load. A path that does not
+resolve is the missing-asset placeholder of docs/architecture.md 11.7,
+not an error.
+
 ## Format pages
 
 - [Glyph set files (`*.glyphset.ron`)](glyph_set.md)

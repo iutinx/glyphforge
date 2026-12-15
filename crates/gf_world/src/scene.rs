@@ -283,6 +283,63 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_names_its_assets_by_their_paths() {
+        // A hand writes the path of the file; the engine derives the id
+        // of it, which is the id the asset server gives the same file
+        // (docs/architecture.md 11.1).
+        let text = r#"(
+    version: 1,
+    name: "paths",
+    entities: [
+        (
+            name: Some("wanderer"),
+            sprite: Some((sheet: "sprites/wanderer.ron", frame: 0, size: (x: 200, y: 300))),
+        ),
+        (
+            name: Some("courtyard"),
+            tile_layer: Some((tileset: "tilesets/ruins.ron", columns: 1, height: 0, tiles: [1])),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        assert_eq!(
+            scene.entities[0].sprite.as_ref().map(|sprite| sprite.sheet),
+            Some(AssetId::from_path("sprites/wanderer.ron"))
+        );
+        assert_eq!(
+            scene
+                .entities
+                .get(1)
+                .and_then(|bp| bp.tile_layer.as_ref())
+                .map(|layer| layer.tileset),
+            Some(AssetId::from_path("tilesets/ruins.ron"))
+        );
+    }
+
+    #[test]
+    fn a_scene_of_the_old_form_still_reads() {
+        // The files the engine wrote before an asset could be named by its
+        // path carry the uuid in the newtype form, and they still load: a
+        // project is not thrown away when the engine learns to read a path.
+        let text = r#"(
+    version: 1,
+    name: "old",
+    entities: [
+        (
+            name: Some("wanderer"),
+            sprite: Some((sheet: ("00000000-0000-0000-0000-000000000000"), frame: 0, size: (x: 200, y: 300))),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the old scene is read");
+        assert_eq!(
+            scene.entities[0].sprite.as_ref().map(|sprite| sprite.sheet),
+            Some(AssetId::nil()),
+            "the placeholder of a reference that is not said"
+        );
+    }
+
+    #[test]
     fn scene_ron_loads_and_spawns_deterministically() {
         let ron_text = r#"(
     version: 1,

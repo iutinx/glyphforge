@@ -34,6 +34,7 @@ pub mod archive;
 pub mod error;
 pub mod handle;
 pub mod loader;
+pub mod project;
 pub mod server;
 pub mod version;
 pub mod watcher;
@@ -47,6 +48,10 @@ pub use error::AssetError;
 pub use handle::{Handle, WeakHandle};
 pub use loader::{
     Asset, AssetLoader, CompositeFileSource, DiskRootsFileSource, FileSource, LoaderRegistry,
+};
+pub use project::{
+    LayerConfig, PROJECT_FILE_VERSION, PROJECT_MIGRATIONS, PlatformConfig, ProjectFile,
+    ProjectLoader, read_project, write_project,
 };
 pub use server::{AssetEvent, AssetServer, Assets};
 pub use version::{Migration, Versioned, read_versioned};

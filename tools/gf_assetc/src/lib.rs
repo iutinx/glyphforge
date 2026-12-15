@@ -7,9 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
-use gf_assets::{
-    ArchiveWriter, AssetError, AssetId, AssetLoader, FileSource, LoaderRegistry, fnv1a_64,
-};
+use gf_assets::{ArchiveWriter, AssetError, AssetLoader, FileSource, LoaderRegistry, fnv1a_64};
 use gf_cellgrid::{
     atlas::AtlasLoader, glyph_set::GlyphSetLoader, material::GlyphMaterialLoader,
     palette::PaletteLoader,
@@ -352,7 +350,7 @@ pub fn build_project(
             .and_then(|e| e.to_str())
             .unwrap_or("bin")
             .to_string();
-        writer.add_blob(rel, AssetId::default(), kind, 1, data);
+        writer.add_blob(rel, kind, 1, data);
     }
 
     let pack_file = fs::File::create(&pack_path)

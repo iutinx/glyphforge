@@ -2,6 +2,8 @@
 //!
 //! ```text
 //! gf_cli layers    check the crate layer rules (architecture.md 4.3)
+//! gf_cli id        the asset id of a path (architecture.md 11.1)
+//! gf_cli package   assemble a release bundle
 //! gf_cli help      show usage
 //! ```
 
@@ -17,6 +19,7 @@ Usage: gf_cli <command>
 
 Commands:
   layers    Check the crate layer rules (default)
+  id        Print the asset id of each path given
   package   Assemble a macOS .app/.zip or Windows .zip release bundle
   help      Show this message";
 
@@ -34,6 +37,7 @@ fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None | Some("layers") => check_layers(),
+        Some("id") => print_ids(&args[1..]),
         Some("package") => run_package(&args[1..]),
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
@@ -67,6 +71,19 @@ fn check_layers() -> anyhow::Result<()> {
     }
     eprintln!("\nSee docs/architecture.md section 4.3. Adding an exception requires an ADR.");
     anyhow::bail!("{} layer rule violation(s)", violations.len())
+}
+
+/// Prints the asset id of each path: the uuid a data file may write
+/// instead of the path, and the id the asset server gives the same file
+/// (docs/architecture.md 11.1).
+fn print_ids(args: &[String]) -> anyhow::Result<()> {
+    if args.is_empty() {
+        anyhow::bail!("usage: gf_cli id <path>...");
+    }
+    for path in args {
+        println!("{}  {}", gf_core::ids::AssetId::from_path(path), path);
+    }
+    Ok(())
 }
 
 fn run_package(args: &[String]) -> anyhow::Result<()> {

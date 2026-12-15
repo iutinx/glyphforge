@@ -1045,9 +1045,27 @@ Theme(
 
 ### 11.1 Asset identity and handles
 
-- Every asset has a stable `AssetId` (UUID) stored in a sidecar `.meta` file (or inside the file). Path is a human alias; renames/moves do not break references.
+- Every asset has a stable `AssetId`: the **UUIDv5 of the canonical path of
+  its file** (`AssetId::from_path`), in the engine's own uuid namespace. The
+  id of a file is therefore the same in a development build, in a release
+  build, in the packed archive and on every machine — which is what makes a
+  reference in a data file stable, and what lets the archive index answer
+  the question a handle asks. `AssetId::new` (a random uuid) is for an
+  asset that has no file of its own.
+- The canonical path is relative to the asset root, with forward slashes,
+  no leading `./` and no empty segment, so `"sprites/wanderer.ron"`,
+  `"./sprites/wanderer.ron"` and `"sprites\\wanderer.ron"` are one id.
+- A data file names its asset **by the path or by the id**, and both read
+  as the same asset (`AssetId::parse`): a hand writes
+  `tileset: "tilesets/ruins.ron"`, and the engine writes the uuid when it
+  saves a file. The files written before this rule carry the uuid in the
+  `("…")` newtype form, and they still load.
+- Renaming a file changes the id of it, and so breaks the references to it.
+  A sidecar `.meta` file that outlives a rename is **not built** (the
+  editor's asset browser is where a rename would be caught).
 - Runtime references use `Handle<T>` (strong; ref-counted) and `WeakHandle<T>`.
 - Dependencies are tracked: loading a scene loads its referenced textures, materials, tilesets, glyph sets, themes.
+- `gf_cli id <path>…` prints the id of a path, for a file written by hand.
 
 ### 11.2 Asset types (v1)
 

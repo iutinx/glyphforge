@@ -13,3 +13,6 @@ games/*/build/
 .DS_Store
 .idea/
 .vscode/
+
+# A replay recorded in the repository root by a play session
+/*.replay
