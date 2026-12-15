@@ -132,6 +132,7 @@ impl EditorSceneHost for VerticalSliceEditorHost {
             render_world,
             &mut rt_mut.tilesets,
             &mut rt_mut.sheets,
+            &mut rt_mut.texture_sets,
             &mut self.glyphize_settings,
             &self.graphics_settings,
             pmode,

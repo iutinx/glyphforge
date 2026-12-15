@@ -30,7 +30,7 @@ use std::num::NonZeroU64;
 use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::glam::UVec2;
 use gf_gpu::{FrameTimer, GpuContext, Inputs, PipelineCache, ShaderLibrary};
-use gf_world::projection::Projection25;
+use gf_world::projection::{Projection25, ScreenBox};
 use wgpu::{
     BindGroup, BindGroupLayout, BindingType, Buffer, BufferBindingType, BufferUsages, Color,
     ColorTargetState, Device, FragmentState, LoadOp, MultisampleState, PipelineCompilationOptions,
@@ -41,10 +41,13 @@ use wgpu::{
 
 use crate::error::RenderError;
 use crate::extract::{
-    ExtractedCamera, ExtractedSprite, ExtractedTileLayer, RenderWorld, the_picture,
+    ExtractedCamera, ExtractedPaintedLayer, ExtractedSprite, ExtractedTileLayer, RenderWorld,
+    the_picture,
 };
 use crate::gbuffer::GBuffer;
 use crate::sheet::{SheetAsset, SheetTexture, Sheets};
+use crate::texture_set::TextureSetTexture;
+use crate::texture_set::TextureSets;
 use crate::tileset::{TileDef, Tilesets};
 
 /// The name the scene shader is known by.
@@ -68,7 +71,8 @@ const NORMAL_OFFSET: u64 = 40;
 const MATERIAL_OFFSET: u64 = 44;
 const FRAME_AT_OFFSET: u64 = 48;
 const FRAME_SIZE_OFFSET: u64 = 52;
-const LAYER_OFFSET: u64 = 56;
+const DEPTH_SCALE_OFFSET: u64 = 56;
+const LAYER_OFFSET: u64 = 60;
 
 /// One thing of the picture, as the GPU draws it: a tile or a sprite.
 ///
@@ -117,10 +121,21 @@ pub struct TileInstance {
     pub frame_at: [u16; 2],
     /// How big the frame is, in pixels (a sprite).
     pub frame_size: [u16; 2],
-    /// Which layer of the sheet texture the sprite's sheet is.
+    /// How much a unit of the depth map moves the depth of a pixel, in
+    /// sub-units (a painted layer). The maps of a painted layer are the
+    /// layers of the textures of its set, and the depth of a pixel is the
+    /// depth of the plane of the layer plus what this says of the byte of
+    /// the depth map.
+    ///
+    /// It is before `layer` so that the struct has no padding of its own:
+    /// a `Pod` type may not have any, and the bytes of an instance are
+    /// uploaded as they are.
+    pub depth_scale: f32,
+    /// Which layer of the sheet texture the sprite's sheet is, or of the
+    /// textures of a painted layer.
     pub layer: u16,
     /// Padding, so that the instance is a whole number of sixteen bytes.
-    pub padding: [u16; 5],
+    pub padding: [u16; 3],
 }
 
 /// The uniforms of the pass: how big the picture is.
@@ -168,6 +183,7 @@ pub fn build_scene(
     tilesets: &mut Tilesets,
     sheets: &mut Sheets,
     texture: Option<&SheetTexture>,
+    texture_sets: &mut TextureSets,
 ) -> SceneFrame {
     let camera = render.camera.unwrap_or_default();
     let projection = camera.projection;
@@ -225,6 +241,16 @@ pub fn build_scene(
             }
         }
     }
+
+    // The painted layers, in the order of the extract, which is
+    // far-ones-first: a picture with a depth of its own stands among the
+    // tiles and the sprites by the depth of where it stands.
+    instances.extend(painted_instances(
+        &camera,
+        picture.as_ref(),
+        &render.painted_layers,
+        texture_sets,
+    ));
 
     // The sprites, in the order of the extract, which is far-ones-first
     // with the ties by identity. The sort below puts them among the
@@ -335,8 +361,9 @@ fn instance_of(
         material: u32::from(def.material),
         frame_at: [0; 2],
         frame_size: [0; 2],
+        depth_scale: 0.0,
         layer: 0,
-        padding: [0; 5],
+        padding: [0; 3],
     }
 }
 
@@ -399,9 +426,123 @@ fn sprite_instance(
         material: u32::from(sheet.file.material),
         frame_at,
         frame_size,
+        depth_scale: 0.0,
         layer,
-        padding: [0; 5],
+        padding: [0; 3],
     })
+}
+
+/// The instances of the painted layers of the extract.
+///
+/// The picture of a texture set is one instance of kind two, far ones
+/// first among themselves; a layer whose set is not loaded is not drawn,
+/// and the store says so once.
+fn painted_instances(
+    camera: &ExtractedCamera,
+    picture: Option<&ScreenBox>,
+    layers: &[ExtractedPaintedLayer],
+    sets: &mut TextureSets,
+) -> Vec<TileInstance> {
+    let projection = projection_of(camera);
+    let mut instances = Vec::new();
+    for layer in layers {
+        let Some(set) = sets.get(layer.texture_set) else {
+            sets.warn_missing(layer.texture_set);
+            continue;
+        };
+        let Some(map_layer) = sets.layer(layer.texture_set) else {
+            sets.warn_missing(layer.texture_set);
+            continue;
+        };
+        let map_layer = u16::try_from(map_layer).unwrap_or(u16::MAX);
+        let instance = painted_instance(camera, layer, set.size, map_layer);
+        if let Some(picture) = picture {
+            let reached = projection.screen_box_at(
+                layer.position,
+                layer.height,
+                Vec2Fx::new(
+                    layer.position.x.saturating_add(layer.size.x),
+                    layer.position.y,
+                ),
+                layer.height.saturating_add(layer.size.y),
+                camera.position,
+                camera.height,
+                camera.zoom,
+            );
+            if !reached.overlaps(picture) {
+                continue;
+            }
+        }
+        instances.push(instance);
+    }
+    instances
+}
+
+/// The instance of one painted layer.
+///
+/// The picture stands up in the world the way a sprite does: the near
+/// corner is where it stands, the right edge is its width along x, and
+/// the up edge is its height above the ground. The colour, the way it
+/// faces, the depth of every pixel and the material come from the maps of
+/// the texture set, and the maps are the layer of the textures that
+/// `layer` names. The frame of the maps is the size of the set: a set
+/// that is smaller than the textures of the sets sits in the top left of
+/// its layer.
+fn painted_instance(
+    camera: &ExtractedCamera,
+    layer: &ExtractedPaintedLayer,
+    size: UVec2,
+    map_layer: u16,
+) -> TileInstance {
+    let projection = projection_of(camera);
+    let base = projection.project_at(
+        layer.position,
+        layer.height,
+        camera.position,
+        camera.height,
+        camera.zoom,
+    );
+    let right = Vec2Fx::new(
+        layer.position.x.saturating_add(layer.size.x),
+        layer.position.y,
+    );
+    let top = projection.project_at(
+        layer.position,
+        layer.height.saturating_add(layer.size.y),
+        camera.position,
+        camera.height,
+        camera.zoom,
+    );
+    let right_at = projection.project_at(
+        right,
+        layer.height,
+        camera.position,
+        camera.height,
+        camera.zoom,
+    );
+
+    TileInstance {
+        origin: [base.x, base.y],
+        edge_x: [right_at.x - base.x, right_at.y - base.y],
+        edge_y: [top.x - base.x, top.y - base.y],
+        depth: base.depth,
+        depth_v: top.depth - base.depth,
+        kind: 2,
+        albedo: 0,
+        normal: 0,
+        material: 0,
+        frame_at: [0, 0],
+        frame_size: [
+            u16::try_from(size.x).unwrap_or(u16::MAX),
+            u16::try_from(size.y).unwrap_or(u16::MAX),
+        ],
+        // The depth of an instance is in units of the world, and the
+        // scale of the map is said in sub-units: the one is the other
+        // over `SUB`.
+        depth_scale: as_f32(i64::from(layer.depth_scale)) / as_f32(i64::from(SUB)),
+        layer: map_layer,
+        padding: [0; 3],
+    }
 }
 
 /// The source of the scene shader.
@@ -436,6 +577,7 @@ pub struct ScenePass {
     instance_capacity: u64,
     sheet_layout: BindGroupLayout,
     sampler: wgpu::Sampler,
+    texture_set_layout: BindGroupLayout,
 }
 
 impl ScenePass {
@@ -482,6 +624,7 @@ impl ScenePass {
             }],
         });
         let instances = Self::empty_instances(&device);
+        let texture_set_layout = texture_set_layout(&device);
         let sheet_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene sheets"),
             entries: &[
@@ -526,6 +669,7 @@ impl ScenePass {
             instances,
             sheet_layout,
             sampler,
+            texture_set_layout,
             instance_capacity: 0,
         })
     }
@@ -548,6 +692,40 @@ impl ScenePass {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        })
+    }
+
+    /// The bind group of the maps of the painted layers.
+    fn texture_set_group(
+        device: &Device,
+        layout: &BindGroupLayout,
+        sets: &TextureSetTexture,
+    ) -> BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene texture sets"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(sets.albedo_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(sets.normal_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(sets.depth_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(sets.material_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(sets.emissive_view()),
                 },
             ],
         })
@@ -578,6 +756,7 @@ impl ScenePass {
         library: &ShaderLibrary,
         layout: &BindGroupLayout,
         sheet_layout: &BindGroupLayout,
+        texture_set_layout: &BindGroupLayout,
         cache: &'p mut PipelineCache<SceneKey, RenderPipeline>,
     ) -> Result<&'p RenderPipeline, RenderError> {
         let source = library
@@ -594,7 +773,7 @@ impl ScenePass {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(SCENE_SHADER_NAME),
-            bind_group_layouts: &[Some(layout), Some(sheet_layout)],
+            bind_group_layouts: &[Some(layout), Some(sheet_layout), Some(texture_set_layout)],
             immediate_size: 0,
         });
 
@@ -648,12 +827,14 @@ impl ScenePass {
     /// # Errors
     ///
     /// Returns an error when the pipeline cannot be built.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         context: &GpuContext,
         gbuffer: &GBuffer,
         frame: &SceneFrame,
         sheets: &SheetTexture,
+        texture_sets: &TextureSetTexture,
         timer: Option<&FrameTimer>,
         part: u32,
     ) -> Result<(), RenderError> {
@@ -662,6 +843,7 @@ impl ScenePass {
             &self.library,
             &self.layout,
             &self.sheet_layout,
+            &self.texture_set_layout,
             &mut self.cache,
         )?;
 
@@ -681,6 +863,8 @@ impl ScenePass {
 
         let sheet_group =
             Self::sheet_group(&self.device, &self.sheet_layout, &self.sampler, sheets);
+        let texture_set_group =
+            Self::texture_set_group(&self.device, &self.texture_set_layout, texture_sets);
 
         let count = u32::try_from(frame.instances.len()).unwrap_or(u32::MAX);
         let mut encoder = self
@@ -701,6 +885,7 @@ impl ScenePass {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &sheet_group, &[]);
+            pass.set_bind_group(2, &texture_set_group, &[]);
             if !frame.instances.is_empty() {
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 // Two triangles of a quad: six vertices an instance.
@@ -746,6 +931,53 @@ fn as_f32(value: i64) -> f32 {
     {
         value as f32
     }
+}
+
+/// The layout of the bind group of the maps of the painted layers.
+///
+/// Five 2D array textures, one layer a texture set: the colour, the normal
+/// and the glow are colours; the depth is a float a pixel and the material
+/// is a number, and neither of those is filtered (docs/architecture.md
+/// 8.3).
+fn texture_set_layout(device: &Device) -> BindGroupLayout {
+    let color = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("scene texture sets"),
+        entries: &[
+            color(0),
+            color(1),
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            color(4),
+        ],
+    })
 }
 
 /// The layout of the instances, as the vertex stage reads them.
@@ -810,9 +1042,14 @@ fn instance_layout() -> VertexBufferLayout<'static> {
                 shader_location: 10,
             },
             wgpu::VertexAttribute {
+                format: VertexFormat::Float32,
+                offset: DEPTH_SCALE_OFFSET,
+                shader_location: 11,
+            },
+            wgpu::VertexAttribute {
                 format: VertexFormat::Uint16,
                 offset: LAYER_OFFSET,
-                shader_location: 11,
+                shader_location: 12,
             },
         ],
     }
@@ -893,6 +1130,8 @@ fn gbuffer_targets() -> [Option<ColorTargetState>; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::texture_set::{TextureSetAsset, TextureSetFile, TextureSetMaps};
 
     use gf_assets::AssetId;
     use gf_cellgrid::color::Rgba8;
@@ -1125,7 +1364,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 1);
         let instance = frame.instances[0];
@@ -1161,7 +1407,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         let instance = frame.instances[0];
         // A unit ahead: three pixels up the screen, which is negative y
@@ -1181,7 +1434,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         let instance = frame.instances[0];
         // The tileset says the tile is a unit up: six pixels up the
@@ -1206,11 +1466,125 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         let instance = frame.instances[0];
         assert!((instance.origin[1] + 6.0).abs() < 1.0e-4);
         assert!((instance.depth - 0.25).abs() < 1.0e-4);
+    }
+
+    /// A store with one texture set of two by two pixels, and the
+    /// identity it is under.
+    fn texture_sets() -> (TextureSets, AssetId) {
+        let id = AssetId::from_path("painted/test.ron");
+        let mut store = TextureSets::new();
+        store.insert(
+            id,
+            TextureSetAsset {
+                file: TextureSetFile::default(),
+                size: UVec2::new(2, 2),
+                maps: TextureSetMaps {
+                    albedo: [[255_u8, 0, 0, 255]; 4].concat(),
+                    normal: [[200_u8, 128, 128, 255]; 4].concat(),
+                    depth: vec![128; 4],
+                    material: vec![3; 4],
+                    emissive: [[10_u8, 20, 30, 255]; 4].concat(),
+                    shadow: vec![255; 4],
+                },
+            },
+        );
+        (store, id)
+    }
+
+    /// A painted layer at a place, of a size, with a scale of the map.
+    fn painted_layer(
+        id: u64,
+        set: AssetId,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        depth_scale: i32,
+    ) -> ExtractedPaintedLayer {
+        ExtractedPaintedLayer {
+            identity: SimId::new(id),
+            position: Vec2Fx::new(x, y),
+            height: 0,
+            depth: 0.0,
+            texture_set: set,
+            size: Vec2Fx::new(width, height),
+            depth_scale,
+        }
+    }
+
+    #[test]
+    fn a_painted_layer_is_one_instance_of_its_own_kind() {
+        let (mut sets, set) = texture_sets();
+        let render = RenderWorld {
+            camera: Some(camera_at(0, 0, 1.0)),
+            painted_layers: vec![painted_layer(7, set, 0, 0, 512, 256, 128)],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            None,
+            &mut Tilesets::new(),
+            &mut Sheets::new(),
+            None,
+            &mut sets,
+        );
+
+        assert_eq!(frame.instances.len(), 1, "the picture is one instance");
+        let instance = frame.instances[0];
+        assert_eq!(instance.kind, 2, "a painted layer is kind two");
+        assert_eq!(instance.layer, 0, "the one set is the first layer");
+        assert_eq!(instance.frame_size, [2, 2], "the maps are two by two");
+        // The maps of a painted layer are its own: the colour, the normal
+        // and the material come from the textures, not from the instance.
+        assert_eq!(instance.albedo, 0);
+        assert_eq!(instance.normal, 0);
+        assert_eq!(instance.material, 0);
+        assert!(
+            (instance.depth_scale - 0.5).abs() < 1.0e-4,
+            "128 sub-units of the map is half a unit of the world"
+        );
+    }
+
+    #[test]
+    fn a_painted_layer_whose_set_is_not_loaded_is_not_drawn() {
+        let (mut sets, set) = texture_sets();
+        let missing = AssetId::from_path("painted/missing.ron");
+        let render = RenderWorld {
+            camera: Some(camera_at(0, 0, 1.0)),
+            painted_layers: vec![
+                painted_layer(1, set, 0, 0, 256, 256, 0),
+                painted_layer(2, missing, 0, 0, 256, 256, 0),
+            ],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            None,
+            &mut Tilesets::new(),
+            &mut Sheets::new(),
+            None,
+            &mut sets,
+        );
+
+        assert_eq!(
+            frame.instances.len(),
+            1,
+            "the picture whose maps are there is drawn, and the other is not"
+        );
     }
 
     #[test]
@@ -1234,6 +1608,7 @@ mod tests {
             &mut store,
             &mut Sheets::new(),
             None,
+            &mut TextureSets::new(),
         );
 
         assert_eq!(frame.instances.len(), 17);
@@ -1258,7 +1633,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 9);
     }
@@ -1279,7 +1661,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 2);
         assert!(
@@ -1302,7 +1691,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances[0].origin[0], 0.0);
         assert_eq!(frame.instances[1].origin[0], 6.0);
@@ -1319,7 +1715,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 1);
         assert_eq!(
@@ -1339,7 +1742,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 1);
     }
@@ -1355,7 +1765,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 0);
     }
@@ -1371,7 +1788,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances.len(), 0);
     }
@@ -1389,7 +1813,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert!((frame.instances[0].origin[0] + 12.0).abs() < 1.0e-4);
     }
@@ -1405,7 +1836,14 @@ mod tests {
             ..RenderWorld::default()
         };
 
-        let frame = build_scene(&render, None, &mut store, &mut Sheets::new(), None);
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
 
         assert_eq!(frame.instances[0].edge_x, [12.0, 0.0]);
         assert!((frame.instances[0].edge_y[1] + 6.0).abs() < 1.0e-4);

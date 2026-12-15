@@ -10,7 +10,7 @@ use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
 use gf_reflect::ReflectValue;
 use gf_sim::ids::SimIdAllocator;
-use gf_world::components::{Identity, Name, TileLayer, Transform25};
+use gf_world::components::{Identity, Name, PaintedLayer, TileLayer, Transform25};
 use gf_world::ecs::{Entity, World};
 use gf_world::scene::EntityBlueprint;
 use gf_world::{Camera25, Collider, GraphicsSettings, Light25, Material, Sprite, TypeRegistry};
@@ -492,6 +492,7 @@ pub fn capture_entity_blueprint(world: &World, entity: Entity, sim_id: SimId) ->
         transform: er.get::<Transform25>().copied(),
         sprite: er.get::<Sprite>().cloned(),
         tile_layer: er.get::<TileLayer>().cloned(),
+        painted_layer: er.get::<PaintedLayer>().cloned(),
         material: er.get::<Material>().cloned(),
         light: er.get::<Light25>().copied(),
         collider: er.get::<Collider>().copied(),

@@ -47,8 +47,8 @@ use gf_render::{
     Layer, LayerUniforms, LightingPass, LitTarget, MaterialRegistry, MaterialTable, ParticleSystem,
     PostFinalParams, PostFinalPass, PostFinalRecordCtx, PresentPass, RenderError, RenderWorld,
     SceneFrame, ScenePass, ScreenShake, SheetAsset, SheetLoader, SheetTexture, Sheets,
-    TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass, WORLD_HDR_FORMAT, WorldCellBuffers,
-    WorldColorTarget, build_scene,
+    TextureSetTexture, TextureSets, TilesetAsset, TilesetLoader, Tilesets, ViewMode, ViewPass,
+    WORLD_HDR_FORMAT, WorldCellBuffers, WorldColorTarget, build_scene,
 };
 use gf_world::GraphicsSettings;
 use gf_world::components::{Light25, LightKind, Sprite, TickInput, Transform25};
@@ -443,6 +443,12 @@ pub(crate) struct State {
     /// Whether the sheets changed on disk, or are new: the texture of
     /// them has to be made again.
     pub(crate) sheets_dirty: bool,
+    /// The maps of the painted layers, by the identity of their asset.
+    pub(crate) texture_sets: TextureSets,
+    /// Whether the texture sets changed: the textures of them have to be
+    /// made again.
+    #[allow(dead_code)]
+    pub(crate) texture_sets_dirty: bool,
     /// Handles to the demo glyph materials, in slot order.
     material_handles: Vec<Handle<GlyphMaterialAsset>>,
     /// Loaded glyph materials, in slot order.
@@ -514,6 +520,8 @@ impl State {
             sheets: Sheets::new(),
             sheet_handle: None,
             sheets_dirty: false,
+            texture_sets: TextureSets::new(),
+            texture_sets_dirty: false,
             material_handles: Vec::new(),
             materials: Vec::new(),
             materials_dirty: false,
@@ -599,6 +607,8 @@ struct Gpu {
     lit: Option<LitTarget>,
     /// The sprite sheets on the GPU, one layer a sheet.
     sheets: SheetTexture,
+    /// The maps of the painted layers on the GPU, one layer a set.
+    texture_set_tex: TextureSetTexture,
     /// The atlas of the glyphs, on the GPU.
     atlas_texture: Option<AtlasTexture>,
     /// The cells of the layer, on the GPU.
@@ -640,6 +650,8 @@ impl Gpu {
         // The sheets start empty: one layer of one transparent pixel,
         // which is what an empty store builds.
         let sheets = SheetTexture::new(context.device(), context.queue(), &Sheets::new());
+        let texture_set_tex =
+            TextureSetTexture::new(context.device(), context.queue(), &TextureSets::new());
         Ok(Self {
             context,
             surface: Some(surface),
@@ -669,6 +681,7 @@ impl Gpu {
             gbuffer: None,
             lit: None,
             sheets,
+            texture_set_tex,
             atlas_texture: None,
             layer: None,
             grid: UVec2::ZERO,
@@ -1304,6 +1317,11 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
     // and the instances of the picture are built with them.
     if state.sheets_dirty {
         gpu.sheets = SheetTexture::new(gpu.context.device(), gpu.context.queue(), &state.sheets);
+        gpu.texture_set_tex = TextureSetTexture::new(
+            gpu.context.device(),
+            gpu.context.queue(),
+            &state.texture_sets,
+        );
         state.sheets_dirty = false;
         tracing::info!(
             sheets = state.sheets.len(),
@@ -1317,6 +1335,7 @@ fn draw(app: &mut App, state: &Rc<RefCell<State>>) {
             &mut state.tilesets,
             &mut state.sheets,
             Some(&gpu.sheets),
+            &mut state.texture_sets,
         )
     } else {
         SceneFrame::default()
@@ -1534,6 +1553,7 @@ fn draw_world_view(
         gbuffer,
         frame,
         &gpu.sheets,
+        &gpu.texture_set_tex,
         Some(&gpu.timer),
         0,
     ) {
@@ -1642,6 +1662,7 @@ fn draw_glyphized_world(
         gbuffer,
         frame,
         &gpu.sheets,
+        &gpu.texture_set_tex,
         Some(&gpu.timer),
         0,
     ) {

@@ -28,6 +28,7 @@ use crate::present::{Layer, PresentPass};
 use crate::scene::{ScenePass, build_scene};
 use crate::shake::ScreenShake;
 use crate::sheet::{SheetTexture, Sheets};
+use crate::texture_set::{TextureSetTexture, TextureSets};
 use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
 use crate::upload::{AtlasTexture, GlyphDescBuffer};
@@ -95,6 +96,7 @@ pub struct WorldPipeline {
     lit: Option<LitTarget>,
     world_color: Option<WorldColorTarget>,
     sheets: SheetTexture,
+    texture_sets: TextureSetTexture,
     world_atlas_tex: Option<AtlasTexture>,
     world_atlas_cols: u32,
     world_atlas_cell_px: UVec2,
@@ -124,6 +126,7 @@ impl WorldPipeline {
         let post_final = PostFinalPass::new(gpu)?;
         let material_table = MaterialTable::new(gpu.device());
         let sheets = SheetTexture::new(gpu.device(), gpu.queue(), &Sheets::new());
+        let texture_sets = TextureSetTexture::new(gpu.device(), gpu.queue(), &TextureSets::new());
         Ok(Self {
             present,
             scene,
@@ -147,6 +150,7 @@ impl WorldPipeline {
             lit: None,
             world_color: None,
             sheets,
+            texture_sets,
             world_atlas_tex: None,
             world_atlas_cols: 16,
             world_atlas_cell_px: UVec2::new(6, 12),
@@ -203,6 +207,15 @@ impl WorldPipeline {
         self.sheets = SheetTexture::new(gpu.device(), gpu.queue(), sheets);
     }
 
+    /// Re-uploads the array textures of the maps of the painted layers.
+    ///
+    /// The maps of the texture sets are five 2D array textures, one layer
+    /// a set (docs/architecture.md 7.3): they are built when the sets
+    /// change, and the scene pass binds them.
+    pub fn set_texture_sets(&mut self, gpu: &GpuContext, sets: &TextureSets) {
+        self.texture_sets = TextureSetTexture::new(gpu.device(), gpu.queue(), sets);
+    }
+
     /// Mutable access to the cosmetic particle system.
     pub fn particles_mut(&mut self) -> &mut ParticleSystem {
         &mut self.particles
@@ -245,6 +258,7 @@ impl WorldPipeline {
         render_world: &RenderWorld,
         tilesets: &mut Tilesets,
         sheets: &mut Sheets,
+        texture_sets: &mut TextureSets,
         glyphize: &mut GlyphizeSettings,
         graphics: &GraphicsSettings,
         view_mode: PipelineViewMode,
@@ -268,6 +282,7 @@ impl WorldPipeline {
             render_world,
             tilesets,
             sheets,
+            texture_sets,
             glyphize,
             graphics,
             view_mode,
@@ -300,6 +315,7 @@ impl WorldPipeline {
         render_world: &RenderWorld,
         tilesets: &mut Tilesets,
         sheets: &mut Sheets,
+        texture_sets: &mut TextureSets,
         glyphize: &mut GlyphizeSettings,
         graphics: &GraphicsSettings,
         view_mode: PipelineViewMode,
@@ -338,11 +354,19 @@ impl WorldPipeline {
             tilesets,
             sheets,
             Some(&self.sheets),
+            texture_sets,
         );
 
         let t0 = Instant::now();
-        self.scene
-            .draw(gpu, gbuffer, &frame, &self.sheets, None, 0)?;
+        self.scene.draw(
+            gpu,
+            gbuffer,
+            &frame,
+            &self.sheets,
+            &self.texture_sets,
+            None,
+            0,
+        )?;
         let d_scene = t0.elapsed();
 
         let camera = render_world.camera.unwrap_or_default();
@@ -716,6 +740,7 @@ mod tests {
                 projection: Projection25::default(),
             }),
             tile_layers: Vec::new(),
+            painted_layers: Vec::new(),
             sprites: Vec::new(),
             lights: vec![ExtractedLight {
                 identity: SimId::new(1),
@@ -744,6 +769,7 @@ mod tests {
 
         let mut tilesets = Tilesets::new();
         let mut sheets = Sheets::new();
+        let mut texture_sets = TextureSets::new();
         let mut glyphize = GlyphizeSettings::default();
         let graphics = GraphicsSettings::default();
 
@@ -755,6 +781,7 @@ mod tests {
                 &render_world,
                 &mut tilesets,
                 &mut sheets,
+                &mut texture_sets,
                 &mut glyphize,
                 &graphics,
                 PipelineViewMode::FinalPicture,

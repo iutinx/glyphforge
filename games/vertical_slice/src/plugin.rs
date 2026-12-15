@@ -22,8 +22,9 @@ use gf_input::{
 use gf_platform::dirs::UserDirs;
 use gf_platform::fs::UserDirKind;
 use gf_render::{
-    ExtractCtx, PipelineViewMode, RenderWorld, SheetAsset, SheetLoader, Sheets, TilesetAsset,
-    TilesetLoader, Tilesets, UiOverlay, WorldPipeline, extract, present_policy_for,
+    ExtractCtx, PipelineViewMode, RenderWorld, SheetAsset, SheetLoader, Sheets, TextureSetLoader,
+    TextureSets, TilesetAsset, TilesetLoader, Tilesets, UiOverlay, WorldPipeline, extract,
+    present_policy_for,
 };
 use gf_ui::{StringTable, StringTableLoader, Theme, ThemeLoader, UiEvent, UiState};
 use gf_world::components::TickInput;
@@ -223,6 +224,9 @@ pub(crate) struct SliceRuntime {
     pub(crate) tilesets: Tilesets,
     pub(crate) sheets: Sheets,
     pub(crate) sheets_dirty: bool,
+    /// The maps of the painted layers, by the id of their file.
+    pub(crate) texture_sets: TextureSets,
+    pub(crate) texture_sets_dirty: bool,
     material_handles: Vec<Handle<GlyphMaterialAsset>>,
     pub(crate) materials: Vec<GlyphMaterialAsset>,
     pub(crate) materials_dirty: bool,
@@ -285,6 +289,8 @@ impl SliceRuntime {
             tilesets: Tilesets::new(),
             sheets: Sheets::new(),
             sheets_dirty: false,
+            texture_sets: TextureSets::new(),
+            texture_sets_dirty: false,
             material_handles: Vec::new(),
             materials: Vec::new(),
             materials_dirty: false,
@@ -766,6 +772,7 @@ impl SliceRuntime {
         self.render_world = Some(extract(app.world_mut(), &ctx));
     }
 
+    #[allow(clippy::too_many_lines)]
     fn on_render(&mut self, app: &mut App) {
         let Some(handle) = app.window_handle().cloned() else {
             return;
@@ -818,6 +825,11 @@ impl SliceRuntime {
             gpu.pipeline.set_sheets(&gpu.context, &self.sheets);
             self.sheets_dirty = false;
         }
+        if self.texture_sets_dirty {
+            gpu.pipeline
+                .set_texture_sets(&gpu.context, &self.texture_sets);
+            self.texture_sets_dirty = false;
+        }
 
         if gpu.surface.size() != win_size {
             gpu.surface.resize(win_size.0, win_size.1);
@@ -865,6 +877,7 @@ impl SliceRuntime {
             render_world,
             &mut self.tilesets,
             &mut self.sheets,
+            &mut self.texture_sets,
             &mut self.glyphize,
             &self.graphics,
             self.view_mode,
@@ -897,6 +910,7 @@ pub fn register_loaders(server: &mut AssetServer) {
     server.add_loader(Box::new(BindingsLoader));
     server.add_loader(Box::new(TilesetLoader));
     server.add_loader(Box::new(SheetLoader));
+    server.add_loader(Box::new(TextureSetLoader));
     server.add_loader(Box::new(GlyphMaterialLoader));
     server.add_loader(Box::new(ThemeLoader));
     server.add_loader(Box::new(StringTableLoader));

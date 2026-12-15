@@ -4,7 +4,7 @@
 //! `docs/formats/versioned_ron.md` (docs/architecture.md 11.2, 11.3).
 
 use std::any::Any;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gf_assets::{AssetError, AssetLoader, FileSource, Migration, Versioned, read_versioned};
 use gf_core::fixed::Vec2Fx;
@@ -14,18 +14,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::camera::Camera25;
 use crate::components::{
-    Collider, Identity, Light25, Material, Name, Sprite, TileLayer, Transform25,
+    Collider, Identity, Light25, Material, Name, PaintedLayer, Sprite, TileLayer, Transform25,
 };
 use crate::ecs::{Entity, World, sorted_by_identity, spawn};
 
 /// Current format version for `*.scene.ron` files.
-pub const SCENE_FILE_VERSION: u32 = 1;
+pub const SCENE_FILE_VERSION: u32 = 2;
 
 /// Current format version for `*.prefab.ron` files.
 pub const PREFAB_FILE_VERSION: u32 = 1;
 
-/// Migration table for scene files (empty at v1).
-const SCENE_MIGRATIONS: &[Migration] = &[];
+/// Migration table for scene files.
+///
+/// Version 2 adds the painted layer of an entity, and nothing else: the
+/// field has a default, so a file of version 1 is a file of version 2 that
+/// does not say it, and the step only moves the version of the file. The
+/// scene of the slice is written by hand and by the editor, so the step is
+/// the textual one the glyph materials use, and not a round trip through
+/// the value (a value of a scene does not survive: `kind: Point` is a unit
+/// of an enum in the value, and the reader would lose it).
+const SCENE_MIGRATIONS: &[Migration] = &[Migration {
+    from: 1,
+    migrate: |bytes| {
+        let text = std::str::from_utf8(bytes).map_err(|error| AssetError::Parse {
+            path: PathBuf::from("scene.ron"),
+            message: error.to_string(),
+        })?;
+        let migrated = text.replacen("version: 1", "version: 2", 1);
+        Ok(migrated.into_bytes())
+    },
+}];
 
 /// Migration table for prefab files (empty at v1).
 const PREFAB_MIGRATIONS: &[Migration] = &[];
@@ -44,6 +62,8 @@ pub struct EntityBlueprint {
     pub sprite: Option<Sprite>,
     /// Tile layer grid.
     pub tile_layer: Option<TileLayer>,
+    /// Painted layer: a picture with the maps of its own surface.
+    pub painted_layer: Option<PaintedLayer>,
     /// Surface and glyph material.
     pub material: Option<Material>,
     /// 2.5D light source.
@@ -73,6 +93,9 @@ impl EntityBlueprint {
         }
         if let Some(tile_layer) = &self.tile_layer {
             entity_mut.insert(tile_layer.clone());
+        }
+        if let Some(painted_layer) = &self.painted_layer {
+            entity_mut.insert(painted_layer.clone());
         }
         if let Some(material) = &self.material {
             entity_mut.insert(material.clone());
@@ -134,6 +157,7 @@ impl SceneFile {
                 transform: entity_ref.get::<Transform25>().copied(),
                 sprite: entity_ref.get::<Sprite>().cloned(),
                 tile_layer: entity_ref.get::<TileLayer>().cloned(),
+                painted_layer: entity_ref.get::<PaintedLayer>().cloned(),
                 material: entity_ref.get::<Material>().cloned(),
                 light: entity_ref.get::<Light25>().copied(),
                 collider: entity_ref.get::<Collider>().copied(),
@@ -336,6 +360,66 @@ mod tests {
             scene.entities[0].sprite.as_ref().map(|sprite| sprite.sheet),
             Some(AssetId::nil()),
             "the placeholder of a reference that is not said"
+        );
+    }
+
+    #[test]
+    fn a_scene_carries_a_painted_layer() {
+        let text = r#"(
+    version: 2,
+    name: "painted",
+    entities: [
+        (
+            name: Some("waterfall"),
+            transform: Some((position: (x: 512, y: 1024), height: 0)),
+            painted_layer: Some((
+                texture_set: "painted/waterfall.ron",
+                size: (x: 1024, y: 768),
+                depth_scale: 128,
+            )),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        let layer = scene.entities[0]
+            .painted_layer
+            .as_ref()
+            .expect("the painted layer is there");
+        assert_eq!(
+            layer.texture_set,
+            AssetId::from_path("painted/waterfall.ron")
+        );
+        assert_eq!(layer.size, Vec2Fx::new(1024, 768));
+        assert_eq!(layer.depth_scale, 128);
+    }
+
+    #[test]
+    fn a_scene_of_version_one_migrates_to_the_version_of_the_engine() {
+        // Version 2 adds the painted layer, and a file of version 1 is a
+        // file of version 2 that does not say it (docs/architecture.md
+        // 11.3): the step moves the version, and the data is kept.
+        let text = r#"(
+    version: 1,
+    name: "old",
+    entities: [
+        (name: Some("torch"), light: Some((kind: Point, radius: 512, intensity: 200, colour: (r: 255, g: 180, b: 90, a: 255)))),
+    ],
+)"#;
+        let scene: SceneFile = read_versioned(
+            text.as_bytes(),
+            Path::new("scenes/old.scene.ron"),
+            SCENE_MIGRATIONS,
+            true,
+            &["entities"],
+        )
+        .expect("the scene of version 1 is migrated");
+        assert_eq!(scene.version, SCENE_FILE_VERSION);
+        assert_eq!(scene.name, "old");
+        assert!(scene.entities[0].painted_layer.is_none());
+        assert_eq!(
+            scene.entities[0].light.map(|light| light.kind),
+            Some(crate::components::LightKind::Point),
+            "the unit variant of the enum survives the migration"
         );
     }
 

@@ -18,13 +18,18 @@ use gf_core::glam::{IVec2, UVec2};
 use gf_gpu::GpuContext;
 use gf_gpu::config::GpuConfig;
 
-use crate::extract::{ExtractedCamera, ExtractedLight, ExtractedTileLayer, RenderWorld};
+use crate::extract::{
+    ExtractedCamera, ExtractedLight, ExtractedPaintedLayer, ExtractedTileLayer, RenderWorld,
+};
 use crate::gbuffer::{GBuffer, GBufferTarget};
 use crate::lighting::{LightingPass, LitTarget, gpu_lights, shade};
 use crate::offscreen::{Offscreen, read_texture_block};
 use crate::present::{Layer, PresentPass};
 use crate::scene::{SceneFrame, ScenePass, build_scene};
 use crate::sheet::{SheetAsset, SheetFile, SheetTexture, Sheets};
+use crate::texture_set::{
+    TextureSetAsset, TextureSetFile, TextureSetMaps, TextureSetTexture, TextureSets,
+};
 use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
 use gf_core::fixed::Vec2Fx;
@@ -969,6 +974,110 @@ impl Targets {
     }
 }
 
+/// A painted layer is a picture whose every pixel says what it is.
+///
+/// The test draws one that covers the picture, and reads the G-buffer
+/// back: the colour, the way the surface faces and the material all come
+/// from the maps of the texture set (docs/architecture.md 7.3). The depth
+/// is drawn twice, with the scale of the map and without it: what the map
+/// says is the difference between the two.
+#[test]
+fn a_painted_layer_writes_its_maps_into_the_g_buffer() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(64, 48);
+
+    // A set of one pixel: red, leaning to the right, half a unit deeper
+    // than the plane of the layer, material three, and a little glow.
+    let set = TextureSetAsset {
+        file: TextureSetFile::default(),
+        size: UVec2::new(1, 1),
+        maps: TextureSetMaps {
+            albedo: vec![255, 0, 0, 255],
+            normal: vec![255, 128, 128, 255],
+            depth: vec![128],
+            material: vec![3],
+            emissive: vec![64, 32, 0, 255],
+            shadow: vec![255],
+        },
+    };
+    let id = gf_assets::AssetId::from_path("painted/red.ron");
+    let mut sets = TextureSets::new();
+    sets.insert(id, set);
+
+    // The picture is wider and taller than the whole view: every pixel of
+    // the picture is this surface.
+    let layer = |depth_scale| ExtractedPaintedLayer {
+        identity: SimId::new(1),
+        position: Vec2Fx::ZERO,
+        height: 0,
+        depth: 0.0,
+        texture_set: id,
+        size: Vec2Fx::new(256 * 400, 256 * 300),
+        depth_scale,
+    };
+
+    let mut draw = |depth_scale: i32| -> (GBuffer, f32) {
+        let render = RenderWorld {
+            camera: Some(scene_camera()),
+            painted_layers: vec![layer(depth_scale)],
+            ..RenderWorld::default()
+        };
+        let frame = build_scene(
+            &render,
+            Some((size.x, size.y)),
+            &mut Tilesets::new(),
+            &mut Sheets::new(),
+            None,
+            &mut sets,
+        );
+        assert_eq!(frame.instances.len(), 1, "the picture is one instance");
+        assert_eq!(frame.instances[0].kind, 2);
+        let gbuffer = GBuffer::new(context.device(), size);
+        let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+        let texture = TextureSetTexture::new(context.device(), context.queue(), &sets);
+        scene
+            .draw(
+                &context,
+                &gbuffer,
+                &frame,
+                &no_sheets(&context),
+                &texture,
+                None,
+                0,
+            )
+            .expect("the painted layer is drawn");
+        let targets = Targets::read(&context, &gbuffer);
+        (gbuffer, targets.depth_at(32, 24))
+    };
+
+    let (flat, depth_flat) = draw(0);
+    let (_, depth_scaled) = draw(256);
+
+    let targets = Targets::read(&context, &flat);
+    let colour = targets.albedo_at(32, 24);
+    assert!(
+        colour[0] > 240 && colour[1] < 24 && colour[2] < 24,
+        "the pixel is the colour of the map: {colour:?}"
+    );
+    let normal = targets.normal_at(32, 24);
+    assert!(
+        normal[0] > 250 && (i32::from(normal[1]) - 128).abs() <= 1,
+        "the pixel faces the way the map says: {normal:?}"
+    );
+    assert_eq!(
+        targets.material_at(32, 24),
+        3,
+        "the pixel is material three"
+    );
+    assert!(
+        (depth_scaled - depth_flat - 128.0 / 255.0).abs() < 0.01,
+        "the map moves the depth by half a unit of the world: {depth_flat} -> {depth_scaled}"
+    );
+}
+
 /// The scene pass writes the four targets of the G-buffer.
 #[test]
 fn the_scene_pass_writes_the_g_buffer() {
@@ -995,13 +1104,22 @@ fn the_scene_pass_writes_the_g_buffer() {
         &mut store,
         &mut Sheets::new(),
         None,
+        &mut TextureSets::new(),
     );
     assert_eq!(frame.instances.len(), 4);
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut pass = ScenePass::new(&context).expect("the shader validates");
-    pass.draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
-        .expect("the scene is drawn");
+    pass.draw(
+        &context,
+        &gbuffer,
+        &frame,
+        &no_sheets(&context),
+        &no_texture_sets(&context),
+        None,
+        0,
+    )
+    .expect("the scene is drawn");
 
     let targets = Targets::read(&context, &gbuffer);
 
@@ -1100,12 +1218,21 @@ fn the_near_tile_holds_the_pixel() {
         &mut store,
         &mut Sheets::new(),
         None,
+        &mut TextureSets::new(),
     );
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut pass = ScenePass::new(&context).expect("the shader validates");
-    pass.draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
-        .expect("the scene is drawn");
+    pass.draw(
+        &context,
+        &gbuffer,
+        &frame,
+        &no_sheets(&context),
+        &no_texture_sets(&context),
+        None,
+        0,
+    )
+    .expect("the scene is drawn");
 
     let material = read_texture_block(&context, gbuffer.texture(GBufferTarget::Material), size, 2)
         .expect("the material is read");
@@ -1143,13 +1270,22 @@ fn an_empty_scene_frame_draws_without_a_validation_error() {
         &mut store,
         &mut Sheets::new(),
         None,
+        &mut TextureSets::new(),
     );
     assert!(frame.instances.is_empty(), "no layers, no instances");
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut pass = ScenePass::new(&context).expect("the shader validates");
-    pass.draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
-        .expect("the empty frame is drawn");
+    pass.draw(
+        &context,
+        &gbuffer,
+        &frame,
+        &no_sheets(&context),
+        &no_texture_sets(&context),
+        None,
+        0,
+    )
+    .expect("the empty frame is drawn");
 
     let targets = Targets::read(&context, &gbuffer);
     assert_eq!(targets.material_at(3, 5), 0, "an empty frame draws nothing");
@@ -1159,6 +1295,12 @@ fn an_empty_scene_frame_draws_without_a_validation_error() {
 /// one transparent pixel, which is what an empty store builds.
 fn no_sheets(context: &GpuContext) -> SheetTexture {
     SheetTexture::new(context.device(), context.queue(), &Sheets::new())
+}
+
+/// The maps of no painted layer: one layer of one pixel, which is what
+/// an empty store builds.
+fn no_texture_sets(context: &GpuContext) -> TextureSetTexture {
+    TextureSetTexture::new(context.device(), context.queue(), &TextureSets::new())
 }
 
 /// The scene of the tests, drawn into a G-buffer.
@@ -1180,11 +1322,20 @@ fn drawn_scene(context: &GpuContext, size: UVec2) -> (SceneFrame, GBuffer) {
         &mut store,
         &mut Sheets::new(),
         None,
+        &mut TextureSets::new(),
     );
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(context).expect("the scene shader validates");
     scene
-        .draw(context, &gbuffer, &frame, &no_sheets(context), None, 0)
+        .draw(
+            context,
+            &gbuffer,
+            &frame,
+            &no_sheets(context),
+            &no_texture_sets(context),
+            None,
+            0,
+        )
         .expect("the scene is drawn");
     (frame, gbuffer)
 }
@@ -1426,12 +1577,21 @@ fn the_lighting_pass_lights_what_the_shader_says() {
         &mut store,
         &mut Sheets::new(),
         None,
+        &mut TextureSets::new(),
     );
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
+        .draw(
+            &context,
+            &gbuffer,
+            &frame,
+            &no_sheets(&context),
+            &no_texture_sets(&context),
+            None,
+            0,
+        )
         .expect("the scene is drawn");
 
     let lit = LitTarget::new(context.device(), size);
@@ -1631,6 +1791,7 @@ fn the_sprite_is_drawn_into_the_g_buffer() {
         &mut tilesets,
         &mut store,
         Some(&texture),
+        &mut TextureSets::new(),
     );
     assert_eq!(frame.instances.len(), 1, "the sprite is one instance");
     assert_eq!(frame.instances[0].kind, 1);
@@ -1638,7 +1799,15 @@ fn the_sprite_is_drawn_into_the_g_buffer() {
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, &texture, None, 0)
+        .draw(
+            &context,
+            &gbuffer,
+            &frame,
+            &texture,
+            &no_texture_sets(&context),
+            None,
+            0,
+        )
         .expect("the scene is drawn");
 
     let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
@@ -1715,6 +1884,7 @@ fn a_raised_tile_in_front_of_a_sprite_holds_the_pixel() {
         &mut tilesets,
         &mut store,
         Some(&texture),
+        &mut TextureSets::new(),
     );
     assert_eq!(frame.instances.len(), 2, "a tile and a sprite");
     // The sprite is the farther one, so it is built first and drawn
@@ -1725,7 +1895,15 @@ fn a_raised_tile_in_front_of_a_sprite_holds_the_pixel() {
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, &texture, None, 0)
+        .draw(
+            &context,
+            &gbuffer,
+            &frame,
+            &texture,
+            &no_texture_sets(&context),
+            None,
+            0,
+        )
         .expect("the scene is drawn");
 
     let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
@@ -1783,13 +1961,22 @@ fn a_sheet_smaller_than_the_largest_draws_its_own_frames() {
         &mut tilesets,
         &mut store,
         Some(&texture),
+        &mut TextureSets::new(),
     );
     assert_eq!(frame.instances.len(), 1);
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, &texture, None, 0)
+        .draw(
+            &context,
+            &gbuffer,
+            &frame,
+            &texture,
+            &no_texture_sets(&context),
+            None,
+            0,
+        )
         .expect("the scene is drawn");
 
     let albedo = read_texture_block(&context, gbuffer.texture(GBufferTarget::Albedo), size, 4)
@@ -1833,12 +2020,21 @@ fn a_frame_without_lights_is_not_lit() {
         &mut store,
         &mut Sheets::new(),
         None,
+        &mut TextureSets::new(),
     );
 
     let gbuffer = GBuffer::new(context.device(), size);
     let mut scene = ScenePass::new(&context).expect("the scene shader validates");
     scene
-        .draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
+        .draw(
+            &context,
+            &gbuffer,
+            &frame,
+            &no_sheets(&context),
+            &no_texture_sets(&context),
+            None,
+            0,
+        )
         .expect("the scene is drawn");
 
     let lit = LitTarget::new(context.device(), size);

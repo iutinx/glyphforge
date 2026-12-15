@@ -30,7 +30,7 @@ use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::ids::SimId;
 use gf_world::camera::Camera25;
 use gf_world::components::{
-    Identity, Light25, LightKind, PreviousTransform, Sprite, TileLayer, Transform25,
+    Identity, Light25, LightKind, PaintedLayer, PreviousTransform, Sprite, TileLayer, Transform25,
 };
 use gf_world::ecs::World;
 use gf_world::projection::{Projection25, ScreenBox};
@@ -147,6 +147,34 @@ impl ExtractedTileLayer {
     }
 }
 
+/// A painted layer, as the renderer draws it.
+///
+/// The picture stands up in the world, the way a sprite does: how wide it
+/// is is along the x axis, and how tall it is is up, and the depth of it
+/// is the depth of where it stands. The maps of it (the colour, the way
+/// it faces, the depth of every pixel, the material and the glow) come
+/// with the texture set it names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedPaintedLayer {
+    /// Who it is, for the order of the drawing and the picking.
+    pub identity: SimId,
+    /// Where it stands, between the last two ticks.
+    pub position: Vec2Fx,
+    /// How high it stands above the ground, between the last two ticks,
+    /// in sub-units.
+    pub height: i32,
+    /// How far away it is. The larger it is, the further away it is, and
+    /// the further ones are drawn first.
+    pub depth: f32,
+    /// The asset of the texture set.
+    pub texture_set: AssetId,
+    /// How wide and how tall it is in the world, in sub-units.
+    pub size: Vec2Fx,
+    /// How much a unit of the depth map moves the depth of a pixel, in
+    /// sub-units.
+    pub depth_scale: i32,
+}
+
 /// A light, as the renderer lights with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExtractedLight {
@@ -181,6 +209,8 @@ pub struct RenderWorld {
     pub camera: Option<ExtractedCamera>,
     /// The layers of tiles, in the order of their identities.
     pub tile_layers: Vec<ExtractedTileLayer>,
+    /// The painted layers, far ones first.
+    pub painted_layers: Vec<ExtractedPaintedLayer>,
     /// The sprites, far ones first.
     pub sprites: Vec<ExtractedSprite>,
     /// The lights, in the order of their identities.
@@ -216,6 +246,14 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
     let mut tile_layers = the_tile_layers(world, alpha);
     tile_layers.sort_unstable_by_key(|layer| layer.identity);
 
+    let mut painted_layers = the_painted_layers(world, ctx, &camera, alpha, viewport);
+    painted_layers.sort_unstable_by(|one, other| {
+        other
+            .depth
+            .total_cmp(&one.depth)
+            .then_with(|| one.identity.cmp(&other.identity))
+    });
+
     let mut lights = the_lights(world, ctx, &camera, alpha, viewport);
     lights.sort_unstable_by_key(|light| light.identity);
 
@@ -232,6 +270,7 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
             projection: ctx.projection,
         }),
         tile_layers,
+        painted_layers,
         sprites,
         lights,
         settings,
@@ -304,6 +343,63 @@ fn the_tile_layers(world: &mut World, alpha: u8) -> Vec<ExtractedTileLayer> {
         });
     }
     tile_layers
+}
+
+/// The painted layers, culled against the picture and far ones first.
+fn the_painted_layers(
+    world: &mut World,
+    ctx: &ExtractCtx,
+    camera: &Camera25,
+    alpha: u8,
+    viewport: Option<(f32, f32)>,
+) -> Vec<ExtractedPaintedLayer> {
+    let mut layers = Vec::new();
+    let mut state = world.query::<(
+        &Identity,
+        &Transform25,
+        Option<&PreviousTransform>,
+        &PaintedLayer,
+    )>();
+    for (identity, transform, previous, layer) in state.iter(world) {
+        let (position, height) =
+            interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
+        let depth = ctx.projection.project(position, height, camera).depth;
+        if let Some((width, height_px)) = viewport {
+            let half = Vec2Fx::new(layer.size.x / 2, 0);
+            let box_of = ctx.projection.screen_box_at(
+                Vec2Fx::new(position.x - half.x, position.y),
+                height,
+                Vec2Fx::new(position.x + half.x, position.y),
+                height + layer.size.y,
+                camera.position,
+                camera.height,
+                camera.zoom,
+            );
+            let reached = ScreenBox {
+                min_x: box_of.min_x,
+                min_y: box_of.min_y,
+                max_x: box_of.max_x,
+                max_y: box_of.max_y,
+            };
+            if reached.max_x < 0.0
+                || reached.min_x > width
+                || reached.max_y < 0.0
+                || reached.min_y > height_px
+            {
+                continue;
+            }
+        }
+        layers.push(ExtractedPaintedLayer {
+            identity: identity.0,
+            position,
+            height,
+            depth,
+            texture_set: layer.texture_set,
+            size: layer.size,
+            depth_scale: layer.depth_scale,
+        });
+    }
+    layers
 }
 
 /// The lights, culled against the picture and not yet sorted.

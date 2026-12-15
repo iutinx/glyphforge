@@ -20,8 +20,8 @@ use gf_render::{
     GlyphDescBuffer, GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, Layer, LayerUniforms,
     LightingPass, LitTarget, MaterialRegistry, MaterialTable, Offscreen, ParticleSystem,
     PostFinalParams, PostFinalPass, PostFinalRecordCtx, PresentPass, ScenePass, ScreenShake,
-    SheetTexture, ViewMode, ViewPass, WORLD_HDR_FORMAT, WorldCellBuffers, WorldColorTarget,
-    build_scene,
+    SheetTexture, TextureSetTexture, ViewMode, ViewPass, WORLD_HDR_FORMAT, WorldCellBuffers,
+    WorldColorTarget, build_scene,
 };
 use gf_world::GraphicsSettings;
 
@@ -50,6 +50,7 @@ struct EditorGpuPasses {
     lit: Option<LitTarget>,
     world_color: Option<WorldColorTarget>,
     sheets: SheetTexture,
+    texture_sets: TextureSetTexture,
     atlas_texture: Option<AtlasTexture>,
     hud_layer: Option<Layer>,
     hud_grid: UVec2,
@@ -70,6 +71,11 @@ impl EditorGpuPasses {
         let material_table = MaterialTable::new(context.device());
         let sheets =
             SheetTexture::new(context.device(), context.queue(), &gf_render::Sheets::new());
+        let texture_sets = TextureSetTexture::new(
+            context.device(),
+            context.queue(),
+            &gf_render::TextureSets::new(),
+        );
         Ok(Self {
             pass,
             scene,
@@ -93,6 +99,7 @@ impl EditorGpuPasses {
             lit: None,
             world_color: None,
             sheets,
+            texture_sets,
             atlas_texture: None,
             hud_layer: None,
             hud_grid: UVec2::ZERO,
@@ -261,12 +268,19 @@ impl EditorSceneHost for SandboxEditorHost {
             &mut st_mut.tilesets,
             &mut st_mut.sheets,
             Some(&passes.sheets),
+            &mut st_mut.texture_sets,
         );
 
         let t0 = std::time::Instant::now();
-        passes
-            .scene
-            .draw(gpu, gbuffer, &frame, &passes.sheets, None, 0)?;
+        passes.scene.draw(
+            gpu,
+            gbuffer,
+            &frame,
+            &passes.sheets,
+            &passes.texture_sets,
+            None,
+            0,
+        )?;
         let d_scene = t0.elapsed();
 
         let camera = render.camera.unwrap_or_default();

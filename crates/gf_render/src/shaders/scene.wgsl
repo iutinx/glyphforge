@@ -28,6 +28,15 @@ struct Viewport {
 @group(0) @binding(0) var<uniform> viewport: Viewport;
 @group(1) @binding(0) var sheets: texture_2d_array<f32>;
 @group(1) @binding(1) var sheets_samp: sampler;
+// The maps of the painted layers: the colour, the way the surface faces,
+// the depth of a pixel, the material and the glow. One layer a texture
+// set, and a map the set does not have is filled with its default by the
+// renderer, so there is no branch here for a missing map.
+@group(2) @binding(0) var painted_albedo: texture_2d_array<f32>;
+@group(2) @binding(1) var painted_normal: texture_2d_array<f32>;
+@group(2) @binding(2) var painted_depth: texture_2d_array<f32>;
+@group(2) @binding(3) var painted_material: texture_2d_array<u32>;
+@group(2) @binding(4) var painted_emissive: texture_2d_array<f32>;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
@@ -42,6 +51,9 @@ struct Varying {
     @location(5) @interpolate(flat) frame_at: vec2<u32>,
     @location(6) @interpolate(flat) frame_size: vec2<u32>,
     @location(7) @interpolate(flat) layer: u32,
+    // How much a unit of the depth map moves the depth of a pixel, in the
+    // units of the depth of the layer (a painted layer).
+    @location(9) @interpolate(flat) depth_scale: f32,
     // Where the fragment is on the quad, from zero to one each way.
     @location(8) uv: vec2<f32>,
 };
@@ -60,7 +72,8 @@ fn vs_main(
     @location(8) kind: u32,
     @location(9) frame_at: vec2<u32>,
     @location(10) frame_size: vec2<u32>,
-    @location(11) layer: u32,
+    @location(11) depth_scale: f32,
+    @location(12) layer: u32,
 ) -> Varying {
     // The corner of the quad this vertex is: two triangles cover the
     // parallelogram, six vertices, and the first of them is the near
@@ -88,6 +101,7 @@ fn vs_main(
     out.frame_at = frame_at;
     out.frame_size = frame_size;
     out.layer = layer;
+    out.depth_scale = depth_scale;
     // The image of a sheet has its first row at the top, and the sprite
     // stands from its feet up, so the base of the sprite is the bottom of
     // the frame: the v of the texture runs against the v of the quad.
@@ -140,17 +154,47 @@ fn fs_main(surface: Varying) -> FragmentOut {
         }
         // The sheet is an sRGB texture, so what comes back of it is
         // already linear light; the albedo target is sRGB, and the driver
-        // encodes on the way out.
+        // encodes on the way out. The way a sprite faces and the material
+        // of it are said by the sheet, for the whole picture.
         out.albedo = vec4<f32>(colour.rgb, 1.0);
+        out.normal = unpack_rgba8(surface.normal);
+        out.depth = surface.depth;
+        out.material = surface.material;
+        out.emissive = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    } else if (surface.kind == 2u) {
+        // The painted layer: every pixel of the picture says what it is,
+        // from the maps of the texture set. The maps are the layer of the
+        // textures that `layer` names, and a set that is smaller than the
+        // textures sits in the top left of its layer, so the place is
+        // named in the pixels of the maps and the size of them.
+        let dims = vec2<f32>(textureDimensions(painted_albedo, 0));
+        let place = (vec2<f32>(surface.frame_at) + surface.uv * vec2<f32>(surface.frame_size)) / dims;
+        let pixel = vec2<u32>(place * dims);
+        let colour = textureLoad(painted_albedo, pixel, surface.layer, 0);
+        if (colour.a < 0.5) {
+            discard;
+        }
+        out.albedo = vec4<f32>(colour.rgb, 1.0);
+        out.normal = vec4<f32>(textureLoad(painted_normal, pixel, surface.layer, 0).rgb, 1.0);
+        // The depth of the pixel is the depth of the plane of the layer
+        // plus what the map says: the picture can lean towards the
+        // camera, or bulge.
+        let depth_map = textureLoad(painted_depth, pixel, surface.layer, 0).r;
+        out.depth = surface.depth + depth_map * surface.depth_scale;
+        out.material = textureLoad(painted_material, pixel, surface.layer, 0).r;
+        let glow = textureLoad(painted_emissive, pixel, surface.layer, 0);
+        out.emissive = vec4<f32>(glow.rgb * glow.a, 1.0);
     } else {
         // The tile: the tileset holds its colour in sRGB, and the target
-        // stores it back the way the tileset wrote it.
+        // stores it back the way the tileset wrote it. The way a tile
+        // faces and the material of it are said by the tileset, for the
+        // whole tile.
         let srgb = unpack_rgba8(surface.albedo);
         out.albedo = vec4<f32>(srgb_to_linear(srgb.rgb), srgb.a);
+        out.normal = unpack_rgba8(surface.normal);
+        out.depth = surface.depth;
+        out.material = surface.material;
+        out.emissive = vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
-    out.normal = unpack_rgba8(surface.normal);
-    out.depth = surface.depth;
-    out.material = surface.material;
-    out.emissive = vec4<f32>(0.0, 0.0, 0.0, 0.0);
     return out;
 }

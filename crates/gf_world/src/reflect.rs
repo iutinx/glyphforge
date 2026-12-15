@@ -13,8 +13,8 @@ use gf_reflect::{
 
 use crate::camera::{Camera25, CameraSnap};
 use crate::components::{
-    Collider, Identity, Light25, LightKind, Material, Name, PreviousTransform, Sprite, TileLayer,
-    Transform25,
+    Collider, Identity, Light25, LightKind, Material, Name, PaintedLayer, PreviousTransform,
+    Sprite, TileLayer, Transform25,
 };
 use crate::ecs::{Component, Entity, Mutable, Resource, World};
 
@@ -404,6 +404,49 @@ impl Reflect for TileLayer {
         }
     }
 }
+
+impl_reflect_struct!(
+    PaintedLayer,
+    "PaintedLayer",
+    [
+        (
+            texture_set,
+            FieldAttrs {
+                min: None,
+                max: None,
+                step: None,
+                unit: None,
+                readonly: true,
+                hidden: false,
+                affects_sim: false,
+            }
+        ),
+        (
+            size,
+            FieldAttrs {
+                min: Some(0.0),
+                max: None,
+                step: None,
+                unit: Some("u"),
+                readonly: false,
+                hidden: false,
+                affects_sim: true,
+            }
+        ),
+        (
+            depth_scale,
+            FieldAttrs {
+                min: Some(-4096.0),
+                max: Some(4096.0),
+                step: Some(16.0),
+                unit: Some("fx"),
+                readonly: false,
+                hidden: false,
+                affects_sim: false,
+            }
+        ),
+    ]
+);
 
 impl_reflect_struct!(
     Material,

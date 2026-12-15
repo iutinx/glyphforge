@@ -43,6 +43,7 @@ pub mod present;
 pub mod scene;
 pub mod shake;
 pub mod sheet;
+pub mod texture_set;
 pub mod tileset;
 pub mod uniforms;
 pub mod upload;
@@ -77,6 +78,10 @@ pub use present::{Layer, PresentPass, present_policy_for};
 pub use scene::{SceneFrame, ScenePass, SceneUniforms, TileInstance, build_scene};
 pub use shake::ScreenShake;
 pub use sheet::{SheetAsset, SheetFile, SheetLoader, SheetTexture, Sheets};
+pub use texture_set::{
+    TEXTURE_SET_FILE_VERSION, TextureSetAsset, TextureSetFile, TextureSetLoader, TextureSetMaps,
+    TextureSetTexture, TextureSets,
+};
 pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoader, Tilesets};
 pub use uniforms::LayerUniforms;
 pub use upload::{AtlasTexture, GlyphDescBuffer};
