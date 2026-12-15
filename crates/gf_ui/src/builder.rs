@@ -39,6 +39,22 @@ impl NodeBuilder {
         self
     }
 
+    /// Sets the index a menu's cursor starts at, clamped to its items.
+    ///
+    /// A tree that is rebuilt every frame forgets its cursor; the game
+    /// carries the last one back in here (a `UiEvent::MenuMoved` says
+    /// where it went, `UiEvent::MenuSelected` where it confirmed).
+    #[must_use]
+    pub fn selected(mut self, index: usize) -> Self {
+        if let Widget::Menu {
+            items, selected, ..
+        } = &mut self.widget
+        {
+            *selected = index.min(items.len().saturating_sub(1));
+        }
+        self
+    }
+
     /// Sets the gap between children in cells.
     #[must_use]
     pub fn gap(mut self, gap: u16) -> Self {

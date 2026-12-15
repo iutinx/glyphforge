@@ -57,6 +57,26 @@ deleted, and a regression test for the empty-instances draw guard
 (`974f277`) was added. **606 tests pass.** The forward look is
 `docs/next-steps.md`, which now carries the plan for milestone 10.
 
+Updated an eighth time, the same day: milestone 10 is built — the
+settings screen with its user config (M10a), the crash hook (M10b), the
+notarization of the packager and the release runbook (M10c), and the
+criterion benches (M10d). **619 tests pass.** What the author still owes
+the milestone is in `docs/packaging.md`: the Apple Developer ID run of
+the notarization, and the Windows checklist on real hardware.
+
+Updated a ninth time, the same day, on a bug the author met running the
+slice: **the slice had been rendering with no world and no strings since
+M8.** `ThemeFile` is `#[serde(default)]` at struct level, so the theme
+loader parses *any* `.ron` file, and it is registered before the string
+and scene loaders; the registry returned the first loader that parsed,
+and the server then refused the result ("the loader gave the wrong kind
+of asset") instead of trying the next loader. Fixed in `gf_assets`: the
+registry now takes the wanted `TypeId` and skips a loader that read the
+file as another kind (§11.3), and every loader declares its `required`
+fields so a foreign file is refused with "not of this kind". The slice
+loads its scene and strings through the full registry now, and a new
+acceptance test pins it. **623 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
@@ -128,7 +148,7 @@ is the two ADRs and their pictures, which were carried over by hand.
 ```sh
 cargo fmt --all --check                                # clean
 cargo clippy --workspace --all-targets --all-features -- -D warnings  # clean
-cargo test --workspace                                 # 606 tests
+cargo test --workspace                                 # 623 tests
 cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 191 edges)"
 cargo deny check                                       # all four checks ok
 ```

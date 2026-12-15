@@ -135,8 +135,13 @@ impl AssetLoader for PromptTableLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let file: PromptTableFile =
-            read_versioned(bytes, path, Self::migrations(), files.is_strict(), &[])?;
+        let file: PromptTableFile = read_versioned(
+            bytes,
+            path,
+            Self::migrations(),
+            files.is_strict(),
+            &["keyboard_mouse"],
+        )?;
         Ok(Box::new(PromptTable::from_file(file)))
     }
 }

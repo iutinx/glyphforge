@@ -220,8 +220,13 @@ impl AssetLoader for SceneLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let scene: SceneFile =
-            read_versioned(bytes, path, SCENE_MIGRATIONS, files.is_strict(), &[])?;
+        let scene: SceneFile = read_versioned(
+            bytes,
+            path,
+            SCENE_MIGRATIONS,
+            files.is_strict(),
+            &["entities"],
+        )?;
         Ok(Box::new(scene))
     }
 }
@@ -242,7 +247,7 @@ impl AssetLoader for PrefabLoader {
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
         let prefab: PrefabFile =
-            read_versioned(bytes, path, PREFAB_MIGRATIONS, files.is_strict(), &[])?;
+            read_versioned(bytes, path, PREFAB_MIGRATIONS, files.is_strict(), &["root"])?;
         Ok(Box::new(prefab))
     }
 }

@@ -24,3 +24,9 @@ serde.workspace = true
 proptest.workspace = true
 # The atlas description is written as RON by the tests.
 ron.workspace = true
+# The bench of the CPU reference glyphize.
+criterion.workspace = true
+
+[[bench]]
+name = "reference_glyphize"
+harness = false

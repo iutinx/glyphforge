@@ -92,6 +92,19 @@ fn release_pad(actions: &mut Actions, button: GamepadButton) {
     });
 }
 
+/// A one-menu tree, as a game that rebuilds its HUD every frame builds it.
+fn rebuilt_tree(cursor: usize) -> UiTree {
+    let mut tree = UiTree::new();
+    column()
+        .child(
+            menu(["Attack", "Item", "Defend"])
+                .tag("battle_menu")
+                .selected(cursor),
+        )
+        .build(&mut tree);
+    tree
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn controller_only_battle_menu_and_typewriter_dialog_flow() {
@@ -160,6 +173,38 @@ fn controller_only_battle_menu_and_typewriter_dialog_flow() {
         events.as_slice(),
         [UiEvent::MenuSelected { index: 1, .. }]
     ));
+
+    // 2b. A tree that is rebuilt every frame keeps the menu cursor: the
+    // game remembers the index `MenuMoved` reported and builds the next
+    // tree with `selected`. Confirm then fires at the carried index.
+    let mut frame_a = rebuilt_tree(0);
+    frame_a.layout(48, 16, &strings, Some((&prompts, actions.active_device())));
+    press_pad(&mut actions, GamepadButton::DPadDown);
+    let moved = frame_a.handle_input(&actions, &[], UVec2::ZERO, UVec2::new(10, 20));
+    actions.end_frame();
+    release_pad(&mut actions, GamepadButton::DPadDown);
+    assert!(
+        moved.iter().any(|ev| matches!(
+            ev,
+            UiEvent::MenuMoved { tag, index: 1, .. } if tag.as_deref() == Some("battle_menu")
+        )),
+        "the cursor move is reported: {moved:?}"
+    );
+
+    // The next frame: a fresh tree, built with the carried cursor.
+    let mut frame_b = rebuilt_tree(1);
+    frame_b.layout(48, 16, &strings, Some((&prompts, actions.active_device())));
+    press_pad(&mut actions, GamepadButton::South);
+    let confirmed = frame_b.handle_input(&actions, &[], UVec2::ZERO, UVec2::new(10, 20));
+    actions.end_frame();
+    release_pad(&mut actions, GamepadButton::South);
+    assert!(
+        confirmed.iter().any(|ev| matches!(
+            ev,
+            UiEvent::MenuSelected { tag, index: 1, .. } if tag.as_deref() == Some("battle_menu")
+        )),
+        "the carried cursor is what confirms: {confirmed:?}"
+    );
 
     // 3. Open modal dialog with typewriter animation
     let open_events = tree.open_dialog(dlg);

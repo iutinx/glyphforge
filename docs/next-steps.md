@@ -85,11 +85,33 @@ plays 10 minutes" are all spec-mandated and not built yet.
 | **M10c** real packaging | `gf_cli` + docs | macOS: codesign + `notarytool` + `stapler` wired into `gf_cli package`, credentials through env (**author runs it: needs the Developer ID**); a Windows real-machine playtest checklist (DX12, per-monitor DPI, gamepad hot-plug, SmartScreen) — **the author executes it once**; decide O10 (default: Steam stays deferred, no code) | one command produces a notarized `.dmg`; the Windows checklist has been run once on real hardware |
 | **M10d** perf harness (optional) | `gf_testing` | criterion benches: CPU reference glyphize, sim tick cost (GPU timings already exist via `FrameTimer`); tracked, non-blocking in CI | `cargo bench` runs and the numbers are comparable run to run |
 
+Status: **all four slices landed** (2026-12-15, branch `m10-polish`):
+
+- **M10a** — `gf_ui::UiEvent::MenuMoved` + `NodeBuilder::selected` (a tree
+  rebuilt every frame keeps its menu cursor — the battle menu could not
+  move past its first item before this); `PlatformWindow::set_fullscreen`;
+  `gf_app::user_config` (`read_user_settings`/`save_user_settings`/
+  `read_settings_file`) and `App::request_fullscreen` applied by the
+  runner; the slice's `Settings` sim mode under Pause and its settings
+  screen (glow, effects, CRT, reduce motion, high contrast, text size,
+  VSync, fullscreen), saved to the user's config on every change. The UI
+  atlas of a text size is picked by cell size, which also fixes the
+  atlas/cell mismatch of the UI layer at 2x DPI.
+- **M10b** — `gf_app::install_crash_hook`; the slice installs it at
+  startup and `--crash-test` (debug) proves the log end to end.
+- **M10c** — `gf_cli package` notarizes (`notarytool submit --wait`) and
+  staples when a real identity signed the bundle and the credentials are
+  in the environment; the runbook and the Windows real-machine checklist
+  are `docs/packaging.md`. O10 stays deferred. **The author's parts: the
+  Apple Developer ID run, and the Windows checklist on real hardware.**
+- **M10d** — criterion benches of the CPU reference glyphize (1080p, the
+  three modes) and the slice sim (600 ticks idle/walking); recorded in
+  [[deps]].
+
 Notes:
 
-- M10a needs **no new dependencies** (RON plus the existing `gf_platform`
-  directories). M10d adds `criterion` — the planned row exists in [[deps]];
-  verify version and licence and fill the row in the same PR.
+- M10a needed **no new dependencies**. M10d added `criterion` 0.8.2 — the
+  row is in [[deps]].
 - Author-action dependencies: an Apple Developer ID (M10c), a real Windows
   machine (M10c). O12 (the engine's licence) is still open and blocks any
   public release.
@@ -139,6 +161,8 @@ One line per slice, newest at the top.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-15 | M10.5 | The slice had been running with **no world and no strings** since M8: `ThemeFile` is fully `#[serde(default)]`, so `ThemeLoader` parsed any `.ron` file and, being registered before the string/scene loaders, the registry returned it — and the server refused the result instead of trying the next loader. `LoaderRegistry::load` now takes the wanted `TypeId` and skips a loader that read the file as another kind; every loader declares its `required` fields so a foreign file is refused with "not of this kind" (`docs/architecture.md` §11.3); the slice's sources map is keyed by `(kind, path)`. Tests: dispatch-by-kind (gf_assets), the theme loader refusing a scene file, and the slice's scene + strings through the **full** registry. | 623 |
+| 2026-12-15 | M10a–M10d | Ship-the-slice polish (`m10-polish`): `gf_ui` `UiEvent::MenuMoved` + menu `.selected()` (per-frame-rebuilt trees keep their cursor — the battle menu could not move before this) and `PlatformWindow::set_fullscreen`; `gf_app` `user_config` (§12.4 user layer + `--gfx-settings`) and the §12.3 crash hook (`Logs/crash-*.log`, `--crash-test` proof); the slice's `Settings` sim mode + settings screen (glow/effects/CRT/reduce-motion/high-contrast/text-size/VSync/fullscreen), atlas-of-the-text-size picked by cell size (fixes the UI atlas at 2x DPI); `gf_cli package` notarize + staple; criterion benches (reference glyphize 1080p, slice sim ticks); `docs/packaging.md` runbook + Windows checklist; criterion 0.8.2 in [[deps]]. | 619 |
 | 2026-12-15 | M9 close-out | Local checkout reconciled onto `main` (the stray `App::set_assets` removal reverted — it broke `vertical_slice`; the scene-rs empty-instances edit was already upstream as `974f277`); 19 byte-identical `… 2` duplicate files deleted; a regression test added for the empty-instances draw guard (`an_empty_scene_frame_draws_without_a_validation_error`); docs refreshed for the post-M9 era. | 606 |
 | 2026-12-14 | M9a–M9d | Milestone 9 Editor Stage E3 + Play-in-Editor (`m9-authoring`): `CreateEntityCmd`/`DeleteEntityCmd`/`MoveEntityCmd`/`PaintTilesCmd` (`gf_editor::command`); `HierarchyPanel` create/duplicate/delete + `File -> Save Scene` (`SceneFile::from_world`); `SceneViewportPanel` picking, 2.5D move gizmo, grid snap, `TileBrush`/`TileEraser` stroke painting, & `PlaceLight`; Play/Pause/Step/Stop `WorldSnapshot` PIE loop + `ReplayPanel` scrubber. | 580+ |
 | 2026-12-14 | M8.0–M8.5 | Completed Milestone 8 (`m8-vertical-slice`): `Name` component (`gf_world`) + Hierarchy display; `AssetServer::from_bundle_or_dirs` + `DiskRootsFileSource`/`CompositeFileSource` (`gf_assets`); reusable `WorldPipeline` (`gf_render`) with offscreen + protected UI; *Ruins Outpost* 2.5D tileset, 4 sprite sheets/PNGs, rune/golem materials, & `gf_audio::synth` WAV clips; `VerticalSlicePlugin` (`gf_app` + `WorldPipeline` + `--features editor` host); standalone `.gfpack` bundle, replay, and headless `App` acceptance tests. | 577+ |

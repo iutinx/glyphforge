@@ -30,6 +30,19 @@ pub enum UiEvent {
         /// Selected item index.
         index: usize,
     },
+    /// A menu's cursor moved without confirming.
+    ///
+    /// A tree that is rebuilt every frame forgets its cursor; the game
+    /// carries the index back in on the next build through the menu's
+    /// `selected`.
+    MenuMoved {
+        /// Menu node ID.
+        node: NodeId,
+        /// Optional string tag.
+        tag: Option<String>,
+        /// The index the cursor moved to.
+        index: usize,
+    },
     /// Active tab changed on a [`crate::Widget::Tabs`] widget.
     TabChanged {
         /// Tabs node ID.

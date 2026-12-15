@@ -1077,6 +1077,7 @@ New asset types are added by plugins registering a loader. `gf_assets` itself st
 - Every file starts with `version: N`. The loader reads the version first, runs a **migration chain** (`v1 -> v2 -> ...`) to the current in-memory schema, then deserializes. Migrations are pure functions with unit tests using archived sample files from each version.
 - Unknown fields: warn in dev, error in strict mode (CI).
 - A `docs/formats/*.md` page per format with an example and the changelog of versions.
+- **Loader dispatch:** several formats share the `.ron` extension, and a format whose fields are all optional parses *any* file. So a loader is chosen by the **kind of asset it returns**, not by the first parse that succeeds: `LoaderRegistry::load` takes the wanted `TypeId`, skips a loader that read the file as another kind, and returns the first loader of the wanted kind. A format that is easy to parse must also declare its `required` fields (`read_versioned(..., &["entries"])`), so a foreign file is refused with "not of this kind" instead of a misleading unknown-fields warning.
 
 ### 11.4 Packed formats (release)
 

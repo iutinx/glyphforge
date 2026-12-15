@@ -153,18 +153,93 @@ fn package_macos(cfg: &PackageConfig) -> Result<PathBuf> {
         }
 
         let zip_path = cfg.out_dir.join(format!("{}-macos.zip", cfg.name));
-        let status = Command::new("ditto")
-            .args(["-c", "-k", "--keepParent"])
-            .arg(&app_dir)
-            .arg(&zip_path)
-            .status()
-            .context("failed to invoke ditto")?;
-        if !status.success() {
-            bail!("ditto failed to create {}", zip_path.display());
+        let zip = |zip_path: &PathBuf| -> Result<()> {
+            let status = Command::new("ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(&app_dir)
+                .arg(zip_path)
+                .status()
+                .context("failed to invoke ditto")?;
+            if !status.success() {
+                bail!("ditto failed to create {}", zip_path.display());
+            }
+            Ok(())
+        };
+        zip(&zip_path)?;
+
+        // Notarization (14.3) runs when a real identity signed the bundle
+        // and the submitter's credentials are in the environment. Without
+        // credentials the signed-but-unnotarized zip is the artifact, and
+        // Gatekeeper will warn a user who runs it.
+        if sign_identity != "-" {
+            notarize_and_staple(&zip_path, &zip, &app_dir)?;
         }
     }
 
     Ok(app_dir)
+}
+
+/// Submits the zip to Apple's notary service, staples the ticket into
+/// the bundle, and zips the stapled bundle back over the artifact.
+///
+/// Credentials come from the environment, one of:
+/// - `APPLE_NOTARY_PROFILE` — a keychain profile made with
+///   `xcrun notarytool store-credentials`, or
+/// - `APPLE_ID` + `APPLE_PASSWORD` (+ optional `APPLE_TEAM_ID`).
+///
+/// # Errors
+///
+/// Returns an error when the submission or the staple fails — a release
+/// artifact that was meant to be notarized must not ship silently.
+fn notarize_and_staple(
+    zip_path: &PathBuf,
+    rezip: &dyn Fn(&PathBuf) -> Result<()>,
+    app_dir: &std::path::Path,
+) -> Result<()> {
+    let mut cmd = if let Ok(profile) = std::env::var("APPLE_NOTARY_PROFILE") {
+        let mut cmd = Command::new("xcrun");
+        cmd.args(["notarytool", "submit", "--keychain-profile", &profile]);
+        cmd
+    } else if let (Ok(apple_id), Ok(password)) =
+        (std::env::var("APPLE_ID"), std::env::var("APPLE_PASSWORD"))
+    {
+        let mut cmd = Command::new("xcrun");
+        cmd.args([
+            "notarytool",
+            "submit",
+            "--apple-id",
+            &apple_id,
+            "--password",
+            &password,
+        ]);
+        if let Ok(team) = std::env::var("APPLE_TEAM_ID") {
+            cmd.args(["--team-id", &team]);
+        }
+        cmd
+    } else {
+        eprintln!(
+            "signed but not notarized: set APPLE_NOTARY_PROFILE, or APPLE_ID and APPLE_PASSWORD, to notarize"
+        );
+        return Ok(());
+    };
+    cmd.arg(zip_path).arg("--wait");
+    let status = cmd.status().context("failed to invoke xcrun notarytool")?;
+    if !status.success() {
+        bail!("notarization failed for {}", zip_path.display());
+    }
+
+    let staple = Command::new("xcrun")
+        .args(["stapler", "staple"])
+        .arg(app_dir)
+        .status()
+        .context("failed to invoke xcrun stapler")?;
+    if !staple.success() {
+        bail!("stapling failed for {}", app_dir.display());
+    }
+    // The artifact carries the stapled bundle.
+    rezip(zip_path)?;
+    eprintln!("notarized and stapled: {}", app_dir.display());
+    Ok(())
 }
 
 fn package_windows(cfg: &PackageConfig) -> Result<PathBuf> {

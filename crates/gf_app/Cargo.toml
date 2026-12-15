@@ -19,6 +19,8 @@ gf_reflect.workspace = true
 gf_sim.workspace = true
 gf_ui.workspace = true
 gf_world.workspace = true
+# The user's settings file is RON, the house format of the data files.
+ron.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

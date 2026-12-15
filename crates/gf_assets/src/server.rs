@@ -114,7 +114,9 @@ pub struct AssetServer {
     /// The assets, by kind and by id.
     stores: BTreeMap<TypeId, BTreeMap<AssetId, Box<dyn Any>>>,
     /// Which asset came from which file.
-    sources: BTreeMap<PathBuf, Source>,
+    /// The loaded files, by the kind of asset they are and their path: a
+    /// file can be read as two kinds, and both sources stay.
+    sources: BTreeMap<(TypeId, PathBuf), Source>,
     /// The events, waiting to be read.
     events: VecDeque<AssetEvent>,
     /// The watcher of the files, when the server watches any.
@@ -282,8 +284,7 @@ impl AssetServer {
         let kind = TypeId::of::<T>();
         let known = self
             .sources
-            .get(path)
-            .filter(|source| source.kind == kind)
+            .get(&(kind, path.to_path_buf()))
             .map(|source| (source.id, Arc::clone(&source.state)));
         let (id, state, was_known) = if let Some((id, state)) = known {
             (id, state, true)
@@ -297,7 +298,7 @@ impl AssetServer {
             Ok(value) => {
                 self.stores.entry(kind).or_default().insert(id, value);
                 self.sources.insert(
-                    path.to_path_buf(),
+                    (kind, path.to_path_buf()),
                     Source {
                         id,
                         kind,
@@ -409,6 +410,7 @@ impl AssetServer {
             let files: Vec<PathBuf> = self
                 .sources
                 .keys()
+                .map(|(_, file)| file)
                 .filter(|file| {
                     if file.parent() == Some(directory) {
                         return true;
@@ -437,21 +439,16 @@ impl AssetServer {
     fn read(&self, path: &Path, kind: TypeId) -> Result<Box<dyn Any>, AssetError> {
         let bytes = FileSource::read(self, path)?;
         let source: &dyn FileSource = self;
-        let value = self.loaders.load(&bytes, path, source)?;
-        if (*value).type_id() != kind {
-            return Err(AssetError::WrongKind {
-                path: path.to_path_buf(),
-            });
-        }
-        Ok(value)
+        self.loaders.load(&bytes, path, source, kind)
     }
 
     /// Loads the asset of a file again.
     fn reload(&mut self, path: &Path) {
         let Some((id, kind)) = self
             .sources
-            .get(path)
-            .map(|source| (source.id, source.kind))
+            .iter()
+            .find(|(_, source)| source.path == *path)
+            .map(|(_, source)| (source.id, source.kind))
         else {
             return;
         };

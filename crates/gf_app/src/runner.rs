@@ -53,6 +53,14 @@ impl App {
     fn frame(&mut self, context: &mut PlatformContext<'_>) -> Result<(), AppError> {
         self.set_window(context);
 
+        // A fullscreen request a plugin left is applied where the window
+        // lives, before anything draws (docs/architecture.md 12.4).
+        if let Some(mode) = self.take_fullscreen_request()
+            && let Some(window) = context.window()
+        {
+            window.set_fullscreen(mode);
+        }
+
         // The stages of the frame. The raw input of the frame becomes
         // the actions of the frame before the Input stage runs, and the
         // SimDriver stage runs the ticks of the simulation.
