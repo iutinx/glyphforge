@@ -67,6 +67,11 @@ impl App {
         for stage in FrameStage::ALL {
             if stage == FrameStage::Input {
                 for event in context.take_input_events() {
+                    // The last event of the frame is kept for the screens
+                    // that need the raw event and not the action: the
+                    // rebinding of docs/architecture.md 12.1 is the next
+                    // key or button of the player.
+                    self.remember_raw_event(event.clone());
                     self.input_mut().handle_event(&event);
                 }
             }

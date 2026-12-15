@@ -32,11 +32,13 @@ pub mod bindings;
 pub mod context;
 pub mod mapper;
 pub mod prompts;
+pub mod rebind;
 
 pub use actions::{Action, ActionKind, ActionMap};
 pub use bindings::{BINDINGS_FILE_VERSION, Binding, Bindings, BindingsLoader, Context};
 pub use context::ContextStack;
 pub use mapper::{Actions, ActiveDevice};
 pub use prompts::{PROMPT_TABLE_FILE_VERSION, PromptTable, PromptTableFile, PromptTableLoader};
+pub use rebind::{RebindSession, merged};
 
 pub use gf_sim::input::ActionFrame;

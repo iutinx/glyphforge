@@ -1158,7 +1158,7 @@ winit/gilrs events ─▶ RawInputEvent ─▶ InputState (frame) ─▶ ActionM
 
 - **Contexts:** stack of `InputContext`s (e.g. `gameplay`, `battle`, `menu`, `dialog`). Top context consumes actions first; contexts can block lower ones.
 - **Actions:** named, with kinds `Button | Axis1D | Axis2D`, deadzones, sensitivity, repeat rules for UI navigation.
-- **Bindings:** RON per context, per device family (keyboard/mouse, Xbox-like, PlayStation-like, Switch-like, Steam Deck). Rebinding stored in user config; defaults ship in assets.
+- **Bindings:** RON per context, per device family (keyboard/mouse, Xbox-like, PlayStation-like, Switch-like, Steam Deck). Rebinding stored in user config (`gf_app::user_config::read_user_bindings` / `save_user_bindings`, merged over the bindings of the project by `gf_input::rebind::merged`); defaults ship in assets. `gf_input::rebind::RebindSession` turns the next key or button of the player into a binding, and the escape key cancels it; the raw event is on the app (`App::last_raw_event`), which is where a screen that rebinds reads it.
 - **Active device detection:** last-used device determines prompt glyphs and whether the cursor is shown.
 - **Gamepad:** `gilrs` for polling and hot-plug; map to a normalized layout; rumble optional later. Test Steam Deck specifics via Steam Input where relevant.
 - **Replay:** `ActionFrame` is exactly what gets recorded; raw events are never replayed.

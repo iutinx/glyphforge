@@ -116,6 +116,9 @@ pub struct App {
     window_handle: Option<NativeWindowHandle>,
     /// A fullscreen mode a plugin asked for, not yet applied.
     fullscreen_request: Option<FullscreenMode>,
+    /// The last raw event of the frame: what a screen that rebinds an
+    /// action reads (docs/architecture.md 12.1).
+    last_raw_event: Option<gf_platform::events::RawInputEvent>,
     /// The problem the app ran into, if any.
     error: Option<AppError>,
 }
@@ -148,6 +151,7 @@ impl App {
             window_state: WindowState::default(),
             window_handle: None,
             fullscreen_request: None,
+            last_raw_event: None,
             error: None,
         };
         app.insert_resource(gf_world::TypeRegistry::with_core_components());
@@ -325,6 +329,23 @@ impl App {
     ///
     /// The request is applied by the runner at the top of the next frame,
     /// where the window lives; a headless run has no window and drops it.
+    /// The last raw event of the frame, when there was one.
+    ///
+    /// The actions of the frame are what a game reads, and the raw event is
+    /// what a screen that *binds* an action reads: the key the player
+    /// pressed is not an action yet (docs/architecture.md 12.1).
+    #[must_use]
+    pub fn last_raw_event(&self) -> Option<&gf_platform::events::RawInputEvent> {
+        self.last_raw_event.as_ref()
+    }
+
+    /// Keeps the last raw event of the frame.
+    pub fn remember_raw_event(&mut self, event: gf_platform::events::RawInputEvent) {
+        self.last_raw_event = Some(event);
+    }
+
+    /// Asks the runner for a fullscreen mode, applied where the window
+    /// lives (docs/architecture.md 12.4).
     pub fn request_fullscreen(&mut self, mode: FullscreenMode) {
         self.fullscreen_request = Some(mode);
     }

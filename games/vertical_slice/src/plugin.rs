@@ -254,6 +254,14 @@ pub(crate) struct SliceRuntime {
     pub(crate) ui_origin_px: IVec2,
     last_mode: SliceMode,
     quit_requested: bool,
+    /// The rebinding the player began, while it waits for a key
+    /// (docs/architecture.md 12.1).
+    rebind: Option<gf_input::rebind::RebindSession>,
+    /// What the player has rebound, over the bindings of the project.
+    user_bindings: Option<gf_input::bindings::Bindings>,
+    /// The bindings of the project: the file of the game, which the ones of
+    /// the user are over (docs/architecture.md 12.4).
+    project_bindings: Option<gf_input::bindings::Bindings>,
 }
 
 struct GpuState {
@@ -314,10 +322,14 @@ impl SliceRuntime {
             ui_cell_px,
             ui_origin_px: IVec2::ZERO,
             last_mode: SliceMode::Title,
+            rebind: None,
+            user_bindings: None,
+            project_bindings: None,
             quit_requested: false,
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn load_all(&mut self, app: &mut App) -> SliceSim {
         let loaded_bindings: Option<Bindings>;
         let scene;
@@ -419,10 +431,33 @@ impl SliceRuntime {
             // engine < project < user < command line).
         }
         if let Some(bindings) = loaded_bindings {
-            app.set_input(actions_from_bindings(bindings));
+            self.project_bindings = Some(bindings.clone());
+            // The bindings of the user are over the ones of the project
+            // (docs/architecture.md 12.4): what the player rebound is what
+            // the game does.
+            let merged = match self
+                .native_fs
+                .as_ref()
+                .and_then(|fs| gf_app::read_user_bindings(fs))
+            {
+                Some(user) => {
+                    let merged = gf_input::rebind::merged(&bindings, &user);
+                    self.user_bindings = Some(user);
+                    merged
+                }
+                None => bindings,
+            };
+            app.set_input(actions_from_bindings(merged));
         }
         let sim = SliceSim::new(self.seed, scene.as_ref());
-        self.ui_state.tree = build_ui_tree(&sim, &self.graphics, &self.menu_cursors);
+        self.ui_state.tree = build_ui_tree(
+            &sim,
+            &self.graphics,
+            &self.menu_cursors,
+            self.rebind
+                .as_ref()
+                .map(gf_input::rebind::RebindSession::action),
+        );
         self.last_mode = sim.mode;
         sim
     }
@@ -544,7 +579,14 @@ impl SliceRuntime {
                 self.last_mode = sim.mode;
                 (
                     sim.player_pos,
-                    Some(build_ui_tree(sim, &self.graphics, &self.menu_cursors)),
+                    Some(build_ui_tree(
+                        sim,
+                        &self.graphics,
+                        &self.menu_cursors,
+                        self.rebind
+                            .as_ref()
+                            .map(gf_input::rebind::RebindSession::action),
+                    )),
                     fullscreen_request,
                 )
             } else if matches!(
@@ -553,7 +595,14 @@ impl SliceRuntime {
             ) {
                 (
                     sim.player_pos,
-                    Some(build_ui_tree(sim, &self.graphics, &self.menu_cursors)),
+                    Some(build_ui_tree(
+                        sim,
+                        &self.graphics,
+                        &self.menu_cursors,
+                        self.rebind
+                            .as_ref()
+                            .map(gf_input::rebind::RebindSession::action),
+                    )),
                     fullscreen_request,
                 )
             } else {
@@ -693,6 +742,16 @@ impl SliceRuntime {
             }
             // The present mode lives in the surface; a new one is made
             // with it, and the uploads are made again with the pipeline.
+            // The player wants to rebind an action: the screen says so, and
+            // the next key or button of the player becomes the binding
+            // (docs/architecture.md 12.1). The session is the input layer's;
+            // what it captures is written to the user's config.
+            crate::settings::SettingsChange::Rebind => {
+                // The name of the action, which is what a bindings file
+                // says (docs/architecture.md 12.1).
+                self.rebind = Some(gf_input::rebind::RebindSession::begin("confirm"));
+                None
+            }
             crate::settings::SettingsChange::Vsync => {
                 self.gpu = None;
                 self.world_atlas_dirty = self.world_atlas.is_some();
@@ -759,7 +818,84 @@ impl SliceRuntime {
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    /// The next key or button of the player becomes the binding of the
+    /// action the settings screen began (docs/architecture.md 12.1): the
+    /// binding is written to the file of the user, and the actions of the
+    /// game are the merged bindings.
+    fn capture_rebind(&mut self, app: &mut App) {
+        let Some(session) = self.rebind.as_mut() else {
+            return;
+        };
+        let Some(event) = app.last_raw_event().cloned() else {
+            return;
+        };
+        let captured = session.capture(&event);
+        if session.is_over() {
+            self.rebind = None;
+        }
+        let Some(binding) = captured else {
+            return;
+        };
+        let action = binding.action().to_owned();
+        let Some(project) = self.project_bindings.clone() else {
+            return;
+        };
+        let context_name = project
+            .contexts
+            .iter()
+            .find(|context| {
+                context
+                    .bindings
+                    .iter()
+                    .any(|bound| bound.action() == action)
+            })
+            .map(|context| context.name.clone());
+        let Some(context_name) = context_name else {
+            tracing::warn!(%action, "the action is in no context of the bindings");
+            return;
+        };
+        let mut user = self
+            .user_bindings
+            .clone()
+            .unwrap_or_else(|| gf_input::bindings::Bindings {
+                version: gf_input::bindings::BINDINGS_FILE_VERSION,
+                actions: Vec::new(),
+                contexts: Vec::new(),
+            });
+        if !user
+            .contexts
+            .iter()
+            .any(|context| context.name == context_name)
+        {
+            user.contexts.push(gf_input::bindings::Context::new(
+                context_name.clone(),
+                Vec::new(),
+            ));
+        }
+        if let Some(context) = user
+            .contexts
+            .iter_mut()
+            .find(|context| context.name == context_name)
+        {
+            context.bindings.retain(|bound| bound.action() != action);
+            context.bindings.push(binding);
+        }
+        if let Some(fs) = self.native_fs.as_ref()
+            && let Err(error) = gf_app::save_user_bindings(fs, &user)
+        {
+            tracing::warn!(%error, "the bindings of the user could not be written");
+        }
+        let merged = gf_input::rebind::merged(&project, &user);
+        app.set_input(actions_from_bindings(merged));
+        self.user_bindings = Some(user);
+        tracing::info!(%action, %context_name, "the action is rebound");
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
     fn on_extract(&mut self, app: &mut App) {
+        // The stage runs after the input of the frame, which is where the
+        // raw event of the player is: a screen that rebinds reads it here.
+        self.capture_rebind(app);
         let win_size = app.window_state().size;
         let scale = app.window_state().scale_factor.max(1.0);
         let mut proj = self.projection;

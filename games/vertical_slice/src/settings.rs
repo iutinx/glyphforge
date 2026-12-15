@@ -29,12 +29,14 @@ pub enum SettingsRow {
     Vsync,
     /// Fullscreen mode.
     Fullscreen,
+    /// Rebind the key that confirms.
+    Controls,
     /// Close the screen.
     Back,
 }
 
 /// Every row, in screen order.
-pub const SETTINGS_ROWS: [SettingsRow; 9] = [
+pub const SETTINGS_ROWS: [SettingsRow; 10] = [
     SettingsRow::Glow,
     SettingsRow::Effects,
     SettingsRow::Crt,
@@ -43,6 +45,7 @@ pub const SETTINGS_ROWS: [SettingsRow; 9] = [
     SettingsRow::TextSize,
     SettingsRow::Vsync,
     SettingsRow::Fullscreen,
+    SettingsRow::Controls,
     SettingsRow::Back,
 ];
 
@@ -58,6 +61,9 @@ pub enum SettingsChange {
     Fullscreen,
     /// The UI text size changed: the matching atlas is picked again.
     TextSize,
+    /// The player wants to rebind an action: the screen waits for the next
+    /// key or button (docs/architecture.md 12.1).
+    Rebind,
 }
 
 /// The glow steps a player can cycle through.
@@ -96,6 +102,7 @@ pub fn settings_label(settings: &GraphicsSettings, row: SettingsRow) -> String {
             }
         ),
         SettingsRow::Vsync => format!("VSync: {}", vsync_name(settings.vsync)),
+        SettingsRow::Controls => "Controls: rebind the confirm key".to_owned(),
         SettingsRow::Fullscreen => {
             format!("Fullscreen: {}", fullscreen_name(settings.fullscreen))
         }
@@ -140,6 +147,7 @@ pub fn cycle_settings_row(settings: &mut GraphicsSettings, row: SettingsRow) -> 
             );
             SettingsChange::Vsync
         }
+        SettingsRow::Controls => SettingsChange::Rebind,
         SettingsRow::Fullscreen => {
             settings.fullscreen = next_step(
                 &[

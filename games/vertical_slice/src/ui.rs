@@ -32,11 +32,16 @@ pub fn remember_cursor(cursors: &mut MenuCursors, tag: &str, index: usize) {
 
 /// Builds the [`UiTree`] corresponding to the current [`SliceMode`].
 #[must_use]
-pub fn build_ui_tree(sim: &SliceSim, settings: &GraphicsSettings, cursors: &MenuCursors) -> UiTree {
+pub fn build_ui_tree(
+    sim: &SliceSim,
+    settings: &GraphicsSettings,
+    cursors: &MenuCursors,
+    rebinding: Option<&str>,
+) -> UiTree {
     // The settings screen is built on its own: it shows the live values,
     // not the state of the simulation.
     if sim.mode == SliceMode::Settings {
-        return build_settings_tree(settings, cursors);
+        return build_settings_tree(settings, cursors, rebinding);
     }
     let mut tree = UiTree::new();
     match sim.mode {
@@ -128,7 +133,11 @@ pub fn build_ui_tree(sim: &SliceSim, settings: &GraphicsSettings, cursors: &Menu
 
 /// The settings screen: one menu row per setting, value included.
 #[must_use]
-pub fn build_settings_tree(settings: &GraphicsSettings, cursors: &MenuCursors) -> UiTree {
+pub fn build_settings_tree(
+    settings: &GraphicsSettings,
+    cursors: &MenuCursors,
+    rebinding: Option<&str>,
+) -> UiTree {
     let mut tree = UiTree::new();
     column()
         .padding(2)
@@ -136,8 +145,8 @@ pub fn build_settings_tree(settings: &GraphicsSettings, cursors: &MenuCursors) -
         .justify(Justify::Center)
         .child(
             panel("Settings")
-                .width(SizeMode::Fixed(34))
-                .height(SizeMode::Fixed(14))
+                .width(SizeMode::Fixed(36))
+                .height(SizeMode::Fixed(16))
                 .child(
                     menu(SETTINGS_ROWS.map(|row| settings_label(settings, row)))
                         .tag("settings_menu")
@@ -147,10 +156,19 @@ pub fn build_settings_tree(settings: &GraphicsSettings, cursors: &MenuCursors) -
                 ),
         )
         .child(
-            prompt_bar(vec![
-                PromptEntry::new("ui.confirm", "Change"),
-                PromptEntry::new("ui.cancel", "Back"),
-            ])
+            // The bar says what the screen is waiting for: while a rebind
+            // is open, the next key or button of the player is the binding
+            // (docs/architecture.md 12.1).
+            match rebinding {
+                Some(action) => prompt_bar(vec![PromptEntry::new(
+                    "ui.cancel",
+                    format!("Press a key or button for {action} (Esc cancels)"),
+                )]),
+                None => prompt_bar(vec![
+                    PromptEntry::new("ui.confirm", "Change"),
+                    PromptEntry::new("ui.cancel", "Back"),
+                ]),
+            }
             .height(SizeMode::Fixed(1)),
         )
         .build(&mut tree);
@@ -301,7 +319,7 @@ pub fn render_slice_ui_with_cursors(
     cols: u16,
     rows: u16,
 ) -> CellBuffer {
-    let mut tree = build_ui_tree(sim, settings, cursors);
+    let mut tree = build_ui_tree(sim, settings, cursors, None);
     let prompts = PromptTable::default_builtin();
     let strings = StringTable::default();
     let glyph_table = slice_screen_glyph_table();
