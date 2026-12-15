@@ -914,7 +914,11 @@ fn default_dev_roots() -> Vec<PathBuf> {
     ]
 }
 
-fn register_loaders(server: &mut AssetServer) {
+/// Registers the loaders of every asset kind the slice reads.
+///
+/// Public so the acceptance tests can stand up the same registry the
+/// game runs with (a loader set of one would hide a dispatch problem).
+pub fn register_loaders(server: &mut AssetServer) {
     server.add_loader(Box::new(AtlasLoader));
     server.add_loader(Box::new(BindingsLoader));
     server.add_loader(Box::new(TilesetLoader));

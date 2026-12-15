@@ -311,8 +311,13 @@ impl AssetLoader for ThemeLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let file: ThemeFile =
-            read_versioned(bytes, path, Self::migrations(), files.is_strict(), &[])?;
+        let file: ThemeFile = read_versioned(
+            bytes,
+            path,
+            Self::migrations(),
+            files.is_strict(),
+            &["palette"],
+        )?;
         Ok(Box::new(Theme::from_file(&file)))
     }
 }
@@ -332,10 +337,29 @@ mod tests {
             Path::new("neon.theme.ron"),
             ThemeLoader::migrations(),
             true,
-            &[],
+            &["palette"],
         )
         .expect("decode");
         assert_eq!(file, decoded);
+    }
+
+    #[test]
+    fn a_file_without_the_palette_is_not_a_theme() {
+        // The theme format is fully optional, so without the required
+        // field the loader would otherwise read any file — the shape of
+        // the bug that made it swallow the scene file.
+        let error = read_versioned::<ThemeFile>(
+            br#"(version: 1, name: "ruins_outpost", entities: [])"#,
+            Path::new("scenes/ruins_outpost.scene.ron"),
+            ThemeLoader::migrations(),
+            true,
+            &["palette"],
+        )
+        .expect_err("the file is not a theme");
+        assert!(
+            error.to_string().contains("not of this kind"),
+            "the refusal says what is missing: {error}"
+        );
     }
 
     #[test]

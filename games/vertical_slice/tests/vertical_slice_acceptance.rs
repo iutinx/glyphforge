@@ -1,19 +1,68 @@
 //! Acceptance tests for Milestone 8 (`games/vertical_slice`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gf_app::App;
-use gf_assets::{ArchiveWriter, AssetId};
+use gf_assets::{ArchiveWriter, AssetId, AssetServer};
 use gf_audio::AudioEventQueue;
 use gf_gpu::PresentPolicy;
 use gf_gpu::config::GpuConfig;
 use gf_sim::input::{ActionFrame, SimInput};
 use gf_sim::replay::Replay;
+use gf_ui::StringTable;
 use gf_world::GraphicsSettings;
+use gf_world::scene::SceneFile;
 use vertical_slice::{
-    BattleAction, SliceMode, SliceSim, VerticalSlicePlugin, sim::actions,
+    BattleAction, SliceMode, SliceSim, VerticalSlicePlugin, plugin::register_loaders, sim::actions,
     verify_all_screens_readability,
 };
+
+#[test]
+fn the_scene_and_the_strings_load_through_every_registered_loader() {
+    // The loaders of the slice, all of them, over the dev roots: a
+    // registry of one loader would hide the dispatch problem that left
+    // the slice with no world (the theme loader read the scene file).
+    let dev_roots = vec![
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+        PathBuf::from("games/vertical_slice/assets"),
+        PathBuf::from("assets"),
+    ];
+    let candidates = AssetServer::default_archive_candidates(None);
+    let mut server = AssetServer::from_bundle_or_dirs(&candidates, &dev_roots);
+    register_loaders(&mut server);
+    server.poll();
+
+    let scene_handle =
+        server.load::<SceneFile>(std::path::Path::new("scenes/ruins_outpost.scene.ron"));
+    let scene = server
+        .get(&scene_handle)
+        .cloned()
+        .expect("the scene loads through the full registry");
+    assert!(
+        !scene.entities.is_empty(),
+        "the scene has its entities: the ruins are there"
+    );
+    assert!(
+        scene
+            .entities
+            .iter()
+            .any(|bp| bp.name.as_deref() == Some("wanderer")),
+        "the wanderer is in the scene"
+    );
+
+    let strings_handle = server.load::<StringTable>(std::path::Path::new("strings/en.strings.ron"));
+    let strings = server
+        .get(&strings_handle)
+        .cloned()
+        .expect("the string table loads through the full registry");
+    // `get` falls back to the key, so the check is against the file's text.
+    assert_eq!(
+        strings.get("title.heading"),
+        "GLYPHFORGE: RUINS OUTPOST",
+        "the strings are the file's"
+    );
+}
 
 #[test]
 fn vertical_slice_full_loop_determinism_and_readability() {

@@ -102,8 +102,13 @@ impl AssetLoader for GlyphArtLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let file: GlyphArtFile =
-            read_versioned(bytes, path, Self::migrations(), files.is_strict(), &[])?;
+        let file: GlyphArtFile = read_versioned(
+            bytes,
+            path,
+            Self::migrations(),
+            files.is_strict(),
+            &["lines"],
+        )?;
         Ok(Box::new(GlyphArt::from_file(file)))
     }
 }

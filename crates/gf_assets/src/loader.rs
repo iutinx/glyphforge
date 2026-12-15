@@ -4,7 +4,7 @@
 //! registered for an extension, and it reads the file into a value of the
 //! kind it makes (docs/architecture.md 4.2, 11.2).
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -151,9 +151,10 @@ pub trait AssetLoader: Send + Sync {
 
 /// The loaders of the server, by the extension of the files they read.
 ///
-/// More than one loader can read the same extension: the server tries them
+/// More than one loader can read the same extension: the server asks each
 /// in the order they were added, and the first one that reads the file
-/// wins.
+/// **as the kind of asset that was asked for** wins (docs/architecture.md
+/// 11.3).
 #[derive(Default)]
 pub struct LoaderRegistry {
     /// The loaders, by extension.
@@ -185,17 +186,26 @@ impl LoaderRegistry {
         self.len() == 0
     }
 
-    /// Reads a file with the loader of its extension.
+    /// Reads a file with the loader of its extension, and with the loader
+    /// whose asset is of the kind asked for.
+    ///
+    /// A loader that reads the file as another kind is not a failure: a
+    /// format whose fields are all optional can parse anything, and the
+    /// file may belong to a loader later in the list. The search goes on
+    /// past it, and the first loader of the wanted kind wins.
     ///
     /// # Errors
     ///
-    /// Returns an error when no loader reads the extension of the file, or
-    /// when every loader of that extension refuses the file.
+    /// Returns an error when no loader reads the extension of the file,
+    /// when every loader of that extension refuses the file, or when some
+    /// loader reads it as another kind and none reads it as the wanted
+    /// one.
     pub fn load(
         &self,
         bytes: &[u8],
         path: &Path,
         files: &dyn FileSource,
+        kind: TypeId,
     ) -> Result<Box<dyn Any>, AssetError> {
         let extension = extension_of(path);
         let Some(loaders) = self.loaders.get(&extension) else {
@@ -205,9 +215,16 @@ impl LoaderRegistry {
         };
 
         let mut first_error = None;
+        let mut wrong_kind = false;
         for loader in loaders {
             match loader.load(bytes, path, files) {
-                Ok(value) => return Ok(value),
+                Ok(value) => {
+                    if (*value).type_id() == kind {
+                        return Ok(value);
+                    }
+                    // The loader read the file, but as another kind.
+                    wrong_kind = true;
+                }
                 Err(error) => {
                     if first_error.is_none() {
                         first_error = Some(error);
@@ -216,6 +233,11 @@ impl LoaderRegistry {
             }
         }
 
+        if wrong_kind {
+            return Err(AssetError::WrongKind {
+                path: path.to_path_buf(),
+            });
+        }
         Err(first_error.unwrap_or_else(|| AssetError::NoLoader {
             path: path.to_path_buf(),
         }))
@@ -263,6 +285,37 @@ mod tests {
         }
     }
 
+    /// A loader whose format has every field optional, so it reads any
+    /// file of its extension into a `u64` — the shape of the bug that made
+    /// the theme loader swallow the scene file.
+    struct Anything;
+
+    impl AssetLoader for Anything {
+        fn extension(&self) -> &'static str {
+            "num"
+        }
+
+        fn load(
+            &self,
+            bytes: &[u8],
+            path: &Path,
+            _files: &dyn FileSource,
+        ) -> Result<Box<dyn Any>, AssetError> {
+            let text = std::str::from_utf8(bytes).map_err(|error| AssetError::Parse {
+                path: path.to_path_buf(),
+                message: error.to_string(),
+            })?;
+            let number: u64 = text
+                .trim()
+                .parse::<u64>()
+                .map_err(|error| AssetError::Parse {
+                    path: path.to_path_buf(),
+                    message: error.to_string(),
+                })?;
+            Ok(Box::new(number))
+        }
+    }
+
     /// A loader that refuses every file.
     struct Refuses;
 
@@ -302,7 +355,12 @@ mod tests {
         registry.add(Box::new(Numbers));
 
         let value = registry
-            .load(b"42", Path::new("numbers.num"), &Nothing)
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u32>(),
+            )
             .expect("the file is read");
         assert_eq!(value.downcast_ref::<u32>(), Some(&42));
     }
@@ -314,7 +372,12 @@ mod tests {
 
         assert!(
             registry
-                .load(b"42", Path::new("numbers.NUM"), &Nothing)
+                .load(
+                    b"42",
+                    Path::new("numbers.NUM"),
+                    &Nothing,
+                    TypeId::of::<u32>()
+                )
                 .is_ok()
         );
     }
@@ -323,7 +386,12 @@ mod tests {
     fn a_file_of_an_unknown_extension_is_an_error() {
         let registry = LoaderRegistry::new();
         let error = registry
-            .load(b"42", Path::new("numbers.num"), &Nothing)
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u32>(),
+            )
             .expect_err("there is no loader");
         assert!(matches!(error, AssetError::NoLoader { .. }));
     }
@@ -335,7 +403,12 @@ mod tests {
         registry.add(Box::new(Numbers));
 
         let value = registry
-            .load(b"42", Path::new("numbers.num"), &Nothing)
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u32>(),
+            )
             .expect("the second loader reads it");
         assert_eq!(value.downcast_ref::<u32>(), Some(&42));
     }
@@ -347,9 +420,61 @@ mod tests {
         registry.add(Box::new(Refuses));
 
         let error = registry
-            .load(b"42", Path::new("numbers.num"), &Nothing)
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u32>(),
+            )
             .expect_err("both refuse");
         assert!(error.to_string().contains("not this one"));
+    }
+
+    #[test]
+    fn a_loader_that_reads_the_file_as_another_kind_does_not_win() {
+        // The forgiving loader (every field optional) is registered
+        // first, as the theme loader is in the slice; asking for a `u32`
+        // must skip it and reach the loader that makes one.
+        let mut registry = LoaderRegistry::new();
+        registry.add(Box::new(Anything));
+        registry.add(Box::new(Numbers));
+
+        let value = registry
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u32>(),
+            )
+            .expect("the second loader makes the wanted kind");
+        assert_eq!(value.downcast_ref::<u32>(), Some(&42));
+
+        // Asking for the kind the forgiving loader makes gets it.
+        let value = registry
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u64>(),
+            )
+            .expect("the first loader makes this kind");
+        assert_eq!(value.downcast_ref::<u64>(), Some(&42));
+    }
+
+    #[test]
+    fn nothing_of_the_wanted_kind_is_a_wrong_kind_error() {
+        let mut registry = LoaderRegistry::new();
+        registry.add(Box::new(Anything));
+
+        let error = registry
+            .load(
+                b"42",
+                Path::new("numbers.num"),
+                &Nothing,
+                TypeId::of::<u32>(),
+            )
+            .expect_err("the only loader makes another kind");
+        assert!(matches!(error, AssetError::WrongKind { .. }));
     }
 
     #[test]

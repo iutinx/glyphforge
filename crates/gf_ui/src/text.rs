@@ -140,8 +140,13 @@ impl AssetLoader for StringTableLoader {
         path: &Path,
         files: &dyn FileSource,
     ) -> Result<Box<dyn Any>, AssetError> {
-        let file: StringTableFile =
-            read_versioned(bytes, path, Self::migrations(), files.is_strict(), &[])?;
+        let file: StringTableFile = read_versioned(
+            bytes,
+            path,
+            Self::migrations(),
+            files.is_strict(),
+            &["entries"],
+        )?;
         Ok(Box::new(StringTable::from_file(file)))
     }
 }
