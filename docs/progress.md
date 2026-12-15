@@ -47,6 +47,16 @@ trigger's. With that, the branches were pushed: `m3-scene` (the two commits
 of the documents) and `m2-app-sim` (the five commits of the close-out that
 its remote was missing). The first pull request is the step that remains.
 
+Updated a seventh time, 2026-12-15, at the close-out of milestone 9. The
+whole stack **M0–M9 is merged into `main`** (`65f9037`, PRs #7–#14) and CI
+has run on all three operating systems — section 2 is retired. The local
+checkout was reconciled: a stray removal of `App::set_assets` that broke
+`vertical_slice` was reverted (it never reached a branch; `set_assets` is
+still on `main`), nineteen byte-identical `… 2` duplicate files were
+deleted, and a regression test for the empty-instances draw guard
+(`974f277`) was added. **606 tests pass.** The forward look is
+`docs/next-steps.md`, which now carries the plan for milestone 10.
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
@@ -61,7 +71,7 @@ installs itself.
 
 | Branch | Commits | Contents |
 |---|---|---|
-| `main` | `a3e9994` (merged M0–M3 PR chain) | Default branch. Contains all of M0–M3; CI green on macOS, Ubuntu and Windows. |
+| `main` | `65f9037` (merged M0–M9 PR chain, PRs #7–#14) | Default branch. Contains all of M0–M9; CI green on macOS, Ubuntu and Windows. |
 | `m4-glyphize` | M4a–M4i (done) | `gf_cellgrid`: `GlyphMaterialFile`/`Asset`/`Loader`/`resolve` (ADR 0004), `GlyphSetFile`/`Loader`, `reference_glyphize`; `gf_render`: `MaterialRegistry`/`Table`, `GlyphizePass` (Modes A/B/C, edge overlay, colour rules, emissive target, temporal ping-pong), `PresentPass::create_external_layer`; `gf_gpu`: `#include` preprocessor; `sandbox`: live glyphized world + 7 `.glyphmat.ron` materials; ADR 0005. **518 tests passing.** |
 | `m5-effects` | S6 + M5a–M5h (done) | Spike S6 10k-tick determinism test (`gf_testing`); `RenderRng` (`gf_core`); `GraphicsSettings` + `vsync` (`gf_world`); `RenderPhase`/`PassSchedule`, `CellFxPass`, `WorldColorTarget` + `GlowPass`, `FreeGlyphPass` + `ParticleSystem`, `ScreenShake` + `PostFinalPass` (CRT/vignette/fog) (`gf_render`); `PaletteFile` + `GlyphMaterialFile` v1→v2 shimmer (`gf_cellgrid`); `sandbox` live M5 pipeline & hotkeys. **539 tests passing.** |
 | `m6-ui` | `e869d9b` (S4 + M6a–M6i, done) | Spike S4 + ADR 0006 (`gf_ui::layout`); `GamepadButton`/`GamepadAxis` (`gf_platform`); `ActiveDevice` + `PromptTable` (`gf_input`); `gf_ui` (text shaping/wrapping/wide-chars, `StringTable`, `UiCanvas` + `PROTECTED`, `ThemeLoader` + `neon`/`high_contrast`, integer cell flexbox, all v1 widgets, spatial `FocusGraph`, `UiAnimState` + `reduce_motion`, WCAG contrast checker); `gf_app::UiPlugin`; `sandbox` Battle Menu + Dialog demo (`u`/`h`). **559 tests passing.** |
@@ -117,55 +127,21 @@ is the two ADRs and their pictures, which were carried over by hand.
 
 ```sh
 cargo fmt --all --check                                # clean
-cargo clippy --workspace --all-targets -- -D warnings  # clean
-cargo test --workspace                                 # 483 tests
-cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 116 edges)"
+cargo clippy --workspace --all-targets --all-features -- -D warnings  # clean
+cargo test --workspace                                 # 606 tests
+cargo run -p gf_cli -- layers                          # "layer rules: ok (22 members, 191 edges)"
 cargo deny check                                       # all four checks ok
 ```
 
-Test counts: `gf_cli` 18; `gf_core` 50; `gf_platform` 26; `gf_gpu` 32;
-`gf_cellgrid` 62; `gf_fontbake` 38; `gf_render` 76; `gf_assets` 30;
-`gf_sim` 38; `gf_world` 46; `gf_input` 23; `gf_app` 15; `gf_testing` 6;
-`sandbox` 23.
+## 2. CI (retired 2026-12-15)
 
-## 2. Blocked on the author (still open)
-
-CI has **never run** (0 workflow runs, checked against the API on
-2026-12-11). The reason is not `main`: the workflow file has been on the
-default branch since the first commit (`3f9c4c2`), and `on: pull_request:`
-has **no branch filter**, so a pull request into any base branch runs the
-jobs. What has never happened is that a pull request was opened. Only the
-`push` trigger needs `main`.
-
-1. Open the PR `m0-workspace-skeleton...m0-gf-core`:
-   `https://github.com/iutinx/glyphforge/compare/m0-workspace-skeleton...m0-gf-core?expand=1`
-   and watch the jobs. That is the whole unblock.
-2. Then the PR for `m1-platform`: `.../compare/m0-gf-core...m1-platform`, and
-   the rest of the stack the same way.
-3. Settings → Branches → rename the default branch `m0-workspace-skeleton`
-   to `main`, so the `push` trigger fires and the repository has a normal
-   default. This is wanted, but it is **not** a precondition for CI.
-
-The branches are pushed (2026-12-11): `m3-scene` and `m2-app-sim` are in sync
-with their remotes, and the remote of `m2-app-sim` carries the five
-close-out commits it was missing — so a pull request for it shows the branch
-as it is, not the branch as the remote had left it.
-
-Watch the jobs through the public API (no `gh` installed):
-
-```sh
-curl -s "https://api.github.com/repos/iutinx/glyphforge/actions/runs?per_page=5" \
-  | jq -r '.workflow_runs[] | "\(.name) \(.status) \(.conclusion)"'
-```
-
-Windows behaviour is only verifiable this way; there is no Windows machine
-locally.
-
-**The author chose to defer this** (2026-12-07) and to keep building
-locally: the slices are additive, so a CI surprise later would not invalidate
-the work in between. Everything "green" in this document is therefore still
-green **only on macOS**, and that includes the determinism goldens. Nothing
-should be called cross-platform until the run above has happened.
+The branch stack was merged through PRs #7–#14, and the CI jobs — fmt +
+clippy, cargo-deny, layer rules, the three-OS test matrix, asset validation
+for both games and the release packaging job — have run and passed. The
+blocker this section once described is gone; the section is kept as the
+record of how it was unblocked. Windows behaviour is still best verified on
+a real machine now and then; the checklist for that lives in the M10c slice
+of `docs/next-steps.md`.
 
 ## 3. What each piece proves
 

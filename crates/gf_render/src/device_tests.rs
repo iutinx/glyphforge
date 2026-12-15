@@ -1119,6 +1119,42 @@ fn the_near_tile_holds_the_pixel() {
     assert_eq!(at(3, 5), 3, "the raised tile is the nearer one");
 }
 
+/// A frame with no instances draws nothing and raises no validation
+/// error: the draw is skipped, not submitted with a count of zero over
+/// an unbound buffer (the guard of `ScenePass::draw`).
+#[test]
+fn an_empty_scene_frame_draws_without_a_validation_error() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(24, 16);
+    let (mut store, _tileset) = scene_tilesets();
+    let render = RenderWorld {
+        camera: Some(scene_camera()),
+        tile_layers: Vec::new(),
+        sprites: Vec::new(),
+        lights: Vec::new(),
+        ..RenderWorld::default()
+    };
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+    );
+    assert!(frame.instances.is_empty(), "no layers, no instances");
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut pass = ScenePass::new(&context).expect("the shader validates");
+    pass.draw(&context, &gbuffer, &frame, &no_sheets(&context), None, 0)
+        .expect("the empty frame is drawn");
+
+    let targets = Targets::read(&context, &gbuffer);
+    assert_eq!(targets.material_at(3, 5), 0, "an empty frame draws nothing");
+}
+
 /// The texture of the sheets for a scene that has none: one layer of
 /// one transparent pixel, which is what an empty store builds.
 fn no_sheets(context: &GpuContext) -> SheetTexture {

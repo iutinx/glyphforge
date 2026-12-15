@@ -5,8 +5,8 @@ tags:
   - glyphforge
   - plan
 status: active
-milestone: M7
-updated: 2026-12-13
+milestone: M10
+updated: 2026-12-15
 ---
 
 # Next steps
@@ -17,119 +17,101 @@ updated: 2026-12-13
 > The design is [[architecture]]; the open questions are its §20.
 
 > [!note] CI verified on macOS, Ubuntu and Windows
-> The M0–M3 stack was merged into `main` (`a3e9994`), and CI passed on all
-> three operating systems (fmt/clippy, cargo-deny, layer rules, and tests).
+> The whole milestone stack **M0–M9 is merged into `main`** (`65f9037`: PRs
+> #7–#14, plus the `974f277` empty-instances draw guard and the `dcc727b`
+> CI fix). fmt/clippy, cargo-deny, the layer rules, asset validation and the
+> test matrix run on all three operating systems.
 
 ---
 
 ## 1. Where the project stands
 
-Branch `m7-editor`, off `m6-ui` (`e869d9b`), with **M0–M6 complete** and **559
-passing tests**.
+On `main`, with **605 passing tests**.
 
 | Milestone | State | Where |
 |---|---|---|
-| **M0** foundations | done | `main` (`m0-workspace-skeleton` + `m0-gf-core`) |
+| **M0** foundations | done | `main` |
 | **M1** window, GPU, cell grid | done | `main` (`m1-platform`) |
-| **M2** app model, sim, assets | done **except `gilrs` gamepad polling** | `main` (`m2-app-sim`) |
+| **M2** app model, sim, assets | done | `main` (`m2-app-sim`) |
 | **M3** 2.5D scene to G-buffer, lighting | done **except painted layers** (deferred by author) | `main` (`m3-scene`) |
-| **M4** glyphize v1 | done (`M4a–M4i`) | `m4-glyphize` |
-| **M5** effects | done (`M5a–M5h`) | `m5-effects` |
-| **M6** game UI toolkit | done (`S4 + M6a–M6i`) | `m6-ui` |
-| **M7** editor E1 + E2 | **done** (`S5 + M7a–M7i`) | `m7-editor` |
-| **M8** vertical slice & packaging | **done** (`Pre-M8` + `S7` + `M8.0–M8.5`) | `m8-vertical-slice` |
+| **M4** glyphize v1 | done (`M4a–M4i`) | `main` (`m4-glyphize`) |
+| **M5** effects | done (`S6 + M5a–M5h`) | `main` (`m5-effects`) |
+| **M6** game UI toolkit | done (`S4 + M6a–M6i`) | `main` (`m6-ui`) |
+| **M7** editor E1 + E2 | done (`S5 + M7a–M7i`) | `main` (`m7-editor`) |
+| **M8** vertical slice & packaging | done (`Pre-M8 + S7 + M8.0–M8.5`) | `main` (`m8-vertical-slice`) |
+| **M9** editor E3 + play-in-editor | done (`M9a–M9d`) | `main` (`m9-authoring`) |
+| **M10** ship-the-slice polish | **next** | `m10-polish` (to be cut) |
 
-What the tree provides as M7 begins:
+What the tree provides:
 
-- **Rendering & Effects (`gf_render`, `gf_gpu`, `gf_cellgrid`):** full 2.5D scene
-  pass, 5-target G-buffer (`albedo`, `normal`, `depth`, `material`, `emissive`),
-  lighting pass, GPU `GlyphizePass` (Modes A/B/C, edge overlay, colour rules,
-  palette quantization, temporal ping-pong, shimmer), `CellFxPass`, `GlowPass`
-  HDR bloom, `FreeGlyphPass` particles, `PostFinalPass` (CRT/vignette/fog),
-  `PresentPass` multi-layer compositor, `ViewPass` debug G-buffer viewer, and
-  `FrameTimer` GPU timestamp queries.
+- **Rendering & effects (`gf_render`, `gf_gpu`, `gf_cellgrid`):** full 2.5D
+  scene pass, 5-target G-buffer (`albedo`, `normal`, `depth`, `material`,
+  `emissive`), lighting pass, GPU `GlyphizePass` (Modes A/B/C, edge overlay,
+  colour rules, palette quantization, temporal ping-pong, shimmer),
+  `CellFxPass`, `GlowPass` HDR bloom, `FreeGlyphPass` particles,
+  `PostFinalPass` (CRT/vignette/fog), `PresentPass` multi-layer compositor,
+  `ViewPass` debug G-buffer viewer, and `FrameTimer` GPU timestamp queries.
 - **Game UI (`gf_ui`, `gf_input`, `gf_app`):** integer cell flexbox layout
-  (`ADR 0006`), `UiCanvas` with `PROTECTED` flag, `ThemeLoader` (`neon`,
+  (ADR 0006), `UiCanvas` with `PROTECTED` flag, `ThemeLoader` (`neon`,
   `high_contrast`), `StringTable`, `PromptTable`, spatial `FocusGraph`,
   `UiAnimState` + `reduce_motion`, and `check_ui_readability` (WCAG contrast).
-- **World & Simulation (`gf_world`, `gf_sim`, `gf_core`):** `bevy_ecs` facade,
+- **World & simulation (`gf_world`, `gf_sim`, `gf_core`):** `bevy_ecs` facade,
   `Transform25` (`Vec2Fx` fixed-point), `Camera25`, `Projection25`,
-  `GraphicsSettings`, `SimRng` + `RenderRng`, and `state_hash`.
+  `GraphicsSettings`, `SimRng` + `RenderRng`, `state_hash`, and versioned
+  `postcard` save/replay snapshots.
+- **Editor (`gf_editor`):** E1 docked shell + 8 panels, E2 look authoring
+  (undo/redo `CommandStack`, Tuner, Material Editor, Glyph Picker, Cell
+  Inspector + `inspect_cell` oracle, Readability, Console, Profiler), E3
+  authoring (entity lifecycle commands, move gizmo, tile brush/eraser, light
+  placement, `File -> Save Scene`), and play-in-editor (`WorldSnapshot`
+  Play/Pause/Step/Stop + `ReplayPanel` scrubber).
+- **Vertical slice (`games/vertical_slice`):** *Ruins Outpost* — explore →
+  NPC dialog → turn-based battle (attack, runic strike, potion, guard, flee),
+  deterministic save/load round-trip, `.gfpack` bundle, replay and headless
+  acceptance tests, packaged by the CI release job.
 
 ---
 
-## 2. Remaining pre-M8 items
+## 2. What is next — Milestone 10: ship-the-slice polish
 
-1. **The gamepad half of the input layer (`gilrs`).** `gf_platform` defines
-   `GamepadButton` and `GamepadAxis` (added in M6) and `gf_input` handles
-   `RawInputEvent::Gamepad*`, but `gf_platform` does not yet poll physical
-   controllers via `gilrs` (`0.11.2`). Needed before M8.
-2. **`tools/gf_assetc` CLI.** Currently an 8-line stub. Needs `validate`,
-   `build`, `bake-fonts`, and `clean` (§11.5), plus enabling the
-   `assets-validate` job in `.github/workflows/ci.yml`. Needed before M8.
-3. **Scene/Prefab RON loaders & Save/Restore snapshots.** `gf_world` needs
-   versioned `Scene` / `Prefab` RON assets and `gf_sim` needs the versioned
-   `postcard` save/replay header container (§11.4). Needed before M8.
+The architecture's post-slice phase ([[architecture]] §17: "polish"). The
+slice is a demo that runs; the gaps between it and "a stranger installs and
+plays 10 minutes" are all spec-mandated and not built yet.
 
----
-
-## 3. Milestone 7 — Editor Stages E1 + E2 (`gf_editor`)
-
-[[architecture]] §13 & §17 define **E1 (Viewer)** and **E2 (Inspectors & Look
-Authoring)** as the v1 editor target.
-
-### 3.1 Acceptance (§17)
-
-| Acceptance | How it is measured |
-|---|---|
-| Host engine inside modern `egui` docked shell | `sandbox --features editor` and `gf_editor_app` render live offscreen Scene View at 60 fps; resizing viewport resizes offscreen target cleanly |
-| G-buffer viewer, profiler, console, hot reload | Cycle all 9 view modes; live CPU/GPU pass timings; `tracing` logs + console commands; external RON edits hot-reload |
-| Inspect & edit components with undo/redo | Hierarchy + reflected Inspector (`gf_reflect` / `gf_world::reflect`) edits `Transform25`/`Light25`/`Sprite` with coalesced undo/redo |
-| Tune look & save back to assets without leaving editor | `GlyphizeTuner` + `GlyphMaterialEditor` + `GlyphPicker` + `CellInspector` + `ReadabilityChecker` save valid LF-normalized RON (`version: N`) back to disk |
-| `wgpu`/`egui` matrix documented; zero editor leak | `docs/deps.md` records tested versions; `cargo tree -p sandbox` (default features) contains zero `egui` crates |
-
-### 3.2 Slices
-
-| Slice | Crates | What lands | Done when |
+| Slice | Crates (dep direction all downward) | What lands | Done when |
 |---|---|---|---|
-| **M7.0** | docs, git | Commit `m6-ui`, branch `m7-editor`, refresh `docs/next-steps.md` | M6 clean on `m6-ui`; `next-steps.md` current |
-| **M7a (S5)** | `gf_editor`, `gf_render`, `gf_cli`, docs | Spike S5 + **ADR 0007**: in-tree `EguiWgpuRenderer` on `wgpu 31.0.1` + `egui 0.38` + `egui-winit 0.38` + `egui_dock 0.23`; `Offscreen::new_sampled`; `("sandbox", "gf_editor")` L6 exception | headless GPU test renders offscreen texture inside `egui` panel and resizes cleanly |
-| **M7b** | `gf_reflect`, `gf_world`, `gf_app`, docs | **ADR 0008**: engine-owned `gf_reflect` (L2) + `gf_world::reflect::TypeRegistry` + `App::register_component` | core components inspect/apply fields with `FieldAttrs` and unit tests |
-| **M7c** | `gf_core`, `gf_editor` | `LogBuffer` tracing tee in `gf_core::logging`; `CommandStack` (coalescing + transactions); `ConsoleRegistry` + `ConsolePanel` | undo/redo + drag-coalesce + console command tests pass |
-| **M7d** | `gf_editor`, `sandbox` | E1 docked shell (`EditorApp`, `EditorSceneHost`), `SceneViewportPanel`, G-buffer view switcher, `ProfilerPanel`, `sandbox --features editor` | `sandbox --features editor` compiles & runs; `cargo tree -p sandbox` has no `egui` |
-| **M7e** | `gf_editor` | `HierarchyPanel` (`sorted_by_identity`) + reflected `InspectorPanel` + Scene View selection gizmo | entity edits mutate `World` via `CommandStack` and undo cleanly |
-| **M7f** | `gf_editor`, docs | `GlyphizeTunerPanel` (`GlyphizeSettings` + `GraphicsSettings`) + `GlyphizePresetFile` (`docs/formats/glyphize_preset.md`) | tuner edits update live view and save/load RON cleanly |
-| **M7g** | `gf_editor` | `GlyphPickerPanel` + `GlyphMaterialEditorPanel` (live `reference_glyphize` test-strip + atomic `.glyphmat.ron` save-back) | material edits preview live, update Scene View, and round-trip on disk |
-| **M7h** | `gf_cellgrid`, `gf_editor` | `gf_cellgrid::glyphize::inspect_cell` CPU oracle; `CellInspectorPanel` (4×8 grids + candidate scores); `ReadabilityPanel` | `inspect_cell` matches `reference_glyphize`; UI contrast report renders |
-| **M7i** | `gf_editor`, docs | `gf_editor_app` standalone binary (`--headless-smoke`), `editor_acceptance` integration tests, `progress.md`/`architecture.md` close-out | all M7 acceptance tests pass; 5 workspace checks green |
+| **M10a** user config + in-game settings | `gf_platform` → `gf_app` → `gf_ui` → `games/vertical_slice` | §12.4 precedence (engine defaults < project < **user config** < CLI flags); user settings persisted in the config dir via the existing `PlatformFs`/`directories` path; a controller-navigable ASCII settings screen with the §8.8 / appendix-F controls — glow strength, effect intensity, CRT on/off, reduce motion, high-contrast UI, minimum cell size, vsync, fullscreen — hot-applied through `GraphicsSettings` | settings change live with a gamepad, survive a restart; snapshot + focus + persistence round-trip tests pass |
+| **M10b** crash handling | `gf_core` (reuse the M7c `LogBuffer`) + `gf_app` | §12.3 panic hook at runner start: writes `Logs/crash-*.log` (tracing tail + last frame info) to the user dir, exits cleanly; the fail-soft paths untouched | a forced panic (debug `--crash-test` flag) writes the log and exits non-zero |
+| **M10c** real packaging | `gf_cli` + docs | macOS: codesign + `notarytool` + `stapler` wired into `gf_cli package`, credentials through env (**author runs it: needs the Developer ID**); a Windows real-machine playtest checklist (DX12, per-monitor DPI, gamepad hot-plug, SmartScreen) — **the author executes it once**; decide O10 (default: Steam stays deferred, no code) | one command produces a notarized `.dmg`; the Windows checklist has been run once on real hardware |
+| **M10d** perf harness (optional) | `gf_testing` | criterion benches: CPU reference glyphize, sim tick cost (GPU timings already exist via `FrameTimer`); tracked, non-blocking in CI | `cargo bench` runs and the numbers are comparable run to run |
 
-### 3.3 Decisions M7 settles
+Notes:
 
-1. **ADR 0007 (Spike S5 — Editor `wgpu` hosting & L6 exception):** `egui-wgpu 0.38.0` pins `wgpu ^30.0` while the engine uses `wgpu 31.0.1`. `gf_editor` keeps `wgpu 31.0.1` with an in-tree `EguiWgpuRenderer` over `egui 0.38` + `egui-winit 0.38` + `egui_dock 0.23`, eliminating third-party `wgpu`/`egui` version lock. Linking `gf_editor` into `sandbox --features editor` (D11) adds the explicit `("sandbox", "gf_editor")` exception in `gf_cli::layering`.
-2. **ADR 0008 (Decision D16 / O6 — Engine-owned Reflection):** Implement reserved `gf_reflect` (L2, ADR 0002) with `Reflect` + `FieldAttrs` + `gf_world::reflect::TypeRegistry` instead of `bevy_reflect`, keeping fixed-point `Vec2Fx`, `AssetId`, `SimId`, and `Rgba8` first-class without proc-macro coupling.
+- M10a needs **no new dependencies** (RON plus the existing `gf_platform`
+  directories). M10d adds `criterion` — the planned row exists in [[deps]];
+  verify version and licence and fill the row in the same PR.
+- Author-action dependencies: an Apple Developer ID (M10c), a real Windows
+  machine (M10c). O12 (the engine's licence) is still open and blocks any
+  public release.
 
 ---
 
-## 4. Remaining spikes
+## 3. Parked (do not start without the author's go)
 
-| Spike | Question | Due before | Status |
-|---|---|---|---|
-| **S4** | taffy vs custom integer layout (§10.3, D14) | M6 | **Done (`docs/adr/spike-s4.md`, ADR 0006)** |
-| **S5** | does `egui` share a `wgpu` device with the engine? | M7 | **Done (`docs/adr/spike-s5.md`, ADR 0007)** |
-| **S6** | is a toy sim bit-identical across the three OSes? | CI | **Done (`docs/adr/spike-s6.md`)** |
-| **S7** | does the toolchain and packaging work end to end? | **M8** | **Done (`docs/adr/spike-s7.md`, `gf_cli package`)** |
-
----
-
-## 5. Milestone 8, in outline
-
-| Milestone | What | Crates | Acceptance (§17) | Blocked by |
-|---|---|---|---|---|
-| **M8** vertical slice | `gf_audio` (`kira 0.12.6`), `gilrs` gamepad polling, `gf_assetc` CLI, `Scene`/`Prefab`/save snapshots, one explorable 2.5D scene + NPC dialog + menu + turn-based battle, macOS + Windows packaging (**S7**) | `gf_audio`, `gf_platform`, `gf_assetc`, `games/vertical_slice` (`gf_net`/`gf_script` stay reserved) | a stranger installs and plays 10 minutes on either OS; CI produces release artifacts; readability checker passes on all UI | M7, **S7**, Pre-M8 items (§2) |
+- **M11 — painted layers.** The deferred third layer type ([[architecture]]
+  §7.3, the reference "waterfall" look): texture-set asset (albedo/normal/
+  depth/material_id/emissive), per-pixel depth into the scene pass, and the
+  Blender pass export script (§11.8, open question O7), with goldens and
+  parity tests.
+- **E4 editor leftovers.** Asset browser import flow, prefab editing, a
+  project settings panel, build/package buttons (§13.9). PIE and the replay
+  panel are already in (M9).
+- **Lighting v2 / shadows** (§7.4 deferred: height-field shadow marching or
+  baked), and the networking study (`gf_net` stays reserved).
 
 ---
 
-## 6. The rules that do not change
+## 4. The rules that do not change
 
 - The layer table of [[architecture]] §4.3 is enforced mechanically (`cargo run -p gf_cli -- layers`).
 - `gf_sim`, `gf_world`, `gf_cellgrid`, `gf_ui`, and `gf_reflect` never depend on `wgpu`, `winit`, `egui`, or any GPU/window crate.
@@ -151,12 +133,13 @@ Authoring)** as the v1 editor target.
 
 ---
 
-## 7. The log
+## 5. The log
 
 One line per slice, newest at the top.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-15 | M9 close-out | Local checkout reconciled onto `main` (the stray `App::set_assets` removal reverted — it broke `vertical_slice`; the scene-rs empty-instances edit was already upstream as `974f277`); 19 byte-identical `… 2` duplicate files deleted; a regression test added for the empty-instances draw guard (`an_empty_scene_frame_draws_without_a_validation_error`); docs refreshed for the post-M9 era. | 606 |
 | 2026-12-14 | M9a–M9d | Milestone 9 Editor Stage E3 + Play-in-Editor (`m9-authoring`): `CreateEntityCmd`/`DeleteEntityCmd`/`MoveEntityCmd`/`PaintTilesCmd` (`gf_editor::command`); `HierarchyPanel` create/duplicate/delete + `File -> Save Scene` (`SceneFile::from_world`); `SceneViewportPanel` picking, 2.5D move gizmo, grid snap, `TileBrush`/`TileEraser` stroke painting, & `PlaceLight`; Play/Pause/Step/Stop `WorldSnapshot` PIE loop + `ReplayPanel` scrubber. | 580+ |
 | 2026-12-14 | M8.0–M8.5 | Completed Milestone 8 (`m8-vertical-slice`): `Name` component (`gf_world`) + Hierarchy display; `AssetServer::from_bundle_or_dirs` + `DiskRootsFileSource`/`CompositeFileSource` (`gf_assets`); reusable `WorldPipeline` (`gf_render`) with offscreen + protected UI; *Ruins Outpost* 2.5D tileset, 4 sprite sheets/PNGs, rune/golem materials, & `gf_audio::synth` WAV clips; `VerticalSlicePlugin` (`gf_app` + `WorldPipeline` + `--features editor` host); standalone `.gfpack` bundle, replay, and headless `App` acceptance tests. | 577+ |
 | 2026-12-13 | S5 + M7a–M7i | Spike S5 + ADR 0007 (in-tree `EguiWgpuRenderer` on `wgpu 31.0.1` + `egui 0.38` + `egui-winit 0.38` + `egui_dock 0.23`, `Offscreen::new_sampled`, `("sandbox", "gf_editor")` L6 exception); ADR 0008 (`gf_reflect` + `gf_world::reflect::TypeRegistry` + `App::register_component`); `LogBuffer` (`gf_core`), `CommandStack` & `ConsoleRegistry` (`gf_editor`); `EditorApp` + 8 dockable panels (Scene Viewport, Hierarchy, Inspector, Tuner, Glyph Picker, Material Editor, Cell Inspector + `gf_cellgrid::glyphize::inspect_cell` oracle, Readability, Console, Profiler); `GlyphizePresetFile`; `gf_editor_app --headless-smoke`, `sandbox --features editor`, and M7 acceptance tests. | 573 |

@@ -1279,6 +1279,12 @@ Default recommendation: start with `bevy_reflect` and wrap it behind `gf_world::
 | **E3 Authoring** | Select/move entities in scene view, tile painting, light placement, create/delete entities, prefab instantiate, scene save | Build the vertical-slice scenes in-editor |
 | **E4 Full** | Play-in-editor, replay panel, asset browser import flow, prefab editing, project settings, build/package buttons | Day-to-day production use |
 
+Status: **E1 and E2 are done** (M7, branch `m7-editor`), **E3 is done and
+play-in-editor with the replay panel is in** (M9, branch `m9-authoring`) —
+so E4 keeps only the asset browser import flow, prefab editing, project
+settings and the build/package buttons. The remaining E4 items are parked
+in `docs/next-steps.md` §3.
+
 **Target for the first game: E2, with E3 only as far as tile painting and entity placement require.**
 
 ### 13.10 Project model
@@ -1499,6 +1505,12 @@ Estimates assume a single developer working part-time with Claude Code assistanc
 
 ### Milestone 9+: Authoring (E3), polish, optional Steam, networking study
 - Decide next scope based on slice learnings.
+
+> **Status:** E3 authoring and play-in-editor are done (M9, `m9-authoring`).
+> The next scope is decided: **M10 — ship-the-slice polish** (user config +
+> in-game accessibility settings, crash handling, real signing/packaging,
+> optional perf harness), planned slice by slice in `docs/next-steps.md`.
+> Painted layers (the deferred §7.3 layer type) are parked as M11.
 
 ### Dependency graph of milestones
 
