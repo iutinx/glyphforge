@@ -135,6 +135,75 @@ and the first engine slices of it are in.
 
 **699 tests pass.**
 
+Updated the same day: **M13e, the mesh pass**, and the models are drawn.
+
+- **The pitch of the plan is preset data, and it is in.** `Projection25::
+  arpg_pitch` builds the rotation of ADR 0009 D2 — `k_depth = sin p`,
+  `k_height = cos p`, `depth_a = cos p`, `depth_b = −sin p`, a determinant
+  of −1 — and `pitch_52()` is the pitch of the fisch plan. A step forward
+  and a step up are the same length on the screen at every angle, which is
+  what makes the sort key the true view depth, and the tests pin it.
+- **The scene format is v3.** An entity carries a `mesh`, an `orientation`
+  and a `water_body` now, and the v2→v3 migration moves the version and
+  keeps the data the way v1→v2 did. The body of water is the *data* of the
+  water pass of M13f — the level, the region and the tile material that
+  marks the water — landed here so that the scene format has one bump in
+  M13, as the plan promises. `docs/formats/scene.md` is rewritten for v3
+  (it said v1 and did not know the painted layer).
+- **The meshes share two buffers.** `gf_render::mesh::Meshes` is the store
+  a game fills; `MeshBuffers` is one vertex buffer and one index buffer for
+  all of them, and a range a mesh. The indices of a mesh are its own, from
+  zero: the corners of a mesh are moved by the place of the mesh in the
+  shared buffer, so a draw names no base corner. The range carries the
+  half-length of the body, which is the envelope of the wiggle.
+- **The depth the models sort by.** The G-buffer's depth is a colour target
+  and nothing tested against it: the painter's order ruled. A model cannot
+  be painter-sorted — it is three-dimensional and its depth varies across
+  it — so a `Depth32Float` attachment is **seeded** from the G-buffer's
+  depth, and the models test against it. The seed is a pass of its own
+  because it reads the depth while the mesh pass writes it. The one number
+  the sort depends on is the far plane, and it is one uniform that both
+  passes read.
+- **A pixel that nothing drew is the far end.** The depth of a pixel that
+  nothing drew is zero, which is the camera plane and the same value as a
+  surface standing exactly at the camera. The alpha of the albedo is what
+  tells them apart — a surface writes one, nothing writes zero — and the
+  seed sends a pixel that nothing drew to the far end, so what is drawn in
+  front of it wins. A depth that is negative (a surface above the camera at
+  the camera's own ground line, which the oblique projection shows) is
+  nearer than everything and clamps to the near end on both sides.
+- **The models load the six targets and never clear them.** A clear would
+  wipe the baked shadow of the painted layers and the sky of the picture;
+  what the scene pass wrote is the world, and a model draws over the part
+  of it it covers. The shadow of a model is one: it says nothing about its
+  own shadow (ADR 0009, none for F1 to F6).
+- **The wiggle is a wave along the body.** The body runs along the local x,
+  the head at +x, and the wave travels from the head to the tail with an
+  amplitude that grows toward the tail — the way the mockup poses its fish.
+  A rigid model has a wiggle of zero.
+- **A frame of no models runs neither pass.** The seed is a fullscreen draw
+  and there is nothing for it to sort, so the common case — the slice, the
+  sandbox, any scene without models — pays nothing.
+
+Tests: the layouts of the frame uniform and the instance pinned (the way
+the layer uniforms are), the far plane, the migration and the round trip of
+a scene with a model and a body of water, and on a device a model **in
+front of** and **behind** a painted layer and a raised tile sorts by the
+depth the world itself wrote there. The two shaders validate with naga in
+a test that needs no GPU. `gf_editor` captures the three new components
+with the rest.
+
+The slice's close-out fixed a test of its own that was **flaky**: it put two
+meshes in the store under identities that are random, and then assumed the
+mesh of the smaller identity was the one with three corners, which is a coin
+flip and failed about two runs in three. The layout of the shared buffers is
+now `build_layout` (`MeshLayout`), a pure function of the store that
+`MeshBuffers::new` uploads, and the test asserts what its name says: the
+ranges are one after the other, and the indices of a mesh land on its own
+corners in the shared buffers.
+
+**732 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
@@ -153,6 +222,8 @@ installs itself.
 | `m4-glyphize` | M4a–M4i (done) | `gf_cellgrid`: `GlyphMaterialFile`/`Asset`/`Loader`/`resolve` (ADR 0004), `GlyphSetFile`/`Loader`, `reference_glyphize`; `gf_render`: `MaterialRegistry`/`Table`, `GlyphizePass` (Modes A/B/C, edge overlay, colour rules, emissive target, temporal ping-pong), `PresentPass::create_external_layer`; `gf_gpu`: `#include` preprocessor; `sandbox`: live glyphized world + 7 `.glyphmat.ron` materials; ADR 0005. **518 tests passing.** |
 | `m5-effects` | S6 + M5a–M5h (done) | Spike S6 10k-tick determinism test (`gf_testing`); `RenderRng` (`gf_core`); `GraphicsSettings` + `vsync` (`gf_world`); `RenderPhase`/`PassSchedule`, `CellFxPass`, `WorldColorTarget` + `GlowPass`, `FreeGlyphPass` + `ParticleSystem`, `ScreenShake` + `PostFinalPass` (CRT/vignette/fog) (`gf_render`); `PaletteFile` + `GlyphMaterialFile` v1→v2 shimmer (`gf_cellgrid`); `sandbox` live M5 pipeline & hotkeys. **539 tests passing.** |
 | `m6-ui` | `e869d9b` (S4 + M6a–M6i, done) | Spike S4 + ADR 0006 (`gf_ui::layout`); `GamepadButton`/`GamepadAxis` (`gf_platform`); `ActiveDevice` + `PromptTable` (`gf_input`); `gf_ui` (text shaping/wrapping/wide-chars, `StringTable`, `UiCanvas` + `PROTECTED`, `ThemeLoader` + `neon`/`high_contrast`, integer cell flexbox, all v1 widgets, spatial `FocusGraph`, `UiAnimState` + `reduce_motion`, WCAG contrast checker); `gf_app::UiPlugin`; `sandbox` Battle Menu + Dialog demo (`u`/`h`). **559 tests passing.** |
+| `m13-meshes` | M13a, M13c, M13d, M13e (**in progress**) | The **meshes** (ADR 0009): the pitch-52 projection preset, the scene format v3 (`mesh`, `orientation`, `water_body`), `gf_render::mesh` (`MeshFile`, `MeshAsset`, `MeshLoader`, the placeholder cube, `Meshes`, `MeshBuffers` — one vertex buffer and one index buffer for all the meshes), the **depth seed** (the G-buffer's `R32Float` depth remapped into a `Depth32Float` attachment) and the **mesh pass** (the six targets loaded and never cleared, the depth tested, the vertex wiggle). **732 tests passing.** |
+| `m11` | M11.0–M11.10 (done) | The content model and the last editor stage: the project file and `gf_cli new`, the painted layers (the third layer type), the art pipeline of them (`gf_assetc derive-maps`, the Blender exporter), the baked shadows, the assets browser, the prefab editing, the rebinding, and the asset identity as the id of the path. **681 tests passing.** |
 | `m9-authoring` | M9a–M9d (done) | Editor Stage E3 + Play-in-Editor: `CreateEntityCmd`/`DeleteEntityCmd`/`MoveEntityCmd`/`PaintTilesCmd`, `HierarchyPanel` lifecycle toolbar, `File -> Save Scene`, `SceneViewportPanel` picking/2.5D move gizmo/`TileBrush`/`TileEraser`/`PlaceLight`, `WorldSnapshot` PIE Play/Pause/Step/Stop, and `ReplayPanel` scrubber. |
 | `m8-vertical-slice` | M8.0–M8.5 (done) | Pre-M8 (`gilrs`, `gf_assetc`, `GFARCH01` `.gfpack`, `SceneFile`/`PrefabFile`, `GFSAVE01` `postcard` snapshots, `gf_audio` `kira` + WAV synth, `gf_cli package` / Spike S7); `Name` component; `AssetServer::from_bundle_or_dirs`; reusable `gf_render::WorldPipeline`; `games/vertical_slice` (*Ruins Outpost* 2.5D scene, `VerticalSlicePlugin`, `VerticalSliceEditorHost`, and standalone bundle/replay/app acceptance tests). |
 | `m7-editor` | S5 + M7a–M7i (done) | Spike S5 + ADR 0007 (`egui 0.38` + `egui-winit` + `egui_dock` with in-tree `EguiWgpuRenderer`, `("sandbox", "gf_editor")` exception); ADR 0008 `gf_reflect` + `TypeRegistry` (`gf_world::reflect`); `LogBuffer` (`gf_core`) + `CommandStack` & `ConsoleRegistry` (`gf_editor`); `EditorApp` + 8 dockable panels (Scene Viewport, Hierarchy, Inspector, Tuner, Glyph Picker, Material Editor, Cell Inspector + `inspect_cell` oracle, Readability, Console, Profiler); `gf_editor_app --headless-smoke` & `sandbox --features editor`. **573 tests passing.** |

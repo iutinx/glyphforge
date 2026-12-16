@@ -197,3 +197,82 @@ fn target(device: &Device, size: UVec2, label: &'static str, format: TextureForm
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     Target { texture, view }
 }
+
+/// The format of the hardware depth attachment the meshes test against.
+///
+/// The depth is a whole float, and the range is the plain one: zero is
+/// the near plane and one is the far plane (docs/architecture.md 8.3).
+pub const HARDWARE_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
+
+/// The hardware depth attachment of the picture.
+///
+/// The G-buffer's depth is a **colour** target and nothing in the scene
+/// pass tests against it: the painter's order rules there
+/// (docs/architecture.md 8.3). A mesh sorts by the same value the tiles
+/// write, so a hardware attachment is *seeded* from the G-buffer's depth
+/// and the meshes draw against it (ADR 0009, D6). The seed is a separate
+/// pass because it reads the G-buffer's depth while the mesh pass writes
+/// it: the same texture cannot be both in one pass.
+///
+/// The attachment is of the size of the picture, and it is not the
+/// G-buffer's depth: it is the value the meshes test against, which the
+/// lighting and the glyphize do not read.
+pub struct DepthBuffer {
+    texture: Texture,
+    view: TextureView,
+    size: UVec2,
+}
+
+impl DepthBuffer {
+    /// Makes the attachment of a picture.
+    #[must_use]
+    pub fn new(device: &Device, size: UVec2) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth of the meshes"),
+            size: wgpu::Extent3d {
+                width: size.x.max(1),
+                height: size.y.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HARDWARE_DEPTH_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            texture,
+            view,
+            size,
+        }
+    }
+
+    /// Makes the attachment the size of a new picture.
+    pub fn resize(&mut self, device: &Device, size: UVec2) {
+        if size == self.size {
+            return;
+        }
+        *self = Self::new(device, size);
+    }
+
+    /// The size of the picture, in pixels.
+    #[must_use]
+    pub const fn size(&self) -> UVec2 {
+        self.size
+    }
+
+    /// The view a pass draws into.
+    #[must_use]
+    pub const fn view(&self) -> &TextureView {
+        &self.view
+    }
+
+    /// The texture of the attachment.
+    #[must_use]
+    pub const fn texture(&self) -> &Texture {
+        &self.texture
+    }
+}

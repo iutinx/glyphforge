@@ -16,11 +16,13 @@ use gf_world::GraphicsSettings;
 
 use crate::error::RenderError;
 use crate::extract::RenderWorld;
-use crate::gbuffer::{GBuffer, GBufferTarget};
+use crate::gbuffer::{DepthBuffer, GBuffer, GBufferTarget};
 use crate::glow::{GlowPass, GlowRecordCtx, WORLD_HDR_FORMAT, WorldColorTarget};
 use crate::glyphize::{GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, WorldCellBuffers};
 use crate::lighting::{LightingPass, LitTarget};
 use crate::material::{MaterialRegistry, MaterialTable};
+use crate::mesh::{MeshBuffers, Meshes};
+use crate::mesh_pass::{MeshDraw, MeshInstanceGpu, MeshPass};
 use crate::offscreen::Offscreen;
 use crate::particles::{FreeGlyphPass, ParticleSystem};
 use crate::post_final::{PostFinalParams, PostFinalPass, PostFinalRecordCtx};
@@ -78,6 +80,8 @@ pub struct UiOverlay<'a> {
 pub struct WorldPipeline {
     present: PresentPass,
     scene: ScenePass,
+    mesh: MeshPass,
+    mesh_buffers: MeshBuffers,
     lighting: LightingPass,
     view: ViewPass,
     glyphize: GlyphizePass,
@@ -95,6 +99,7 @@ pub struct WorldPipeline {
     world_grid: UVec2,
     world_cell_px: UVec2,
     gbuffer: Option<GBuffer>,
+    depth: Option<DepthBuffer>,
     lit: Option<LitTarget>,
     world_color: Option<WorldColorTarget>,
     sheets: SheetTexture,
@@ -120,6 +125,8 @@ impl WorldPipeline {
     pub fn new(gpu: &GpuContext) -> Result<Self, RenderError> {
         let present = PresentPass::new(gpu)?;
         let scene = ScenePass::new(gpu)?;
+        let mesh = MeshPass::new(gpu)?;
+        let mesh_buffers = MeshBuffers::new(gpu.device(), gpu.queue(), &Meshes::new());
         let lighting = LightingPass::new(gpu)?;
         let view = ViewPass::new(gpu)?;
         let glyphize = GlyphizePass::new(gpu)?;
@@ -132,6 +139,8 @@ impl WorldPipeline {
         Ok(Self {
             present,
             scene,
+            mesh,
+            mesh_buffers,
             lighting,
             view,
             glyphize,
@@ -149,6 +158,7 @@ impl WorldPipeline {
             world_grid: UVec2::ZERO,
             world_cell_px: UVec2::ZERO,
             gbuffer: None,
+            depth: None,
             lit: None,
             world_color: None,
             sheets,
@@ -216,6 +226,16 @@ impl WorldPipeline {
     /// change, and the scene pass binds them.
     pub fn set_texture_sets(&mut self, gpu: &GpuContext, sets: &TextureSets) {
         self.texture_sets = TextureSetTexture::new(gpu.device(), gpu.queue(), sets);
+    }
+
+    /// Re-uploads the geometry of the meshes: one vertex buffer and one
+    /// index buffer for all of them (ADR 0009).
+    ///
+    /// The meshes are built when the store changes, the way the sheets
+    /// and the texture sets are, and the mesh pass draws the models of a
+    /// frame out of them.
+    pub fn set_meshes(&mut self, gpu: &GpuContext, meshes: &Meshes) {
+        self.mesh_buffers = MeshBuffers::new(gpu.device(), gpu.queue(), meshes);
     }
 
     /// Mutable access to the cosmetic particle system.
@@ -333,6 +353,9 @@ impl WorldPipeline {
         if self.gbuffer.as_ref().is_none_or(|g| g.size() != vp_px) {
             self.gbuffer = Some(GBuffer::new(gpu.device(), vp_px));
         }
+        if self.depth.as_ref().is_none_or(|d| d.size() != vp_px) {
+            self.depth = Some(DepthBuffer::new(gpu.device(), vp_px));
+        }
         if self.lit.as_ref().is_none_or(|l| l.size() != vp_px) {
             self.lit = Some(LitTarget::new(gpu.device(), vp_px));
         }
@@ -341,6 +364,9 @@ impl WorldPipeline {
         }
 
         let Some(gbuffer) = self.gbuffer.as_mut() else {
+            return Ok(());
+        };
+        let Some(depth) = self.depth.as_mut() else {
             return Ok(());
         };
         let Some(lit) = self.lit.as_mut() else {
@@ -370,6 +396,37 @@ impl WorldPipeline {
             0,
         )?;
         let d_scene = t0.elapsed();
+
+        // The models: the depth seed, and then the models themselves,
+        // against the depth the tiles and the painted layers wrote
+        // (ADR 0009). A frame with no models runs neither pass: the seed
+        // is a fullscreen draw and there is nothing for it to sort.
+        let t_models = Instant::now();
+        if !render_world.meshes.is_empty() {
+            let camera = render_world.camera.unwrap_or_default();
+            let mut draws: Vec<MeshDraw> = Vec::with_capacity(render_world.meshes.len());
+            for mesh in &render_world.meshes {
+                let Some(range) = self.mesh_buffers.range_or_warn(mesh.mesh) else {
+                    continue;
+                };
+                draws.push(MeshDraw {
+                    instance: MeshInstanceGpu::new(mesh, range),
+                    range,
+                });
+            }
+            if !draws.is_empty() {
+                self.mesh.draw(
+                    gpu,
+                    gbuffer,
+                    depth,
+                    &self.mesh_buffers,
+                    &camera,
+                    &draws,
+                    self.elapsed_secs,
+                )?;
+            }
+        }
+        let d_models = t_models.elapsed();
 
         let camera = render_world.camera.unwrap_or_default();
         let t1 = Instant::now();
@@ -408,7 +465,11 @@ impl WorldPipeline {
                 LIT_EXPOSURE,
                 target_format,
             )?;
-            self.timings = vec![("scene", d_scene), ("lighting", d_light)];
+            self.timings = vec![
+                ("scene", d_scene),
+                ("meshes", d_models),
+                ("lighting", d_light),
+            ];
             return Ok(());
         }
 
@@ -427,7 +488,11 @@ impl WorldPipeline {
                 self.draw_ui_overlay(gpu, &mut encoder, target_view, target_format, ui, ui_atlas)?;
                 gpu.queue().submit([encoder.finish()]);
             }
-            self.timings = vec![("scene", d_scene), ("lighting", d_light)];
+            self.timings = vec![
+                ("scene", d_scene),
+                ("meshes", d_models),
+                ("lighting", d_light),
+            ];
             return Ok(());
         };
 
@@ -609,6 +674,7 @@ impl WorldPipeline {
         }
         self.timings = vec![
             ("scene", d_scene),
+            ("meshes", d_models),
             ("lighting", d_light),
             ("glyphize", d_glyph),
         ];

@@ -14,39 +14,65 @@ use serde::{Deserialize, Serialize};
 
 use crate::camera::Camera25;
 use crate::components::{
-    Collider, Identity, Light25, Material, Name, PaintedLayer, Sprite, TileLayer, Transform25,
+    Collider, Identity, Light25, Material, Mesh25, Name, Orientation25, PaintedLayer, Sprite,
+    TileLayer, Transform25, WaterBody,
 };
 use crate::ecs::{Entity, World, sorted_by_identity, spawn};
 
 /// Current format version for `*.scene.ron` files.
-pub const SCENE_FILE_VERSION: u32 = 2;
+pub const SCENE_FILE_VERSION: u32 = 3;
 
 /// Current format version for `*.prefab.ron` files.
-pub const PREFAB_FILE_VERSION: u32 = 1;
+pub const PREFAB_FILE_VERSION: u32 = 2;
 
 /// Migration table for scene files.
 ///
-/// Version 2 adds the painted layer of an entity, and nothing else: the
-/// field has a default, so a file of version 1 is a file of version 2 that
-/// does not say it, and the step only moves the version of the file. The
-/// scene of the slice is written by hand and by the editor, so the step is
-/// the textual one the glyph materials use, and not a round trip through
-/// the value (a value of a scene does not survive: `kind: Point` is a unit
-/// of an enum in the value, and the reader would lose it).
-const SCENE_MIGRATIONS: &[Migration] = &[Migration {
-    from: 1,
-    migrate: |bytes| {
-        let text = std::str::from_utf8(bytes).map_err(|error| AssetError::Parse {
-            path: PathBuf::from("scene.ron"),
-            message: error.to_string(),
-        })?;
-        let migrated = text.replacen("version: 1", "version: 2", 1);
-        Ok(migrated.into_bytes())
+/// Version 2 adds the painted layer of an entity, and nothing else; version
+/// 3 adds the mesh, the orientation and the body of water of an entity
+/// (ADR 0009). Nothing of either is in the older file: the fields have
+/// defaults, so a file of an earlier version is a file of version 3 that
+/// does not say them, and the steps only move the version of the file. The
+/// scene of the slice is written by hand and by the editor, so the steps
+/// are the textual ones the glyph materials use, and not a round trip
+/// through the value (a value of a scene does not survive: `kind: Point` is
+/// a unit of an enum in the value, and the reader would lose it).
+const SCENE_MIGRATIONS: &[Migration] = &[
+    Migration {
+        from: 1,
+        migrate: |bytes| bump_version(bytes, 1, 2),
     },
+    Migration {
+        from: 2,
+        migrate: |bytes| bump_version(bytes, 2, 3),
+    },
+];
+
+/// Migration table for prefab files.
+///
+/// Version 2 adds the mesh and the orientation of the root entity, the
+/// same fields the scene format gained; a file of version 1 is a file of
+/// version 2 that does not say them.
+const PREFAB_MIGRATIONS: &[Migration] = &[Migration {
+    from: 1,
+    migrate: |bytes| bump_version(bytes, 1, 2),
 }];
 
-/// Migration table for prefab files (empty at v1).
-const PREFAB_MIGRATIONS: &[Migration] = &[];
+/// The migration step of the formats whose new version adds nothing but
+/// optional fields: the version of the file is moved and the text is
+/// otherwise kept.
+///
+/// # Errors
+///
+/// Returns [`AssetError::Parse`] when the bytes are not UTF-8.
+fn bump_version(bytes: &[u8], from: u32, to: u32) -> Result<Vec<u8>, AssetError> {
+    let text = std::str::from_utf8(bytes).map_err(|error| AssetError::Parse {
+        path: PathBuf::from("scene.ron"),
+        message: error.to_string(),
+    })?;
+    let from = format!("version: {from}");
+    let to = format!("version: {to}");
+    Ok(text.replacen(&from, &to, 1).into_bytes())
+}
 
 /// Declarative description of a single entity in a scene or prefab.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -58,8 +84,12 @@ pub struct EntityBlueprint {
     pub sim_id: Option<SimId>,
     /// World transform.
     pub transform: Option<Transform25>,
+    /// Which way the entity faces (a fixed-angle model).
+    pub orientation: Option<Orientation25>,
     /// Sprite visual.
     pub sprite: Option<Sprite>,
+    /// Fixed-angle model (ADR 0009).
+    pub mesh: Option<Mesh25>,
     /// Tile layer grid.
     pub tile_layer: Option<TileLayer>,
     /// Painted layer: a picture with the maps of its own surface.
@@ -68,6 +98,8 @@ pub struct EntityBlueprint {
     pub material: Option<Material>,
     /// 2.5D light source.
     pub light: Option<Light25>,
+    /// A body of water: the surface, and the region it covers.
+    pub water_body: Option<WaterBody>,
     /// Axis-aligned collision box.
     pub collider: Option<Collider>,
     /// 2.5D camera component.
@@ -88,8 +120,14 @@ impl EntityBlueprint {
         if let Some(transform) = self.transform {
             entity_mut.insert(transform);
         }
+        if let Some(orientation) = &self.orientation {
+            entity_mut.insert(*orientation);
+        }
         if let Some(sprite) = &self.sprite {
             entity_mut.insert(sprite.clone());
+        }
+        if let Some(mesh) = &self.mesh {
+            entity_mut.insert(mesh.clone());
         }
         if let Some(tile_layer) = &self.tile_layer {
             entity_mut.insert(tile_layer.clone());
@@ -102,6 +140,9 @@ impl EntityBlueprint {
         }
         if let Some(light) = self.light {
             entity_mut.insert(light);
+        }
+        if let Some(water_body) = &self.water_body {
+            entity_mut.insert(water_body.clone());
         }
         if let Some(collider) = self.collider {
             entity_mut.insert(collider);
@@ -155,11 +196,14 @@ impl SceneFile {
                 name: entity_ref.get::<Name>().map(|n| n.0.clone()),
                 sim_id: Some(sim_id),
                 transform: entity_ref.get::<Transform25>().copied(),
+                orientation: entity_ref.get::<Orientation25>().copied(),
                 sprite: entity_ref.get::<Sprite>().cloned(),
+                mesh: entity_ref.get::<Mesh25>().cloned(),
                 tile_layer: entity_ref.get::<TileLayer>().cloned(),
                 painted_layer: entity_ref.get::<PaintedLayer>().cloned(),
                 material: entity_ref.get::<Material>().cloned(),
                 light: entity_ref.get::<Light25>().copied(),
+                water_body: entity_ref.get::<WaterBody>().cloned(),
                 collider: entity_ref.get::<Collider>().copied(),
                 camera: entity_ref.get::<Camera25>().copied(),
             });
@@ -429,6 +473,180 @@ mod tests {
             scene.entities[0].light.map(|light| light.kind),
             Some(crate::components::LightKind::Point),
             "the unit variant of the enum survives the migration"
+        );
+    }
+
+    #[test]
+    fn a_scene_carries_a_mesh_and_the_way_it_faces() {
+        // ADR 0009: a scene names a model by the path of its mesh, and the
+        // way it faces is the orientation of the entity.
+        let text = r#"(
+    version: 3,
+    name: "dock",
+    entities: [
+        (
+            name: Some("fisher"),
+            transform: Some((position: (x: 512, y: 1024), height: 0)),
+            orientation: Some((yaw: 64, pitch: 0)),
+            mesh: Some((mesh: "meshes/fisher.glyphmesh.ron", material: 5, wiggle: 0.0)),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        let entity = scene.entities.first().expect("the entity is there");
+        let mesh = entity.mesh.as_ref().expect("the mesh is there");
+        assert_eq!(mesh.mesh, AssetId::from_path("meshes/fisher.glyphmesh.ron"));
+        assert_eq!(mesh.material, 5);
+        assert_eq!(
+            entity.orientation,
+            Some(Orientation25 { yaw: 64, pitch: 0 })
+        );
+    }
+
+    #[test]
+    fn a_scene_carries_a_body_of_water() {
+        let text = r#"(
+    version: 3,
+    name: "pond",
+    entities: [
+        (
+            name: Some("pond"),
+            transform: Some((position: (x: 0, y: 0), height: 0)),
+            water_body: Some((level: 0, size: (x: 4096, y: 3072), tile_material: Some(9))),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        let water = scene.entities[0]
+            .water_body
+            .as_ref()
+            .expect("the water is there");
+        assert_eq!(water.level, 0);
+        assert_eq!(water.size, Vec2Fx::new(4096, 3072));
+        assert_eq!(water.tile_material, Some(9));
+    }
+
+    #[test]
+    fn a_scene_of_version_two_migrates_to_the_version_of_the_engine() {
+        // Version 3 adds the mesh, the orientation and the water, and a
+        // file of version 2 is a file of version 3 that does not say them:
+        // the step moves the version and the data is kept.
+        let text = r#"(
+    version: 2,
+    name: "painted",
+    entities: [
+        (name: Some("waterfall"), painted_layer: Some((texture_set: "painted/waterfall.ron", size: (x: 1024, y: 768)))),
+    ],
+)"#;
+        let scene: SceneFile = read_versioned(
+            text.as_bytes(),
+            Path::new("scenes/painted.scene.ron"),
+            SCENE_MIGRATIONS,
+            true,
+            &["entities"],
+        )
+        .expect("the scene of version 2 is migrated");
+        assert_eq!(scene.version, SCENE_FILE_VERSION);
+        assert!(scene.entities[0].mesh.is_none());
+        assert!(scene.entities[0].orientation.is_none());
+        assert!(scene.entities[0].water_body.is_none());
+        assert!(
+            scene.entities[0].painted_layer.is_some(),
+            "the painted layer of the older file survives"
+        );
+    }
+
+    #[test]
+    fn a_scene_of_version_one_walks_the_whole_chain() {
+        // A file of version 1 goes through both steps, one version at a
+        // time, and ends at the version of the engine.
+        let text = r#"(
+    version: 1,
+    name: "old",
+    entities: [(name: Some("player"))],
+)"#;
+        let scene: SceneFile = read_versioned(
+            text.as_bytes(),
+            Path::new("scenes/old.scene.ron"),
+            SCENE_MIGRATIONS,
+            true,
+            &["entities"],
+        )
+        .expect("the chain of migrations runs");
+        assert_eq!(scene.version, 3);
+    }
+
+    #[test]
+    fn a_prefab_of_version_one_migrates_to_the_version_of_the_engine() {
+        let text = r#"(
+    version: 1,
+    name: "crate",
+    root: (name: Some("crate"), sprite: Some((sheet: "sprites/crate.ron", frame: 0, size: (x: 256, y: 256)))),
+)"#;
+        let prefab: PrefabFile = read_versioned(
+            text.as_bytes(),
+            Path::new("prefabs/crate.prefab.ron"),
+            PREFAB_MIGRATIONS,
+            true,
+            &["root"],
+        )
+        .expect("the prefab of version 1 is migrated");
+        assert_eq!(prefab.version, PREFAB_FILE_VERSION);
+        assert!(prefab.root.mesh.is_none());
+        assert!(prefab.root.sprite.is_some());
+    }
+
+    #[test]
+    fn a_mesh_in_a_scene_is_spawned_and_captured_again() {
+        // The editor writes the selection back as a scene, so a model that
+        // was placed has to survive the trip through the world.
+        let text = r#"(
+    version: 3,
+    name: "dock",
+    entities: [
+        (
+            name: Some("fish"),
+            transform: Some((position: (x: 128, y: 256), height: 64)),
+            orientation: Some((yaw: 128, pitch: 0)),
+            mesh: Some((mesh: "meshes/fish.glyphmesh.ron", material: 5, tint: (r: 255, g: 255, b: 255, a: 255), emissive_scale: 1.0, wiggle: 0.25)),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        let mut world = World::new();
+        let mut alloc = SimIdAllocator::new();
+        spawn_scene(&mut world, &scene, &mut alloc);
+
+        let captured = SceneFile::from_world(&mut world, "dock");
+        let entity = captured.entities.first().expect("the entity is there");
+        assert_eq!(entity.orientation.map(|o| o.yaw), Some(128));
+        let mesh = entity.mesh.as_ref().expect("the mesh is there");
+        assert_eq!(mesh.mesh, AssetId::from_path("meshes/fish.glyphmesh.ron"));
+        assert_eq!(mesh.wiggle, 0.25);
+    }
+
+    #[test]
+    fn a_body_of_water_in_a_scene_is_spawned_and_captured_again() {
+        let text = r#"(
+    version: 3,
+    name: "pond",
+    entities: [
+        (
+            name: Some("pond"),
+            transform: Some((position: (x: 0, y: 0), height: 0)),
+            water_body: Some((level: 0, size: (x: 4096, y: 3072))),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        let mut world = World::new();
+        let mut alloc = SimIdAllocator::new();
+        spawn_scene(&mut world, &scene, &mut alloc);
+
+        let captured = SceneFile::from_world(&mut world, "pond");
+        assert_eq!(
+            captured.entities[0].water_body,
+            Some(WaterBody::new(0, Vec2Fx::new(4096, 3072)))
         );
     }
 

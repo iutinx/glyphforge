@@ -667,7 +667,11 @@ The scene pass writes an `entity_id` (u32 `SimId` low bits or a render-world han
  SIM WORLD ──extract──▶ RENDER WORLD
                             │
         ┌───────────────────┴─────────────────────────────────────────┐
-        │ PHASE 1  Scene       : layers/tiles/sprites/meshes ─▶ G-BUFFER   │
+        │ PHASE 1  Scene       : layers/tiles/sprites ─▶ G-BUFFER        │
+        │          Depth seed  : the G-BUFFER depth ─▶ hardware depth    │
+        │          Meshes      : models ─▶ the same G-BUFFER, with       │
+        │                        depth testing against the seed (ADR     │
+        │                        0009)                                   │
         │ PHASE 2  Lighting    : G-BUFFER + lights ─▶ LIT COLOR (HDR)      │
         │          Water (ADR 0009): shades what is below the surface ─▶   │
         │          visibility + glint                                  │
@@ -719,6 +723,7 @@ app.add_render_pass(RenderPhase::CellFx, WaveDistortPass::new())
 | `gbuffer.material` | `R16Uint` | material ID index into material table |
 | `gbuffer.emissive` | `Rgba16Float` or `Rg11b10Ufloat` | glow source |
 | `gbuffer.shadow` | `R8Unorm` | how much of the light reaches a pixel: what the baked shadow map of a painted layer says, and one for a surface that says nothing (7.4) |
+| `gbuffer.depth` (hardware) | `Depth32Float` | the depth the meshes test against: the G-buffer's `R32Float` sort key remapped into it by the depth-seed pass, and the number a model writes to its clip z (ADR 0009, D6) |
 | `water.visibility` | `Rg8Unorm` | per-pixel visibility and glint, written by the water post pass (ADR 0009), read by glyphize; cleared to full in scenes with no water |
 | `gbuffer.entity` | `R32Uint` | picking (feature `pick`) |
 | `lit` | `Rgba16Float` | HDR lit color |
@@ -749,6 +754,45 @@ pub struct GpuCell {
 16 bytes per cell. At 480x135 cells = 64,800 cells = ~1 MB. Trivial to upload (UI) or write on GPU (world).
 
 **Layout test:** a unit test asserts `size_of::<GpuCell>() == 16`, field offsets, and that a golden WGSL struct string matches (generated from one source) to prevent CPU/GPU drift.
+
+#### 8.4.1 The meshes, and the depth they sort by (ADR 0009)
+
+The scene pass draws the tiles, the sprites and the painted layers in the
+painter's order, and the G-buffer's `R32Float` depth is a **colour** target
+that nothing tests against. A fixed-angle model cannot be painter-sorted —
+it is three-dimensional, and its depth varies across it — so it sorts by
+the same value the tiles write, tested against a hardware depth attachment.
+
+The pass works in three steps, and the order is the whole point:
+
+1. the scene pass writes the six targets of the G-buffer, as it always
+   has, and the painter's order is still the only depth there is;
+2. the **depth seed** remaps that depth into a `Depth32Float` attachment:
+   a pixel is the sort key over the far plane, and a pixel that nothing
+   drew is the far end of the depth. The seed is a pass of its own because
+   it *reads* the G-buffer's depth while the mesh pass *writes* it, and
+   the same texture cannot be both a sampled binding and a writable
+   attachment in one pass;
+3. the **meshes** draw into the six targets, which are **loaded** and not
+   cleared — a clear would wipe the baked shadow of the painted layers —
+   and against the seeded attachment.
+
+The one number the sort depends on is the far plane, and it is one uniform
+that both passes read, or the two sides disagree by a constant. The mesh
+vertex stage writes `clamp(key / far, 0, 1)` to the clip z and the raw key
+to the depth target; the seed writes `key / far`, and `1` for a pixel that
+nothing drew.
+
+A pixel that nothing drew holds a key of zero, which is the camera plane
+and the same value as a surface standing exactly at the camera: the alpha
+of the albedo is what tells them apart, because a surface writes one and
+nothing writes zero. A depth that is negative — a surface above the camera
+at the camera's own ground line, which the oblique projection shows — is
+nearer than everything, and clamps to the near end on both sides.
+
+A model of a mesh that is not loaded is not drawn, with one warning for
+it, not one every frame; a mesh that does not validate is the placeholder
+cube of the loader. Both are the fail-soft rule (1.4, 1.5).
 
 ### 8.5 Material shaders (animated materials in the scene pass)
 
@@ -1582,7 +1626,11 @@ Estimates assume a single developer working part-time with Claude Code assistanc
 > seeded depth attachment, a `WaterPass` that shades what is below the
 > surface, depth-driven glyph opacity, and a directional key light for the
 > biomes — built for `games/fisch`, the second game, and written to be
-> reusable.
+> reusable. **The meshes are in** (M13a, M13c, M13d and M13e, 2026-12-16):
+> the pitch-52 preset, the scene format v3, the mesh data and the store, the
+> depth seed and the mesh pass (§8.4.1). **The water is next** (M13f): the
+> `WaterBody` data is in the scene format, and the pass that shades it is
+> the next slice.
 
 ### Dependency graph of milestones
 

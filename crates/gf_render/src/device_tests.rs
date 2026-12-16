@@ -4089,3 +4089,384 @@ fn glyphize_palette_and_shimmer_cpu_gpu_parity() {
         assert_eq!(g.bg, c.bg, "palette bg mismatch at cell {i}");
     }
 }
+
+/// A mesh of one quad on the plane of a constant sort key: a wall that
+/// faces the camera, so that every pixel of it is at the depth asked for.
+///
+/// The plane of the projection with a constant key is tilted in the world
+/// — a step forward and a step up trade against each other in the key —
+/// and the quad is four corners of a wide rectangle, each at the height
+/// the key says. The corners are wide enough that the wall covers the
+/// whole picture of the tests.
+fn wall_mesh(depth: f32, material: u32) -> crate::mesh::MeshFile {
+    use crate::mesh::{MeshVec3, MeshVertex};
+
+    let projection = gf_world::Projection25::pitch_52();
+    let at = |x: f32, y: f32| {
+        // The key of a corner is `y·depth_a + z·depth_b` from the camera,
+        // and the camera is at the origin, so the height the key asks for
+        // is this.
+        let z = (f64::from(depth) - f64::from(y) * f64::from(projection.depth_a))
+            / f64::from(projection.depth_b);
+        MeshVertex {
+            position: MeshVec3::new(
+                x,
+                y,
+                #[allow(clippy::cast_possible_truncation)]
+                (z as f32),
+            ),
+            normal: MeshVec3::new(0.0, 0.0, 1.0),
+            colour: Rgba8::new(255, 0, 255, 255),
+            emissive: 0.0,
+        }
+    };
+    crate::mesh::MeshFile {
+        version: crate::mesh::MESH_FILE_VERSION,
+        name: "wall".to_owned(),
+        material,
+        vertices: vec![
+            at(-30.0, 0.5),
+            at(30.0, 0.5),
+            at(30.0, 30.0),
+            at(-30.0, 30.0),
+        ],
+        triangles: vec![0, 1, 2, 0, 2, 3],
+    }
+}
+
+/// A painted layer ahead of the camera, of a material of its own: the
+/// world the model sorts against.
+///
+/// The layer stands five units ahead of the camera, wide enough to cover
+/// the picture and two units tall, so that the whole of it is on the
+/// picture and the whole of it is ahead of the camera plane: the sort key
+/// of a surface above the camera at the camera's own ground line is
+/// negative, and the tests of the sort are about the surfaces a game
+/// actually draws.
+fn backdrop_layer(set: gf_assets::AssetId, material: u8) -> (TextureSets, ExtractedPaintedLayer) {
+    let set_asset = TextureSetAsset {
+        file: TextureSetFile::default(),
+        size: UVec2::new(1, 1),
+        maps: TextureSetMaps {
+            albedo: vec![64, 64, 192, 255],
+            normal: vec![128, 128, 255, 255],
+            depth: vec![0],
+            material: vec![material],
+            emissive: vec![0, 0, 0, 255],
+            shadow: vec![255],
+        },
+    };
+    let mut sets = TextureSets::new();
+    sets.insert(set, set_asset);
+    (
+        sets,
+        ExtractedPaintedLayer {
+            identity: SimId::new(1),
+            position: Vec2Fx::new(0, 256 * 5),
+            height: 0,
+            depth: 0.0,
+            texture_set: set,
+            // Wide enough to cover the picture, and two units tall.
+            size: Vec2Fx::new(256 * 400, 256 * 2),
+        },
+    )
+}
+
+/// Draws the world and, when one is given, a wall of the mesh at a depth,
+/// and reads the G-buffer back.
+///
+/// The world is the tiles and the painted layers of the extract; the wall
+/// is a model of the mesh pass, at the sort key it is given.
+fn draw_world_and_wall(
+    context: &GpuContext,
+    size: UVec2,
+    camera: &ExtractedCamera,
+    world: &RenderWorld,
+    tilesets: &mut Tilesets,
+    sets: &mut TextureSets,
+    wall: Option<(f32, u32)>,
+) -> Targets {
+    let frame = build_scene(
+        world,
+        Some((size.x, size.y)),
+        tilesets,
+        &mut Sheets::new(),
+        None,
+        sets,
+    );
+    let gbuffer = GBuffer::new(context.device(), size);
+    let depth = crate::gbuffer::DepthBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(context).expect("the scene shader validates");
+    let texture_sets = TextureSetTexture::new(context.device(), context.queue(), sets);
+    scene
+        .draw(
+            context,
+            &gbuffer,
+            &frame,
+            &no_sheets(context),
+            &texture_sets,
+            None,
+            0,
+        )
+        .expect("the world is drawn");
+
+    if let Some((key, material)) = wall {
+        let id = gf_assets::AssetId::from_path("meshes/wall.glyphmesh.ron");
+        let mut meshes = crate::mesh::Meshes::new();
+        meshes.insert(
+            id,
+            crate::mesh::MeshAsset {
+                file: wall_mesh(key, material),
+                placeholder: false,
+            },
+        );
+        let buffers = crate::mesh::MeshBuffers::new(context.device(), context.queue(), &meshes);
+        let range = buffers.range(id).expect("the wall is in the buffers");
+        let model = crate::extract::ExtractedMesh {
+            identity: SimId::new(2),
+            position: Vec2Fx::ZERO,
+            height: 0,
+            depth: key,
+            orientation: gf_world::Orientation25::default(),
+            mesh: id,
+            material,
+            tint: Rgba8::WHITE,
+            emissive_scale: 1.0,
+            wiggle: 0.0,
+        };
+        let draw = crate::mesh_pass::MeshDraw {
+            instance: crate::mesh_pass::MeshInstanceGpu::new(&model, range),
+            range,
+        };
+        let mut pass = crate::mesh_pass::MeshPass::new(context).expect("the mesh shader validates");
+        pass.draw(context, &gbuffer, &depth, &buffers, camera, &[draw], 0.0)
+            .expect("the model is drawn");
+    }
+
+    Targets::read(context, &gbuffer)
+}
+
+/// A model in front of the world wins the pixels it covers; a model
+/// behind it loses them.
+///
+/// The world is a painted layer that covers the picture, and the wall is
+/// a model on the plane of a constant sort key, so the two are compared
+/// at the same pixel with the depth the world itself wrote there: the
+/// wall is drawn once a unit of the world nearer than it, and once a unit
+/// farther, and the pixel says which of the two is drawn.
+#[test]
+fn a_model_sorts_against_a_painted_layer_by_the_depth_it_writes() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(64, 48);
+    let camera = ExtractedCamera {
+        position: Vec2Fx::ZERO,
+        height: 0,
+        zoom: 1.0,
+        projection: gf_world::Projection25::pitch_52(),
+    };
+    let (set, layer) = backdrop_layer(gf_assets::AssetId::from_path("painted/back.ron"), 4);
+    let mut sets = set;
+    let world = RenderWorld {
+        camera: Some(camera),
+        painted_layers: vec![layer],
+        ..RenderWorld::default()
+    };
+    // A pixel of the layer, near its foot: the layer covers the rows
+    // seventeen to twenty-four of the picture, and the pixel is on it.
+    let probe = (32_u64, 22_u64);
+
+    // The depth the world writes at the pixel: the sort key of the
+    // painted layer there, which is what the model has to sort against.
+    let mut tilesets = Tilesets::new();
+    let bare = draw_world_and_wall(
+        &context,
+        size,
+        &camera,
+        &world,
+        &mut tilesets,
+        &mut sets,
+        None,
+    );
+    let key_world = bare.depth_at(probe.0, probe.1);
+    assert_eq!(bare.material_at(probe.0, probe.1), 4, "the layer is there");
+    assert!(key_world > 0.0, "the layer is ahead of the camera");
+
+    // A model a unit of the world nearer than the layer wins the pixel.
+    let near = draw_world_and_wall(
+        &context,
+        size,
+        &camera,
+        &world,
+        &mut tilesets,
+        &mut sets,
+        Some((key_world - 1.0, 7)),
+    );
+    assert_eq!(
+        near.material_at(probe.0, probe.1),
+        7,
+        "the model in front of the layer is the one drawn"
+    );
+    let key_near = near.depth_at(probe.0, probe.1);
+    assert!(
+        (key_near - (key_world - 1.0)).abs() < 0.01,
+        "the depth of the pixel is the depth of the model: {key_near} against {}",
+        key_world - 1.0
+    );
+
+    // A model a unit of the world farther than the layer loses the pixel:
+    // the layer was drawn first and the model does not pass the test.
+    let far = draw_world_and_wall(
+        &context,
+        size,
+        &camera,
+        &world,
+        &mut tilesets,
+        &mut sets,
+        Some((key_world + 1.0, 7)),
+    );
+    assert_eq!(
+        far.material_at(probe.0, probe.1),
+        4,
+        "the model behind the layer does not draw over it"
+    );
+    assert_eq!(
+        far.depth_at(probe.0, probe.1),
+        key_world,
+        "the depth of the pixel is the depth of the layer"
+    );
+}
+
+/// A model sorts against a tile by the depth the tile wrote, which is the
+/// same value the seed remaps into the hardware depth: a raised tile is
+/// the floor of a wall, and a model under it is hidden by it.
+#[test]
+fn a_model_sorts_against_a_raised_tile_by_the_depth_it_writes() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(64, 48);
+    let camera = ExtractedCamera {
+        position: Vec2Fx::ZERO,
+        height: 0,
+        zoom: 1.0,
+        projection: gf_world::Projection25::pitch_52(),
+    };
+    let (mut tilesets, tileset) = scene_tilesets();
+    // The raised tile of the store, five units ahead of the camera:
+    // brown, material three, two units up (the layer and the tile each
+    // say one unit).
+    let layer = scene_layer(1, tileset, 0, 256 * 5, 256, 1, vec![3]);
+    let world = RenderWorld {
+        camera: Some(camera),
+        tile_layers: vec![layer],
+        ..RenderWorld::default()
+    };
+    let mut sets = TextureSets::new();
+    // The raised tile covers the rows twelve to seventeen of the picture,
+    // and the pixel three across is on it.
+    let probe = (3_u64, 15_u64);
+
+    let bare = draw_world_and_wall(
+        &context,
+        size,
+        &camera,
+        &world,
+        &mut tilesets,
+        &mut sets,
+        None,
+    );
+    assert_eq!(
+        bare.material_at(probe.0, probe.1),
+        3,
+        "the raised tile is there"
+    );
+    let key_world = bare.depth_at(probe.0, probe.1);
+
+    let near = draw_world_and_wall(
+        &context,
+        size,
+        &camera,
+        &world,
+        &mut tilesets,
+        &mut sets,
+        Some((key_world - 1.0, 7)),
+    );
+    assert_eq!(
+        near.material_at(probe.0, probe.1),
+        7,
+        "the model above the raised tile is the one drawn"
+    );
+
+    let far = draw_world_and_wall(
+        &context,
+        size,
+        &camera,
+        &world,
+        &mut tilesets,
+        &mut sets,
+        Some((key_world + 1.0, 7)),
+    );
+    assert_eq!(
+        far.material_at(probe.0, probe.1),
+        3,
+        "the model under the raised tile does not draw over it"
+    );
+}
+
+/// A model whose mesh is not loaded is not drawn, and the frame still
+/// draws: the fail-soft rule of the engine (docs/architecture.md 1.5).
+#[test]
+fn a_model_of_a_mesh_that_is_not_loaded_is_not_drawn() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(64, 48);
+    let camera = ExtractedCamera {
+        position: Vec2Fx::ZERO,
+        height: 0,
+        zoom: 1.0,
+        projection: gf_world::Projection25::pitch_52(),
+    };
+    let gbuffer = GBuffer::new(context.device(), size);
+    let depth = crate::gbuffer::DepthBuffer::new(context.device(), size);
+    let empty = crate::mesh::MeshBuffers::new(
+        context.device(),
+        context.queue(),
+        &crate::mesh::Meshes::new(),
+    );
+    let model = crate::extract::ExtractedMesh {
+        identity: SimId::new(2),
+        position: Vec2Fx::ZERO,
+        height: 0,
+        depth: 1.0,
+        orientation: gf_world::Orientation25::default(),
+        mesh: gf_assets::AssetId::from_path("meshes/nothing.glyphmesh.ron"),
+        material: 7,
+        tint: Rgba8::WHITE,
+        emissive_scale: 1.0,
+        wiggle: 0.0,
+    };
+
+    // The pipeline looks the range up and leaves the model out when the
+    // store does not have it: this is that lookup.
+    let mut buffers = empty;
+    assert!(
+        buffers.range_or_warn(model.mesh).is_none(),
+        "the model of a mesh that is not loaded has no range"
+    );
+    assert!(
+        buffers.range_or_warn(model.mesh).is_none(),
+        "and it is said once, not every frame"
+    );
+
+    // The pass itself draws nothing when there is nothing to draw, and
+    // the targets of the G-buffer are untouched.
+    let mut pass = crate::mesh_pass::MeshPass::new(&context).expect("the mesh shader validates");
+    pass.draw(&context, &gbuffer, &depth, &buffers, &camera, &[], 0.0)
+        .expect("a frame of no models draws");
+}

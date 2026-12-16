@@ -5,8 +5,8 @@ tags:
   - glyphforge
   - plan
 status: active
-milestone: M10
-updated: 2026-12-15
+milestone: M13
+updated: 2026-12-16
 ---
 
 # Next steps
@@ -15,6 +15,12 @@ updated: 2026-12-15
 > The forward look: what is left, in what order, and what each step has to
 > prove. [[progress]] is the log of what happened; this is what happens next.
 > The design is [[architecture]]; the open questions are its §20.
+
+> [!note] The plan of record for M13 and the fisch game is [[new-plan]]
+> Milestone 13 — the meshes and the water — and the game it is for
+> (`games/fisch`) are planned in [[new-plan]]. This note keeps the rules of
+> the work (§4) and the log of the slices (§5), which is what it has always
+> been for.
 
 > [!note] CI verified on macOS, Ubuntu and Windows
 > The whole milestone stack **M0–M9 is merged into `main`** (`65f9037`: PRs
@@ -26,7 +32,8 @@ updated: 2026-12-15
 
 ## 1. Where the project stands
 
-On `main`, with **605 passing tests**.
+On `main`, with **605 passing tests**; on `m13-meshes`, with **732** (the
+M13 slices of this branch).
 
 | Milestone | State | Where |
 |---|---|---|
@@ -41,7 +48,9 @@ On `main`, with **605 passing tests**.
 | **M8** vertical slice & packaging | done (`Pre-M8 + S7 + M8.0–M8.5`) | `main` (`m8-vertical-slice`) |
 | **M9** editor E3 + play-in-editor | done (`M9a–M9d`) | `main` (`m9-authoring`) |
 | **M10** ship-the-slice polish | done | `main` (`m10-polish`) |
-| **M11** the content model, the last editor stage, and the promises | **in progress** | `m11` (to be cut) |
+| **M11** the content model, the last editor stage, and the promises | done (all but §8.5, the procedural scene materials) | `main` (`m11`) |
+| **M12** the parked items | parked: §8.5 procedural scene materials, the height-field tile shadows | — |
+| **M13** the meshes and the water | **in progress** (`M13a`–`M13e` in) | `m13-meshes` |
 
 What the tree provides:
 
@@ -142,6 +151,28 @@ slice the milestone did not land: it is a change to the composition of the
 scene shader, and the design is written in [[architecture]] §8.5, where the
 status says what it takes. Everything else of the plan is built.
 
+## 2.2 Milestone 13: the meshes and the water
+
+The milestone the fisch plan asks for: fixed-angle **meshes** drawn into the
+G-buffer with depth testing, and the **water** that shades what is below the
+surface. The plan of record is [[new-plan]]; ADR 0009 settles the decisions.
+The slices, in the order of the plan:
+
+| Slice | What lands | State |
+|---|---|---|
+| **M13a** the ADR | `docs/adr/0009-fixed-angle-meshes.md`, the non-goal rewritten, §1.3/§7/§8 updated, the fisch plan revised | done |
+| **M13b** the projection yaw | conditional: only if the camera wants the 40° Path-of-Exile yaw | skipped (yaw 0) |
+| **M13c** the mesh data | `MeshFile`, `MeshAsset`, `MeshLoader`, `validate`, the placeholder cube, `docs/formats/mesh.md` | done |
+| **M13d** the component and the extract | `Mesh25`, `Orientation25`, `PreviousOrientation`, `ExtractedMesh`, `RenderWorld::meshes` | done |
+| **M13e** the mesh pass | the pitch-52 preset, the scene format v3, the store and the shared buffers, the depth seed, the mesh pass, the tests | done (this slice) |
+| **M13f** the water and the biome light | the `WaterBody` pass, `LightKind::Directional`, the two-tone ambient, the `Rg8Unorm` visibility target | next |
+| **M13g** the glyphize reads visibility | the glyph material v3, the opacity rule, the CPU/GPU lockstep, the stability harness | after |
+| **M13h** the glyph halos | the `CellFxPass` halo rule, optional | last |
+
+The game slices (`F1`–`F6`) are in [[new-plan]] §6: `F1` (the scaffold) can
+start at once, `F3` (the models in the scene) needs M13e, `F5` (the water and
+the biomes) needs M13f and M13g.
+
 ## 3. Parked (do not start without the author's go)
 
 - **M12 — the procedural scene materials** ([[architecture]] §8.5): the
@@ -188,6 +219,7 @@ One line per slice, newest at the top.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-16 | M13e | The **mesh pass** (`m13-meshes`): `Projection25::arpg_pitch` and `pitch_52` (the rotation of ADR 0009, D2: `k_depth = sin p`, `k_height = cos p`, `depth_a = cos p`, `depth_b = −sin p`); the scene format **v3** (`mesh`, `orientation`, `water_body`, and the v2→v3 migration); `gf_render::mesh` `Meshes`/`MeshBuffers` (one vertex buffer and one index buffer for all the meshes, a range a mesh, the body half of it for the wiggle); the **depth seed** (the G-buffer's `R32Float` depth remapped into a `Depth32Float` attachment: a pixel is the sort key over the far plane, and a pixel that nothing drew is the far end — the alpha of the albedo is what tells them apart, because a pixel that nothing drew holds a key of zero, the same as a surface at the camera); the **mesh pass** (the six targets loaded, never cleared, the depth tested, the vertex wiggle of D4, the per-mesh material, tint and glow); the pipeline runs scene → seed → mesh before the lighting, and a frame of no models runs neither. Tests: the layouts pinned, the far plane, the migration, and on a device a model **in front of** and **behind** a painted layer and a raised tile sorts by the depth the world wrote. | 732 |
 | 2026-12-15 | M10.5 | The slice had been running with **no world and no strings** since M8: `ThemeFile` is fully `#[serde(default)]`, so `ThemeLoader` parsed any `.ron` file and, being registered before the string/scene loaders, the registry returned it — and the server refused the result instead of trying the next loader. `LoaderRegistry::load` now takes the wanted `TypeId` and skips a loader that read the file as another kind; every loader declares its `required` fields so a foreign file is refused with "not of this kind" (`docs/architecture.md` §11.3); the slice's sources map is keyed by `(kind, path)`. Tests: dispatch-by-kind (gf_assets), the theme loader refusing a scene file, and the slice's scene + strings through the **full** registry. | 623 |
 | 2026-12-15 | M10a–M10d | Ship-the-slice polish (`m10-polish`): `gf_ui` `UiEvent::MenuMoved` + menu `.selected()` (per-frame-rebuilt trees keep their cursor — the battle menu could not move before this) and `PlatformWindow::set_fullscreen`; `gf_app` `user_config` (§12.4 user layer + `--gfx-settings`) and the §12.3 crash hook (`Logs/crash-*.log`, `--crash-test` proof); the slice's `Settings` sim mode + settings screen (glow/effects/CRT/reduce-motion/high-contrast/text-size/VSync/fullscreen), atlas-of-the-text-size picked by cell size (fixes the UI atlas at 2x DPI); `gf_cli package` notarize + staple; criterion benches (reference glyphize 1080p, slice sim ticks); `docs/packaging.md` runbook + Windows checklist; criterion 0.8.2 in [[deps]]. | 619 |
 | 2026-12-15 | M9 close-out | Local checkout reconciled onto `main` (the stray `App::set_assets` removal reverted — it broke `vertical_slice`; the scene-rs empty-instances edit was already upstream as `974f277`); 19 byte-identical `… 2` duplicate files deleted; a regression test added for the empty-instances draw guard (`an_empty_scene_frame_draws_without_a_validation_error`); docs refreshed for the post-M9 era. | 606 |

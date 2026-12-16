@@ -37,6 +37,7 @@ pub mod glyphize;
 pub mod lighting;
 pub mod material;
 pub mod mesh;
+pub mod mesh_pass;
 pub mod offscreen;
 pub mod particles;
 pub mod phase;
@@ -61,7 +62,7 @@ pub use extract::{
     ExtractCtx, ExtractedCamera, ExtractedLight, ExtractedSprite, ExtractedTileLayer, RenderWorld,
     extract,
 };
-pub use gbuffer::{GBuffer, GBufferTarget};
+pub use gbuffer::{DepthBuffer, GBuffer, GBufferTarget, HARDWARE_DEPTH_FORMAT};
 pub use glow::{GlowPass, GlowRecordCtx, WORLD_HDR_FORMAT, WorldColorTarget};
 pub use glyphize::{GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, WorldCellBuffers};
 pub use lighting::{
@@ -73,7 +74,12 @@ pub use material::{
     MaterialTable, PLACEHOLDER_MATERIAL_ID,
 };
 pub use mesh::{
-    MESH_FILE_VERSION, MeshAsset, MeshFile, MeshLoader, MeshVec3, MeshVertex, unit_cube, validate,
+    MESH_FILE_VERSION, MESH_VERTEX_SIZE, MeshAsset, MeshBuffers, MeshFile, MeshLayout, MeshLoader,
+    MeshRange, MeshVec3, MeshVertex, MeshVertexGpu, Meshes, build_layout, unit_cube, validate,
+};
+pub use mesh_pass::{
+    FRAME_UNIFORM_SIZE, INSTANCE_SIZE, MESH_SHADER_NAME, MeshDraw, MeshFrameUniform,
+    MeshInstanceGpu, MeshPass, SEED_SHADER_NAME, far_plane,
 };
 pub use offscreen::Offscreen;
 pub use particles::{FreeGlyph, FreeGlyphPass, GpuFreeGlyph, MAX_FREE_GLYPHS, ParticleSystem};

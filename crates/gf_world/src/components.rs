@@ -93,6 +93,12 @@ pub struct Orientation25 {
 /// How many sub-degrees a degree is.
 const SUB_DEGREES: i32 = 256;
 
+/// How many radians a sub-degree is.
+///
+/// A constant multiplication, so the number is the same on every machine:
+/// no transcendental function is involved (docs/architecture.md 6.2).
+const RADIANS_PER_SUB_DEGREE: f32 = std::f32::consts::PI / 180.0 / 256.0;
+
 impl Orientation25 {
     /// An orientation of two angles in degrees.
     #[must_use]
@@ -120,6 +126,21 @@ impl Orientation25 {
     #[allow(clippy::cast_precision_loss)]
     pub fn pitch_degrees(&self) -> f32 {
         self.pitch as f32 / SUB_DEGREES as f32
+    }
+
+    /// How far it is turned around the up axis, in radians: the number the
+    /// mesh pass turns the model by.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn yaw_radians(&self) -> f32 {
+        self.yaw as f32 * RADIANS_PER_SUB_DEGREE
+    }
+
+    /// How far it is tipped up or down, in radians.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn pitch_radians(&self) -> f32 {
+        self.pitch as f32 * RADIANS_PER_SUB_DEGREE
     }
 }
 
@@ -168,6 +189,45 @@ impl Mesh25 {
         Self {
             mesh,
             ..Self::default()
+        }
+    }
+}
+
+/// A body of water standing in the world (ADR 0009, the water of M13f).
+///
+/// The water is not a surface that is drawn and blended: the G-buffer is
+/// opaque, so the water is a post pass that shades what is below the
+/// surface. This is the data that pass shades. The body is a region of the
+/// world — where the entity stands is its near corner, and the size says
+/// how far it reaches — and the height of its surface: everything below
+/// the surface inside the region is underwater, and everything above it is
+/// untouched.
+///
+/// The pass that reads this is the water pass of M13f; the data lands
+/// here so that the scene format has one bump in M13
+/// (docs/new-plan.md 5).
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WaterBody {
+    /// How high the surface stands above the ground, in sub-units.
+    pub level: i32,
+    /// How far the body reaches to the right and ahead, in sub-units,
+    /// from where the entity stands.
+    pub size: Vec2Fx,
+    /// Which tile material marks a tile as water inside the region, so
+    /// that a lake can be cut by the tiles that make it. `None` is the
+    /// whole region.
+    pub tile_material: Option<u32>,
+}
+
+impl WaterBody {
+    /// A body of water of a level and a size, of the whole region.
+    #[must_use]
+    pub fn new(level: i32, size: Vec2Fx) -> Self {
+        Self {
+            level,
+            size,
+            tile_material: None,
         }
     }
 }

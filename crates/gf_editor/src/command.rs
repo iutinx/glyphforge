@@ -13,7 +13,10 @@ use gf_sim::ids::SimIdAllocator;
 use gf_world::components::{Identity, Name, PaintedLayer, TileLayer, Transform25};
 use gf_world::ecs::{Entity, World};
 use gf_world::scene::EntityBlueprint;
-use gf_world::{Camera25, Collider, GraphicsSettings, Light25, Material, Sprite, TypeRegistry};
+use gf_world::{
+    Camera25, Collider, GraphicsSettings, Light25, Material, Mesh25, Orientation25, Sprite,
+    TypeRegistry, WaterBody,
+};
 
 use crate::error::EditorError;
 
@@ -490,11 +493,14 @@ pub fn capture_entity_blueprint(world: &World, entity: Entity, sim_id: SimId) ->
         name: er.get::<Name>().map(|n| n.0.clone()),
         sim_id: Some(sim_id),
         transform: er.get::<Transform25>().copied(),
+        orientation: er.get::<Orientation25>().copied(),
         sprite: er.get::<Sprite>().cloned(),
+        mesh: er.get::<Mesh25>().cloned(),
         tile_layer: er.get::<TileLayer>().cloned(),
         painted_layer: er.get::<PaintedLayer>().cloned(),
         material: er.get::<Material>().cloned(),
         light: er.get::<Light25>().copied(),
+        water_body: er.get::<WaterBody>().cloned(),
         collider: er.get::<Collider>().copied(),
         camera: er.get::<Camera25>().copied(),
     }

@@ -165,6 +165,44 @@ impl Projection25 {
         }
     }
 
+    /// The ARPG look at a pitch and no yaw: a fixed-angle orthographic
+    /// camera tipped down by `degrees` (ADR 0009, D2).
+    ///
+    /// A camera pitched by `p` looks along `(0, cos p, -sin p)` in the
+    /// world, so a step forward is `sin p` tall on the screen and a step up
+    /// is `cos p`, and the sort key — the distance along the view axis — is
+    /// `forward·cos p - up·sin p`. That is the same rotation in every one
+    /// of the five numbers: `k_depth = sin p`, `k_height = cos p`,
+    /// `depth_a = cos p`, `depth_b = -sin p`, whose determinant is `-1`.
+    /// The screen has no yaw, so this is the League of Legends look; the
+    /// Path of Exile look needs a rotation of the ground plane, which
+    /// [`Projection25`] does not have yet (ADR 0009, D2).
+    ///
+    /// The trigonometry is the deterministic one of `gf_core::dmath`, so
+    /// the preset is the same on every machine.
+    #[must_use]
+    pub fn arpg_pitch(degrees: f32) -> Self {
+        let radians = f64::from(degrees) * std::f64::consts::PI / 180.0;
+        let sine = gf_core::dmath::sin(radians);
+        let cosine = gf_core::dmath::cos(radians);
+        Self {
+            pixels_per_unit: 6.0,
+            k_depth: as_f32(sine),
+            k_height: as_f32(cosine),
+            depth_a: as_f32(cosine),
+            depth_b: as_f32(-sine),
+        }
+    }
+
+    /// The pitch of the fisch plan: 52 degrees (ADR 0009, D2).
+    ///
+    /// `k_depth 0.788, k_height 0.616, depth_a 0.616, depth_b -0.788`, the
+    /// numbers the ADR carries.
+    #[must_use]
+    pub fn pitch_52() -> Self {
+        Self::arpg_pitch(52.0)
+    }
+
     /// How many pixels a unit of the world is, with the zoom of the
     /// camera in it.
     #[must_use]
@@ -404,6 +442,68 @@ mod tests {
     #[test]
     fn the_default_is_the_oblique_one() {
         assert_eq!(Projection25::default(), Projection25::oblique());
+    }
+
+    #[test]
+    fn the_arpg_pitch_is_the_rotation_the_adr_carries() {
+        // ADR 0009, D2: at yaw 0 an ARPG pitch is preset data, and the
+        // pitch of the fisch plan is 52 degrees.
+        let pitch = Projection25::pitch_52();
+        assert!((pitch.k_depth - 0.788).abs() < 1.0e-3, "{}", pitch.k_depth);
+        assert!(
+            (pitch.k_height - 0.616).abs() < 1.0e-3,
+            "{}",
+            pitch.k_height
+        );
+        assert!((pitch.depth_a - 0.616).abs() < 1.0e-3, "{}", pitch.depth_a);
+        assert!((pitch.depth_b + 0.788).abs() < 1.0e-3, "{}", pitch.depth_b);
+
+        // The five numbers are one rotation: the determinant of the inverse
+        // is -1, which is what makes the sort key the true view depth.
+        let determinant = pitch.k_depth * pitch.depth_b - pitch.k_height * pitch.depth_a;
+        assert!(
+            (determinant + 1.0).abs() < 1.0e-6,
+            "determinant {determinant}"
+        );
+    }
+
+    #[test]
+    fn the_arpg_pitch_is_a_rotation_at_every_angle() {
+        for degrees in [0.0_f32, 20.0, 35.0, 52.0, 70.0, 89.0] {
+            let pitch = Projection25::arpg_pitch(degrees);
+            let determinant = pitch.k_depth * pitch.depth_b - pitch.k_height * pitch.depth_a;
+            assert!(
+                (determinant + 1.0).abs() < 1.0e-5,
+                "the determinant at {degrees} is {determinant}"
+            );
+            // The pitch is a rotation, so a step forward and a step up are
+            // the same length on the screen: the two columns of the map
+            // have the length one.
+            let forward = (pitch.k_depth * pitch.k_depth + pitch.depth_a * pitch.depth_a).sqrt();
+            let up = (pitch.k_height * pitch.k_height + pitch.depth_b * pitch.depth_b).sqrt();
+            assert!((forward - 1.0).abs() < 1.0e-5, "forward at {degrees}");
+            assert!((up - 1.0).abs() < 1.0e-5, "up at {degrees}");
+        }
+    }
+
+    #[test]
+    fn the_arpg_pitch_round_trips() {
+        let pitch = Projection25::pitch_52();
+        let camera = camera_at(256, 512);
+        for (x, y, height) in [
+            (0_i32, 0_i32, 0_i32),
+            (256, 256, 0),
+            (-512, 1024, 256),
+            (768, -256, 512),
+        ] {
+            let on_screen = pitch.project(Vec2Fx::new(x, y), height, &camera);
+            let back = pitch
+                .unproject(on_screen, &camera)
+                .expect("the arpg pitch has an inverse");
+            assert!(close(back.x, units(x)), "x of {x},{y},{height}");
+            assert!(close(back.y, units(y)), "y of {x},{y},{height}");
+            assert!(close(back.z, units(height)), "z of {x},{y},{height}");
+        }
     }
 
     #[test]

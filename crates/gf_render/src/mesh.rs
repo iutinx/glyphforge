@@ -21,11 +21,15 @@
 //! game live beside the game (ADR 0009, D3).
 
 use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use gf_assets::{AssetError, AssetLoader, FileSource, Versioned, read_versioned};
+use gf_assets::{AssetError, AssetId, AssetLoader, FileSource, Versioned, read_versioned};
 use gf_cellgrid::color::Rgba8;
 use serde::{Deserialize, Serialize};
+use wgpu::{Buffer, BufferUsages, Device, Queue};
+
+use bytemuck::Zeroable;
 
 /// The version of the format of the mesh file.
 pub const MESH_FILE_VERSION: u32 = 1;
@@ -319,6 +323,285 @@ impl AssetLoader for MeshLoader {
     }
 }
 
+/// A corner of a mesh, as the GPU holds it.
+///
+/// The layout is pinned by the tests (the way the instances of the scene
+/// pass are): the vertex stage reads it, and the two sides have to agree.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct MeshVertexGpu {
+    /// Where the corner is, in world units.
+    pub position: [f32; 3],
+    /// Which way the surface faces there, a unit vector.
+    pub normal: [f32; 3],
+    /// The colour of the corner, packed sRGB (red in the low byte).
+    pub colour: u32,
+    /// How much the corner glows, from zero to one.
+    pub emissive: f32,
+}
+
+impl MeshVertexGpu {
+    /// The corner as the GPU holds it.
+    #[must_use]
+    pub fn new(vertex: &MeshVertex) -> Self {
+        Self {
+            position: [vertex.position.x, vertex.position.y, vertex.position.z],
+            normal: [vertex.normal.x, vertex.normal.y, vertex.normal.z],
+            colour: vertex.colour.pack(),
+            emissive: vertex.emissive,
+        }
+    }
+}
+
+/// The size of a corner of a mesh in the vertex buffer, in bytes.
+pub const MESH_VERTEX_SIZE: u64 = 32;
+
+/// Where one mesh is in the shared buffers of the meshes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MeshRange {
+    /// The first index of the mesh in the index buffer.
+    pub first_index: u32,
+    /// How many indices the mesh has.
+    pub index_count: u32,
+    /// Half the length of the mesh along its body, in world units: the
+    /// envelope of the wiggle, which is one at the tail and zero at the
+    /// head. Zero means the mesh is a point, and the wiggle of it is
+    /// nothing.
+    pub body_half: f32,
+}
+
+/// The meshes the renderer knows, by the identity of their asset.
+///
+/// The store is what a game fills with the meshes it loaded, and what
+/// [`MeshBuffers`] is built from. A model whose mesh is not in the buffers
+/// is not drawn, with one warning for it, not one every frame (the
+/// pattern of the tilesets and the sheets).
+#[derive(Debug, Default)]
+pub struct Meshes {
+    by_id: BTreeMap<AssetId, MeshAsset>,
+}
+
+impl Meshes {
+    /// A store with nothing in it.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Puts a mesh in the store.
+    pub fn insert(&mut self, id: AssetId, mesh: MeshAsset) {
+        self.by_id.insert(id, mesh);
+    }
+
+    /// The mesh of an identity.
+    #[must_use]
+    pub fn get(&self, id: AssetId) -> Option<&MeshAsset> {
+        self.by_id.get(&id)
+    }
+
+    /// The meshes, in the order of their identities.
+    pub fn iter(&self) -> impl Iterator<Item = (AssetId, &MeshAsset)> {
+        self.by_id.iter().map(|(id, mesh)| (*id, mesh))
+    }
+
+    /// How many meshes there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    /// Whether there are no meshes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+}
+
+/// The meshes on the GPU: **one** vertex buffer and **one** index buffer
+/// for all of them, and where each mesh is in them.
+///
+/// The meshes share the buffers the way the sheets share one texture: a
+/// draw names a range of the one vertex buffer and a range of the one
+/// index buffer, so a frame of models is a handful of draws and not a
+/// bind group a model. The indices of a mesh are its own, from zero, and
+/// the draw names the first corner of the mesh so that they land on the
+/// right corners of the shared buffer.
+pub struct MeshBuffers {
+    vertices: Buffer,
+    indices: Buffer,
+    ranges: BTreeMap<AssetId, MeshRange>,
+    warned: BTreeSet<AssetId>,
+}
+
+impl MeshBuffers {
+    /// Builds the buffers of the meshes.
+    ///
+    /// A store with nothing in it still gets buffers, of one corner and
+    /// one index: a buffer of no bytes is not a buffer.
+    #[must_use]
+    pub fn new(device: &Device, queue: &Queue, meshes: &Meshes) -> Self {
+        let layout = build_layout(meshes);
+        let corners = layout.corners;
+        let triangles = layout.triangles;
+        let ranges = layout.ranges;
+
+        let vertices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mesh vertices"),
+            size: buffer_size(corners.len(), MESH_VERTEX_SIZE),
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&vertices, 0, bytemuck::cast_slice(&corners));
+
+        let indices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mesh indices"),
+            size: buffer_size(triangles.len(), 4),
+            usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&indices, 0, bytemuck::cast_slice(&triangles));
+
+        Self {
+            vertices,
+            indices,
+            ranges,
+            warned: BTreeSet::new(),
+        }
+    }
+
+    /// The vertex buffer of the meshes.
+    #[must_use]
+    pub const fn vertices(&self) -> &Buffer {
+        &self.vertices
+    }
+
+    /// The index buffer of the meshes.
+    #[must_use]
+    pub const fn indices(&self) -> &Buffer {
+        &self.indices
+    }
+
+    /// Where a mesh is in the buffers, when the store has it.
+    #[must_use]
+    pub fn range(&self, id: AssetId) -> Option<MeshRange> {
+        self.ranges.get(&id).copied()
+    }
+
+    /// Where a mesh is in the buffers, and says once that it is not there.
+    ///
+    /// A model whose mesh is not loaded is not drawn: the store says so
+    /// once, not every frame, the way the tilesets and the sheets do.
+    pub fn range_or_warn(&mut self, id: AssetId) -> Option<MeshRange> {
+        if let Some(range) = self.ranges.get(&id) {
+            return Some(*range);
+        }
+        if self.warned.insert(id) {
+            tracing::warn!(?id, "the mesh of a model is not loaded; it is not drawn");
+        }
+        None
+    }
+
+    /// How many meshes the buffers hold.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    /// Whether the buffers hold no mesh.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+}
+
+/// Where every mesh of a store is in the shared buffers.
+///
+/// The layout is the part of [`MeshBuffers::new`] that is a pure function of
+/// the store, and it is kept apart so that the tests can pin it without a
+/// device: that the ranges are one after the other, and that the indices of a
+/// mesh land on its own corners, is the whole reason the meshes can share one
+/// pair of buffers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshLayout {
+    /// The corners of every mesh, one after the other, in the order of the
+    /// identities.
+    pub corners: Vec<MeshVertexGpu>,
+    /// The triangles of every mesh, each moved by the base corner of the
+    /// mesh it belongs to.
+    pub triangles: Vec<u32>,
+    /// Where each mesh begins in the index buffer, by its identity.
+    pub ranges: BTreeMap<AssetId, MeshRange>,
+}
+
+/// Lays the meshes of a store out into the shared buffers.
+///
+/// A store with nothing in it still gets one corner and one index: a buffer
+/// of no bytes cannot be made, and the pass never draws the placeholder.
+#[must_use]
+pub fn build_layout(meshes: &Meshes) -> MeshLayout {
+    let mut corners: Vec<MeshVertexGpu> = Vec::new();
+    let mut triangles: Vec<u32> = Vec::new();
+    let mut ranges = BTreeMap::new();
+    for (id, mesh) in meshes.iter() {
+        let first_index = u32::try_from(triangles.len()).unwrap_or(u32::MAX);
+        let base_vertex = u32::try_from(corners.len()).unwrap_or(u32::MAX);
+        for vertex in mesh.vertices() {
+            corners.push(MeshVertexGpu::new(vertex));
+        }
+        // The indices of a mesh are its own, from zero, and the draw of it
+        // has no base corner to name: the corners of the mesh are moved by
+        // the place of the mesh in the shared buffer, so the indices land on
+        // the right corners.
+        for index in mesh.triangles() {
+            triangles.push(index.saturating_add(base_vertex));
+        }
+        let index_count = u32::try_from(mesh.triangles().len()).unwrap_or(u32::MAX);
+        ranges.insert(
+            id,
+            MeshRange {
+                first_index,
+                index_count,
+                body_half: body_half(mesh),
+            },
+        );
+    }
+
+    // A buffer of no bytes cannot be made, so an empty store gets one
+    // corner and one index that nothing draws.
+    if corners.is_empty() {
+        corners.push(MeshVertexGpu::zeroed());
+    }
+    if triangles.is_empty() {
+        triangles.push(0);
+    }
+
+    MeshLayout {
+        corners,
+        triangles,
+        ranges,
+    }
+}
+
+/// Half the length of a mesh along its body, in world units.
+///
+/// The body of a model runs along its local x (the head at +x), and the
+/// wiggle swings it along the local y with an envelope that is one at the
+/// tail and zero at the head. The envelope is named in the length of the
+/// model, so a fish of any size wiggles the same way.
+fn body_half(mesh: &MeshAsset) -> f32 {
+    mesh.vertices()
+        .iter()
+        .map(|vertex| vertex.position.x)
+        .fold(0.0_f32, |half, x| half.max(x.abs()))
+}
+
+/// The bytes a buffer of `count` things of `stride` bytes needs, and not
+/// less than one thing: a buffer of no bytes cannot be made.
+fn buffer_size(count: usize, stride: u64) -> u64 {
+    let count = u64::try_from(count).unwrap_or(u64::MAX);
+    (count * stride).max(stride)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +783,175 @@ mod tests {
     #[test]
     fn the_default_file_is_of_the_current_version() {
         assert_eq!(MeshFile::default().version, MESH_FILE_VERSION);
+    }
+
+    #[test]
+    fn the_corner_of_a_mesh_is_the_layout_the_gpu_reads() {
+        // The layout is pinned the way the instances of the scene pass
+        // are: the vertex stage reads the offsets, and the two sides have
+        // to agree.
+        assert_eq!(MESH_VERTEX_SIZE, 32);
+        assert_eq!(
+            std::mem::size_of::<MeshVertexGpu>(),
+            usize::try_from(MESH_VERTEX_SIZE).unwrap_or(0)
+        );
+        assert_eq!(std::mem::offset_of!(MeshVertexGpu, position), 0);
+        assert_eq!(std::mem::offset_of!(MeshVertexGpu, normal), 12);
+        assert_eq!(std::mem::offset_of!(MeshVertexGpu, colour), 24);
+        assert_eq!(std::mem::offset_of!(MeshVertexGpu, emissive), 28);
+    }
+
+    #[test]
+    fn a_corner_of_a_mesh_packs_its_colour() {
+        let corner = MeshVertexGpu::new(&MeshVertex {
+            position: MeshVec3::new(1.0, 2.0, 3.0),
+            normal: MeshVec3::new(0.0, 0.0, 1.0),
+            colour: Rgba8::new(1, 2, 3, 4),
+            emissive: 0.5,
+        });
+
+        assert_eq!(corner.position, [1.0, 2.0, 3.0]);
+        assert_eq!(corner.colour, Rgba8::new(1, 2, 3, 4).pack());
+        assert_eq!(corner.emissive, 0.5);
+    }
+
+    #[test]
+    fn a_store_of_no_meshes_is_empty() {
+        let meshes = Meshes::new();
+        assert!(meshes.is_empty());
+        assert_eq!(meshes.len(), 0);
+    }
+
+    #[test]
+    fn the_ranges_of_the_meshes_are_one_after_the_other() {
+        // The meshes share the buffers, so the range of a mesh is where it
+        // starts in them, and the second mesh starts after the first. The
+        // layout is a pure function of the store, so it is tested here and
+        // not on a device.
+        let one = triangle();
+        let mut two = triangle();
+        two.vertices.push(MeshVertex {
+            position: MeshVec3::new(2.0, 0.0, 0.0),
+            normal: MeshVec3::new(0.0, 0.0, 1.0),
+            colour: Rgba8::WHITE,
+            emissive: 0.0,
+        });
+        two.triangles = vec![0, 1, 3, 1, 2, 3];
+
+        let first = gf_assets::AssetId::new();
+        let second = gf_assets::AssetId::new();
+        let mut meshes = Meshes::new();
+        meshes.insert(
+            first,
+            MeshAsset {
+                file: one,
+                placeholder: false,
+            },
+        );
+        meshes.insert(
+            second,
+            MeshAsset {
+                file: two,
+                placeholder: false,
+            },
+        );
+
+        let layout = build_layout(&meshes);
+
+        // Every mesh is in the layout, under its own identity.
+        assert_eq!(layout.ranges.len(), 2);
+        let range_of =
+            |id: gf_assets::AssetId| *layout.ranges.get(&id).expect("the mesh is laid out");
+        let mesh_of = |id: gf_assets::AssetId| meshes.get(id).expect("the mesh is there");
+
+        // The corners are the corners of the two meshes, one after the
+        // other: three of the one, then four of the other. The indices are
+        // the triangles of the two, each moved by the base corner of its
+        // mesh.
+        assert_eq!(layout.corners.len(), 7);
+        assert_eq!(layout.triangles.len(), 9);
+
+        // The meshes are laid out in the order of their identities, so the
+        // second one starts where the first ends, whatever that order is.
+        let order = {
+            let mut order = [first, second];
+            order.sort();
+            order
+        };
+        let (earlier, later) = (range_of(order[0]), range_of(order[1]));
+        assert_eq!(earlier.first_index, 0);
+        assert_eq!(later.first_index, earlier.first_index + earlier.index_count);
+        assert_eq!(
+            earlier.index_count + later.index_count,
+            u32::try_from(layout.triangles.len()).expect("the triangles fit")
+        );
+
+        // The indices of a mesh are its own, from zero, moved by where its
+        // corners stand in the shared buffer.
+        let corners_before = |id: gf_assets::AssetId| {
+            order
+                .iter()
+                .take_while(|other| **other != id)
+                .map(|other| mesh_of(*other).vertices().len())
+                .sum::<usize>()
+        };
+        for id in [first, second] {
+            let range = range_of(id);
+            let from = usize::try_from(range.first_index).expect("the index fits");
+            let count = usize::try_from(range.index_count).expect("the count fits");
+            let file = &mesh_of(id).file;
+            let base = corners_before(id);
+            let moved = &layout.triangles[from..from + count];
+            for (offset, index) in moved.iter().enumerate() {
+                let corner = usize::try_from(*index).expect("the corner fits");
+                let file_index =
+                    usize::try_from(file.triangles[offset]).expect("the file index fits");
+                assert_eq!(
+                    corner,
+                    base + file_index,
+                    "the corner {offset} of {id:?} lands on its own corner"
+                );
+                assert_eq!(
+                    layout.corners[corner].position,
+                    [
+                        file.vertices[file_index].position.x,
+                        file.vertices[file_index].position.y,
+                        file.vertices[file_index].position.z,
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_body_of_a_mesh_is_half_its_length_along_the_body() {
+        // The body runs along the local x, the head at +x, and the wiggle
+        // is named in the length of the model, so a fish of any size
+        // wiggles the same way.
+        let mut fish = triangle();
+        fish.vertices[0].position = MeshVec3::new(0.5, 0.0, 0.0);
+        fish.vertices[1].position = MeshVec3::new(-0.5, 0.0, 0.0);
+        fish.vertices[2].position = MeshVec3::new(0.25, 0.0, 0.0);
+
+        assert_eq!(
+            body_half(&MeshAsset {
+                file: fish,
+                placeholder: false
+            }),
+            0.5
+        );
+    }
+
+    #[test]
+    fn a_range_names_where_a_mesh_is_in_the_buffers() {
+        let range = MeshRange {
+            first_index: 3,
+            index_count: 6,
+            body_half: 0.5,
+        };
+
+        assert_eq!(range.first_index, 3);
+        assert_eq!(range.index_count, 6);
+        assert_eq!(range.body_half, 0.5);
     }
 }
