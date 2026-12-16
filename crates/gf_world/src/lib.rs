@@ -41,8 +41,9 @@ pub mod snapshot;
 
 pub use camera::{CAMERA_HYSTERESIS, Camera25, CameraSnap};
 pub use components::{
-    Collider, Identity, Light25, LightKind, Material, Name, PreviousTransform, Sprite, TileLayer,
-    Transform25, record_previous_transforms,
+    Collider, Identity, Light25, LightKind, Material, Mesh25, Name, Orientation25,
+    PreviousOrientation, PreviousTransform, Sprite, TileLayer, Transform25,
+    record_previous_transforms,
 };
 pub use ecs::{sorted_by_identity, spawn};
 pub use hash::state_hash;

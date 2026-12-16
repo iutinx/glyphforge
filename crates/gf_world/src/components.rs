@@ -73,6 +73,105 @@ pub struct Sprite {
     pub size: Vec2Fx,
 }
 
+/// Which way something faces, in the fixed-angle world.
+///
+/// The angles are whole numbers of **sub-degrees**: a degree is 256 of
+/// them, the same sub-unit the positions use, so a turn of the simulation
+/// is the same on every machine (docs/architecture.md 6.2). Zero is
+/// straight ahead (down the y axis) and no pitch.
+///
+/// The component is the *orientation* of a model; where it is, is the
+/// transform of the entity, the way it is for everything else.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Orientation25 {
+    /// How far it is turned around the up axis, in sub-degrees.
+    pub yaw: i32,
+    /// How far it is tipped up or down, in sub-degrees.
+    pub pitch: i32,
+}
+
+/// How many sub-degrees a degree is.
+const SUB_DEGREES: i32 = 256;
+
+impl Orientation25 {
+    /// An orientation of two angles in degrees.
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    pub fn from_degrees(yaw: f32, pitch: f32) -> Self {
+        Self {
+            yaw: (yaw * SUB_DEGREES as f32) as i32,
+            pitch: (pitch * SUB_DEGREES as f32) as i32,
+        }
+    }
+
+    /// How far it is turned around the up axis, in degrees.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn yaw_degrees(&self) -> f32 {
+        self.yaw as f32 / SUB_DEGREES as f32
+    }
+
+    /// How far it is tipped up or down, in degrees.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn pitch_degrees(&self) -> f32 {
+        self.pitch as f32 / SUB_DEGREES as f32
+    }
+}
+
+/// A fixed-angle model standing in the world (ADR 0009).
+///
+/// The model is a mesh asset: a triangle soup in the space of the world,
+/// drawn by the `MeshPass` with depth testing against the G-buffer. Which
+/// way it faces is the `Orientation25` of the entity; where it is, is the
+/// transform.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mesh25 {
+    /// The asset of the mesh.
+    pub mesh: AssetId,
+    /// Which material it is, as the G-buffer holds it. This is the
+    /// override: the mesh file says a material of its own, and a scene
+    /// that wants the same shape in another material says it here.
+    pub material: u32,
+    /// A colour multiplied over the colours of the vertices.
+    pub tint: Rgba8,
+    /// How much the glow of the vertices is scaled by.
+    pub emissive_scale: f32,
+    /// How far the head-to-tail wiggle of the model swings, in world
+    /// units. Zero is a rigid model.
+    pub wiggle: f32,
+}
+
+impl Default for Mesh25 {
+    /// A model of no mesh, of the first material, untinted and rigid.
+    fn default() -> Self {
+        Self {
+            mesh: AssetId::nil(),
+            material: 0,
+            tint: Rgba8::WHITE,
+            emissive_scale: 1.0,
+            wiggle: 0.0,
+        }
+    }
+}
+
+impl Mesh25 {
+    /// A model of a mesh, untinted, not glowing any harder than the mesh
+    /// says, and rigid.
+    #[must_use]
+    pub fn new(mesh: AssetId) -> Self {
+        Self {
+            mesh,
+            ..Self::default()
+        }
+    }
+}
+
 /// A picture of a surface standing in the world, with the maps the scene
 /// pass writes into the G-buffer: the colour, the way it faces, the depth
 /// of every pixel of it and which material it is
@@ -189,6 +288,15 @@ pub enum LightKind {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviousTransform(pub Transform25);
 
+/// Where something faced one tick ago.
+///
+/// The frame is drawn between two ticks, the way it is for the place of a
+/// thing: a model that turns is drawn turned between where it was and where
+/// it is (docs/architecture.md 8.10). Like the record of the transform, it
+/// is not part of the state of the simulation.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousOrientation(pub Orientation25);
+
 /// Records where everything is, at the boundary of the tick.
 ///
 /// The app calls this before the systems of a tick run, so that the
@@ -207,6 +315,19 @@ pub fn record_previous_transforms(world: &mut World) {
         world
             .entity_mut(entity)
             .insert(PreviousTransform(transform));
+    }
+
+    let faced: Vec<(Entity, Orientation25)> = {
+        let mut state = world.query::<(Entity, &Orientation25)>();
+        state
+            .iter(world)
+            .map(|(entity, orientation)| (entity, *orientation))
+            .collect()
+    };
+    for (entity, orientation) in faced {
+        world
+            .entity_mut(entity)
+            .insert(PreviousOrientation(orientation));
     }
 }
 
@@ -340,5 +461,58 @@ mod tests {
 
         let mut state = world.query::<&PreviousTransform>();
         assert_eq!(state.iter(&world).count(), 0);
+    }
+
+    #[test]
+    fn an_orientation_round_trips_through_degrees() {
+        let turned = Orientation25::from_degrees(40.0, -12.5);
+
+        assert_eq!(turned.yaw_degrees(), 40.0);
+        assert_eq!(turned.pitch_degrees(), -12.5);
+        assert_eq!(Orientation25::default().yaw_degrees(), 0.0);
+    }
+
+    #[test]
+    fn the_record_of_the_orientation_is_what_the_tick_started_with() {
+        let mut world = World::new();
+        let entity = world.spawn((Orientation25::from_degrees(10.0, 0.0),)).id();
+
+        record_previous_transforms(&mut world);
+        let recorded = world
+            .get::<PreviousOrientation>(entity)
+            .expect("the facing is recorded");
+        assert_eq!(recorded.0, Orientation25::from_degrees(10.0, 0.0));
+
+        // The model turns during the tick, and the record stays where it
+        // was until the next record at the next boundary.
+        world
+            .entity_mut(entity)
+            .insert(Orientation25::from_degrees(90.0, 0.0));
+        let recorded = world
+            .get::<PreviousOrientation>(entity)
+            .expect("the facing is recorded");
+        assert_eq!(recorded.0, Orientation25::from_degrees(10.0, 0.0));
+    }
+
+    #[test]
+    fn the_components_of_a_mesh_are_serialisable() {
+        // A scene or a save is written in these types.
+        let mesh = Mesh25 {
+            mesh: AssetId::nil(),
+            material: 5,
+            tint: Rgba8::new(255, 200, 100, 255),
+            emissive_scale: 0.5,
+            wiggle: 0.2,
+        };
+        let text = ron::to_string(&mesh).expect("the model is written");
+        let read: Mesh25 = ron::from_str(&text).expect("the model is read");
+        assert_eq!(read, mesh);
+
+        // A file may leave out what the engine has a default for.
+        let short: Mesh25 = ron::from_str("(material: 2)").expect("the model is read");
+        assert_eq!(short.mesh, AssetId::nil());
+        assert_eq!(short.material, 2);
+        assert_eq!(short.tint, Rgba8::WHITE);
+        assert_eq!(short.wiggle, 0.0);
     }
 }

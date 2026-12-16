@@ -7,8 +7,10 @@
 //!   the renderer, as plain owned data, sorted and culled
 //!   (architecture.md 8.10),
 //! - the **scene pass**: the tile layers of the extract drawn into the
-//!   G-buffer, the four targets the lighting and the glyphize read
+//!   G-buffer, the six targets the lighting and the glyphize read
 //!   (architecture.md 8.1, 8.3),
+//! - the **meshes**: the fixed-angle models of the extract, drawn into the
+//!   same G-buffer with depth testing (ADR 0009),
 //! - the **lighting pass**: the G-buffer lit in one fullscreen draw, with
 //!   the ambient light and the point lights, into the HDR `lit` target
 //!   (architecture.md 8.1, 8.3),
@@ -34,6 +36,7 @@ pub mod glow;
 pub mod glyphize;
 pub mod lighting;
 pub mod material;
+pub mod mesh;
 pub mod offscreen;
 pub mod particles;
 pub mod phase;
@@ -68,6 +71,9 @@ pub use lighting::{
 pub use material::{
     GpuMaterial, MAX_CANDIDATES, MAX_EDGE_GLYPHS, MAX_MATERIALS, MAX_RAMP_LEN, MaterialRegistry,
     MaterialTable, PLACEHOLDER_MATERIAL_ID,
+};
+pub use mesh::{
+    MESH_FILE_VERSION, MeshAsset, MeshFile, MeshLoader, MeshVec3, MeshVertex, unit_cube, validate,
 };
 pub use offscreen::Offscreen;
 pub use particles::{FreeGlyph, FreeGlyphPass, GpuFreeGlyph, MAX_FREE_GLYPHS, ParticleSystem};

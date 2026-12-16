@@ -12,7 +12,10 @@
 //! - the sprites, in the order of the drawing: the far ones first, and
 //!   when two stand at the same depth, in the order of their identities,
 //!   which is the same on every machine;
-//! - the lights, in the order of their identities.
+//! - the lights, in the order of their identities;
+//! - the meshes, in the order of their identities. A mesh is drawn with
+//!   depth testing, so it needs no painter's order, and the culling of it
+//!   comes with the `MeshPass`.
 //!
 //! The things that are not on the screen do not come out at all. The
 //! picture is in the space of the projection: the camera's own ground
@@ -30,7 +33,8 @@ use gf_core::fixed::{SUB, Vec2Fx};
 use gf_core::ids::SimId;
 use gf_world::camera::Camera25;
 use gf_world::components::{
-    Identity, Light25, LightKind, PaintedLayer, PreviousTransform, Sprite, TileLayer, Transform25,
+    Identity, Light25, LightKind, Mesh25, Orientation25, PaintedLayer, PreviousOrientation,
+    PreviousTransform, Sprite, TileLayer, Transform25,
 };
 use gf_world::ecs::World;
 use gf_world::projection::{Projection25, ScreenBox};
@@ -172,6 +176,41 @@ pub struct ExtractedPaintedLayer {
     pub size: Vec2Fx,
 }
 
+/// A mesh, as the renderer draws it.
+///
+/// The model stands in the world the way a sprite does: where it is, is
+/// the transform, and which way it faces is its orientation, both between
+/// the last two ticks. It is drawn by the `MeshPass` with depth testing,
+/// so it needs no painter's order: the list comes in the order of the
+/// identities and the pass draws them in any order it likes. The culling
+/// of a mesh against the picture comes with that pass, which is the one
+/// that knows how big the model is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedMesh {
+    /// Who it is, for the order of the list.
+    pub identity: SimId,
+    /// Where it stands, between the last two ticks.
+    pub position: Vec2Fx,
+    /// How high it is above the ground, between the last two ticks, in
+    /// sub-units.
+    pub height: i32,
+    /// How far away it is: the depth of where it stands, the value the
+    /// tiles and the painted layers sort by.
+    pub depth: f32,
+    /// Which way it faces, between the last two ticks.
+    pub orientation: Orientation25,
+    /// The asset of the mesh.
+    pub mesh: AssetId,
+    /// Which material it is, as the G-buffer holds it.
+    pub material: u32,
+    /// A colour multiplied over the colours of the vertices.
+    pub tint: Rgba8,
+    /// How much the glow of the vertices is scaled by.
+    pub emissive_scale: f32,
+    /// How far the head-to-tail wiggle swings, in world units.
+    pub wiggle: f32,
+}
+
 /// A light, as the renderer lights with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExtractedLight {
@@ -212,6 +251,8 @@ pub struct RenderWorld {
     pub sprites: Vec<ExtractedSprite>,
     /// The lights, in the order of their identities.
     pub lights: Vec<ExtractedLight>,
+    /// The meshes, in the order of their identities.
+    pub meshes: Vec<ExtractedMesh>,
     /// Presentation and accessibility settings for the current frame.
     pub settings: GraphicsSettings,
     /// Cosmetic sub-cell glyphs (particles, sparkles).
@@ -254,6 +295,9 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
     let mut lights = the_lights(world, ctx, &camera, alpha, viewport);
     lights.sort_unstable_by_key(|light| light.identity);
 
+    let mut meshes = the_meshes(world, ctx, &camera, alpha);
+    meshes.sort_unstable_by_key(|mesh| mesh.identity);
+
     let settings = world
         .get_resource::<GraphicsSettings>()
         .cloned()
@@ -270,6 +314,7 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
         painted_layers,
         sprites,
         lights,
+        meshes,
         settings,
         free_glyphs: Vec::new(),
     }
@@ -440,6 +485,50 @@ fn the_lights(
     lights
 }
 
+/// The meshes, not yet sorted. A mesh is handed over whole: the culling of
+/// it against the picture comes with the `MeshPass`, which is the one that
+/// knows the size of the model.
+fn the_meshes(
+    world: &mut World,
+    ctx: &ExtractCtx,
+    camera: &Camera25,
+    alpha: u8,
+) -> Vec<ExtractedMesh> {
+    let mut meshes = Vec::new();
+    let mut state = world.query::<(
+        &Identity,
+        &Transform25,
+        Option<&PreviousTransform>,
+        &Mesh25,
+        Option<&Orientation25>,
+        Option<&PreviousOrientation>,
+    )>();
+    for (identity, transform, previous, mesh, orientation, previous_orientation) in
+        state.iter(world)
+    {
+        let (position, height) =
+            interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
+        let orientation = interpolated_orientation(
+            previous_orientation.map(|recorded| recorded.0),
+            orientation.copied().unwrap_or_default(),
+            alpha,
+        );
+        meshes.push(ExtractedMesh {
+            identity: identity.0,
+            position,
+            height,
+            depth: ctx.projection.project(position, height, camera).depth,
+            orientation,
+            mesh: mesh.mesh,
+            material: mesh.material,
+            tint: mesh.tint,
+            emissive_scale: mesh.emissive_scale,
+            wiggle: mesh.wiggle,
+        });
+    }
+    meshes
+}
+
 /// The camera that draws: the one with the lowest identity, when there
 /// is more than one.
 fn the_camera(world: &mut World) -> Option<Camera25> {
@@ -519,6 +608,25 @@ fn interpolated(previous: Option<Transform25>, current: Transform25, alpha: u8) 
     )
 }
 
+/// Which way something faces in the frame: between the last two ticks,
+/// the whole-number way the place of it is.
+///
+/// The one without a record faces the way it faces: it came into the
+/// world during a tick, and there is nothing to interpolate from.
+fn interpolated_orientation(
+    previous: Option<Orientation25>,
+    current: Orientation25,
+    alpha: u8,
+) -> Orientation25 {
+    let Some(previous) = previous else {
+        return current;
+    };
+    Orientation25 {
+        yaw: between(previous.yaw, current.yaw, alpha),
+        pitch: between(previous.pitch, current.pitch, alpha),
+    }
+}
+
 /// The whole-number share of the way from the one to the other.
 ///
 /// The share is the alpha out of 255, and the arithmetic is whole
@@ -537,7 +645,10 @@ mod tests {
     use gf_cellgrid::color::Rgba8;
     use gf_core::fixed::Vec2Fx;
     use gf_core::ids::SimId;
-    use gf_world::components::{Identity, Light25, LightKind, Sprite, TileLayer, Transform25};
+    use gf_world::components::{
+        Identity, Light25, LightKind, Mesh25, Orientation25, PreviousOrientation, Sprite,
+        TileLayer, Transform25,
+    };
     use gf_world::ecs::Entity;
 
     /// The context of a test: the oblique projection, a picture of 96 by
@@ -866,6 +977,109 @@ mod tests {
         let other = extract(&mut world, &ctx(Some((96, 96)), 0.25));
 
         assert_eq!(one, other);
+    }
+
+    /// A model that stands somewhere, of no mesh and of the fifth
+    /// material, facing ahead.
+    fn mesh_entity(world: &mut World, id: u64, x: i32, y: i32, height: i32) {
+        world.spawn((
+            Identity(SimId::new(id)),
+            Transform25 {
+                position: Vec2Fx::new(x, y),
+                height,
+            },
+            Mesh25 {
+                mesh: AssetId::nil(),
+                material: 5,
+                tint: Rgba8::WHITE,
+                emissive_scale: 1.0,
+                wiggle: 0.0,
+            },
+            Orientation25::default(),
+        ));
+    }
+
+    #[test]
+    fn a_mesh_is_extracted_where_it_stands() {
+        let mut world = World::new();
+        mesh_entity(&mut world, 1, 256, 512, 128);
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        assert_eq!(rendered.meshes.len(), 1);
+        let mesh = &rendered.meshes[0];
+        assert_eq!(mesh.identity, SimId::new(1));
+        assert_eq!(mesh.position, Vec2Fx::new(256, 512));
+        assert_eq!(mesh.height, 128);
+        assert_eq!(mesh.material, 5);
+        assert_eq!(mesh.orientation, Orientation25::default());
+        assert_eq!(mesh.tint, Rgba8::WHITE);
+        // Two units forward and half a unit up: the depth is the one the
+        // tiles sort by (2 + 0.25 * 0.5).
+        assert!(close(mesh.depth, 2.125), "depth is {}", mesh.depth);
+    }
+
+    #[test]
+    fn the_meshes_come_in_the_order_of_their_identities() {
+        let mut world = World::new();
+        mesh_entity(&mut world, 3, 256, 256, 0);
+        mesh_entity(&mut world, 1, 256, 256, 0);
+        mesh_entity(&mut world, 2, 256, 256, 0);
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        let identities: Vec<u64> = rendered
+            .meshes
+            .iter()
+            .map(|mesh| mesh.identity.as_u64())
+            .collect();
+        assert_eq!(identities, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn the_mesh_is_interpolated_between_the_ticks() {
+        let mut world = World::new();
+        world.spawn((
+            Identity(SimId::new(1)),
+            Transform25::at(Vec2Fx::new(0, 0)),
+            PreviousTransform(Transform25::at(Vec2Fx::new(256, 0))),
+            Mesh25::new(AssetId::nil()),
+            Orientation25::from_degrees(90.0, 0.0),
+            PreviousOrientation(Orientation25::from_degrees(0.0, 0.0)),
+        ));
+
+        let halfway = extract(&mut world, &ctx(None, 0.5));
+
+        assert_eq!(halfway.meshes[0].position.x, 128);
+        // Half of the way from no turn to a quarter turn: the fraction of
+        // the tick is whole numbers (0.5 is 128 of 255), so the turn is
+        // 23040 * 128 / 255 = 11565 sub-degrees, which is 45.17578 degrees.
+        assert_eq!(halfway.meshes[0].orientation.yaw, 11565);
+    }
+
+    #[test]
+    fn a_mesh_without_a_record_stands_where_it_is() {
+        let mut world = World::new();
+        mesh_entity(&mut world, 1, 256, 256, 64);
+
+        let rendered = extract(&mut world, &ctx(None, 0.5));
+
+        assert_eq!(rendered.meshes[0].position, Vec2Fx::new(256, 256));
+        assert_eq!(rendered.meshes[0].height, 64);
+    }
+
+    #[test]
+    fn a_mesh_with_no_orientation_faces_ahead() {
+        let mut world = World::new();
+        world.spawn((
+            Identity(SimId::new(1)),
+            Transform25::at(Vec2Fx::new(0, 0)),
+            Mesh25::new(AssetId::nil()),
+        ));
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert_eq!(rendered.meshes[0].orientation, Orientation25::default());
     }
 
     /// The two numbers are the same, as near as the float cares.

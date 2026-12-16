@@ -757,6 +757,7 @@ mod tests {
                 colour: light.colour,
             }],
             settings: GraphicsSettings::default(),
+            meshes: Vec::new(),
             free_glyphs: Vec::new(),
         };
 

@@ -109,6 +109,32 @@ is the first thing of M12.
 
 **681 tests pass.**
 
+Updated 2026-12-16, at the start of milestone 13 (the branch `m13-meshes`):
+ADR 0009 is accepted, the fisch plan is revised against the post-M11 tree,
+and the first engine slices of it are in.
+
+- **M13a** — `docs/adr/0009-fixed-angle-meshes.md`: fixed-angle orthographic
+  meshes are allowed, with no free camera and no skeletal animation.
+  `docs/architecture.md` §1.3 (the non-goal), §7 (meshes as a fourth source
+  type, and the rotation-like pitch preset `k_depth = sin p`, `k_height =
+  cos p`, `depth_a = cos p`, `depth_b = −sin p`), §8 (the pipeline lines and
+  the `water.visibility` target), the decision log D7 and the §17 status are
+  updated. `docs/new-plan.md` carries the revisions: six G-buffer targets,
+  the M11 facts, the M13 numbering, the yaw-0 preset numbers, the
+  `Rg8Unorm` visibility + glint target, and the answers to its four open
+  questions.
+- **M13c** — `gf_render::mesh`: `MeshFile` (versioned RON,
+  `docs/formats/mesh.md`), `MeshAsset`, `MeshLoader`, `validate` and the
+  placeholder cube. Positions are in world units; a mesh that does not
+  validate logs one warning and draws the cube.
+- **M13d** — `gf_world`: `Mesh25`, `Orientation25` (sub-degree fixed point)
+  and `PreviousOrientation`, recorded with the transforms at the boundary of
+  the tick. `gf_render::extract`: `ExtractedMesh` and
+  `RenderWorld::meshes`, in the order of the identities, with the
+  orientation interpolated between the ticks the way the place is.
+
+**699 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
