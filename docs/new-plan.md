@@ -175,7 +175,7 @@ it can be swapped later for rhythm or timing.
 
 | Slice | What lands | Done when |
 |---|---|---|
-| **F1** scaffold | Crate, `Title` and `Dock` modes, one biome, camera preset, tiles and placeholder **sprites** (meshes arrive in F3). | Stand on the dock, camera correct, pond glyph materials applied. CI green on three OSes. |
+| **F1** scaffold | Crate, `Title` and `Dock` modes, one biome, camera preset, tiles and placeholder **sprites** (meshes arrive in F3). | Stand on the dock, camera correct, pond glyph materials applied. CI green on three OSes. (**Done 2026-12-17.**) |
 | **F2** cast, wait, bite, reel | State machine, deterministic fish roll from `fish.ron`, tension mini-game, `CatchResult`. Fish are sim entities (fixed-point position, heading). | 10k-tick determinism test on the reel sim, mirroring the S6 spike. A catch is fully playable on keyboard and gamepad. |
 | **F3** models in the scene | Fisher, fish and dock as meshes (needs **M13e**). Fish wiggle, rod tip and line (a thin beam mesh), bobber. | Fish silhouettes read clearly as models at normal zoom in a golden. |
 | **F4** inventory and economy | Inventory component, `Shop` mode (sell fish, buy rods and bait) with `gf_ui` widgets. | Sell a fish, buy a rod, state round-trips through save/load like `SliceSaveData`. |
@@ -193,7 +193,7 @@ One table for the look; each row becomes data, not code.
 
 | Rule | Value |
 |---|---|
-| Model readability | A model should be **at least 6 cell rows tall** on screen. Height is foreshortened by cos(pitch), so zoom in tighter than a normal ARPG. |
+| Model readability | A model should be **at least 6 cell rows tall** on screen. Height is foreshortened by cos(pitch), so zoom in tighter than a normal ARPG. **Settled in F1:** `ppu = 100` (the mockup's 3×6 cell and `ppu: 50` at the engine's 6×12 cell), which is a model of ~1.17 units of height for six rows and a 2.5-unit fish ~41 columns wide. |
 | Silhouette | Mixed cells (object partly covering background) get an outline glyph from the shape; interior cells get a density ramp from light. |
 | Depth opacity | Glyph density and alpha both fall with depth below the surface. Deep seabed is sparse and faint; fish dim as they sink. |
 | Absorption exemption | Fish and props absorb less than the seabed (45% in the mockup) so they stay readable at depth. |
@@ -252,10 +252,12 @@ Open questions, **answered 2026-12-16**:
 
 1. ~~Write **ADR 0009** (M13a) and settle D1–D6.~~ **Done 2026-12-16** (branch
    `m13-meshes`).
-2. Start **M13c and M13d** (mesh data, component, extract) on `m13-meshes`.
-3. In parallel, cut `games/fisch` and build **F1** on tiles and placeholder
-   sprites.
-4. Land **M13e** (mesh pass) and move F3 onto real models.
+2. ~~Start **M13c and M13d** (mesh data, component, extract) on `m13-meshes`.~~
+   **Done 2026-12-16.**
+3. ~~In parallel, cut `games/fisch` and build **F1** on tiles and placeholder
+   sprites.~~ **Done 2026-12-17** (the scale convention is in §1: `ppu = 100`).
+4. ~~Land **M13e** (mesh pass) and move F3 onto real models.~~ **M13e done
+   2026-12-16**; F3 is next after the water.
 5. Then **M13f and M13g** (water, visibility, the biome light), which bring the
    depth-opacity look into the engine.
 

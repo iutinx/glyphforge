@@ -1,0 +1,28 @@
+[package]
+name = "fisch"
+description = "A 3D-model ASCII fishing game on Glyphforge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+gf_app.workspace = true
+gf_assets.workspace = true
+gf_cellgrid.workspace = true
+gf_core.workspace = true
+gf_gpu.workspace = true
+gf_input.workspace = true
+gf_platform.workspace = true
+gf_render.workspace = true
+gf_sim.workspace = true
+gf_ui.workspace = true
+gf_world.workspace = true
+ron.workspace = true
+serde.workspace = true
+tracing.workspace = true

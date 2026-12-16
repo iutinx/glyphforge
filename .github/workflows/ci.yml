@@ -96,6 +96,8 @@ jobs:
         run: cargo run -p gf_assetc -- validate games/sandbox
       - name: Validate vertical_slice assets
         run: cargo run -p gf_assetc -- validate games/vertical_slice
+      - name: Validate fisch assets
+        run: cargo run -p gf_assetc -- validate games/fisch
 
   build-release:
     name: release (${{ matrix.os }})

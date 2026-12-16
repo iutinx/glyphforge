@@ -1361,6 +1361,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
+name = "fisch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gf_app",
+ "gf_assets",
+ "gf_cellgrid",
+ "gf_core",
+ "gf_gpu",
+ "gf_input",
+ "gf_platform",
+ "gf_render",
+ "gf_sim",
+ "gf_ui",
+ "gf_world",
+ "ron",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "fixedbitset"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

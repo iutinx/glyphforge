@@ -1,0 +1,10 @@
+(
+    version: 1,
+    tiles: [
+        (albedo: (r: 0, g: 0, b: 0, a: 255)),
+        (albedo: (r: 86, g: 118, b: 78, a: 255), material: 1),
+        (albedo: (r: 44, g: 108, b: 148, a: 255), material: 2),
+        (albedo: (r: 122, g: 88, b: 58, a: 255), material: 3),
+        (albedo: (r: 96, g: 100, b: 112, a: 255), material: 4, height: 96),
+    ],
+)

@@ -204,6 +204,41 @@ corners in the shared buffers.
 
 **732 tests pass.**
 
+Updated the next day: **F1, the fisch scaffold**, and the game has a place
+to stand.
+
+- **`games/fisch`** sits beside `games/vertical_slice`, the same shape: a
+  plugin, a simulation, screens, `project.ron` and `assets/`. It is the
+  first crate of the L6 game layer that is not a demo, and `gf_cli layers`
+  now counts 23 members and 212 edges.
+- **The scale convention is settled, and it is the mockup's.** The mockup
+  rasterises at 3x6 a cell with `ppu: 50`; the engine's cell is 6x12, exactly
+  twice, so `fisch_projection()` is `Projection25::pitch_52()` with
+  `pixels_per_unit = 100`. A fish two and a half units long is then about
+  forty-one columns wide, the way the mockup shows it, and the art rule of
+  the plan — a model at least six cell rows tall — is a model of about
+  1.17 units of height, which is what the fish of F3 is built to.
+- **The pond biome is data.** `scenes/pond.scene.ron` is a v3 scene: a
+  dock of wood tiles, a pond of water tiles, banks, a dawn light, a dock
+  lantern, the fisher as a placeholder sprite, and a `water_body` whose
+  region is marked by the water tile material. The pond's glyph materials
+  are the plan's pond ramp (` .:-~=+oO0@`) for the water, with the bank, the
+  wood and the stone beside it.
+- **The modes exist and the transitions between them are deterministic.**
+  `FischMode` is the plan's nine screens; F1 wires the title, the dock, the
+  pause and the stubs that F2 and F4 fill, and the ten-thousand-tick
+  determinism test of the simulation is in.
+- The screens pass `check_ui_readability` in both themes, and
+  `gf_assetc validate games/fisch` is in the CI assets job.
+
+Tests: the project and every asset through the full registry, the camera
+preset and the scale arithmetic, the readability of every screen, and on a
+device the pond drawn through `WorldPipeline` — a frame with the fisher and
+a frame without it are different pictures, which is what says the fisher
+stands on the dock.
+
+**745 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the

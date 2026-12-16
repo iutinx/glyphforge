@@ -1,0 +1,16 @@
+(
+    version: 2,
+    id: "bank",
+    mode: ShapeMatch,
+    ramp: " .,:;~=-",
+    edge_glyphs: "|/-\\",
+    candidates: " .,'\":;~",
+    edge_overlay: true,
+    color: (
+        fg: FromScene(boost: 1.1, saturate: 1.0),
+        bg: Darken(0.15),
+        palette: None,
+    ),
+    glow: 0.0,
+    weights: (mean: 1.0, shape: 0.8, edge: 0.4),
+)

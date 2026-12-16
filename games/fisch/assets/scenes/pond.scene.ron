@@ -1,0 +1,83 @@
+(
+    version: 3,
+    name: "pond",
+    entities: [
+        (
+            name: Some("camera"),
+            transform: Some((position: (x: 384, y: 0), height: 0)),
+            camera: Some((
+                position: (x: 384, y: 0),
+                height: 0,
+                zoom: 1.0,
+                follow: None,
+                smoothing: 8.0,
+                snap: ToQuarter,
+            )),
+        ),
+        (
+            name: Some("dawn_light"),
+            transform: Some((position: (x: 2560, y: 2304), height: 768)),
+            light: Some((
+                kind: Point,
+                radius: 3000,
+                intensity: 205,
+                colour: (r: 255, g: 196, b: 130, a: 255),
+            )),
+        ),
+        (
+            name: Some("dock_lantern"),
+            transform: Some((position: (x: 768, y: 384), height: 256)),
+            light: Some((
+                kind: Point,
+                radius: 700,
+                intensity: 220,
+                colour: (r: 255, g: 190, b: 110, a: 255),
+            )),
+        ),
+        (
+            name: Some("ambient"),
+            transform: Some((position: (x: 0, y: 0), height: 256)),
+            light: Some((
+                kind: Ambient,
+                radius: 0,
+                intensity: 175,
+                colour: (r: 186, g: 200, b: 226, a: 255),
+            )),
+        ),
+        (
+            name: Some("pond"),
+            transform: Some((position: (x: 0, y: 0), height: 0)),
+            water_body: Some((level: 0, size: (x: 3328, y: 2048), tile_material: Some(2))),
+        ),
+        (
+            name: Some("ground"),
+            transform: Some((position: (x: 0, y: 0), height: 0)),
+            tile_layer: Some((
+                tileset: "tilesets/pond.ron",
+                columns: 16,
+                height: 0,
+                tiles: [
+                    3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                    1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
+                    1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
+                    1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
+                    1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
+                    1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
+                    1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1,
+                    1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1,
+                    1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1,
+                    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+                ],
+            )),
+        ),
+        (
+            name: Some("fisher"),
+            transform: Some((position: (x: 512, y: 230), height: 0)),
+            sprite: Some((
+                sheet: "sprites/fisher.ron",
+                frame: 0,
+                size: (x: 200, y: 300),
+            )),
+        ),
+    ],
+)
