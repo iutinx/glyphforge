@@ -59,7 +59,10 @@ The distinguishing idea is **not** "a terminal UI library". It is a GPU pipeline
 
 ### 1.3 Non-goals (for now)
 
-- Full 3D (free camera, meshes, skeletal animation). The world is 2.5D.
+- Full 3D (free camera, skeletal animation). The world is 2.5D. Fixed-angle
+  orthographic meshes are allowed (ADR 0009): static or per-frame posed
+  triangle geometry under the fixed-angle projection, no free camera and no
+  skeletal animation.
 - Browser/WASM target.
 - Networking/MMO implementation. The architecture **reserves room** for it (Section 6.7) but builds none of it.
 - A scripting language. Gameplay is Rust systems initially (Section 20 lists the revisit trigger).
@@ -94,7 +97,7 @@ Status values: **Accepted** (settled), **Proposed** (default unless challenged),
 | D4 | GPU API: **wgpu** (Metal on macOS, DX12 on Windows, Vulkan fallback) | Accepted | One codebase, WGSL shaders | wgpu limits block a feature |
 | D5 | Windowing: **winit**; input: winit + **gilrs** for gamepads | Accepted | Standard stack; `gf_platform::GamepadPoller` verified in M8 | Gamepad edge cases |
 | D6 | ECS: **bevy_ecs used standalone** (pinned) | Proposed | Mature scheduling, change detection, resources | API churn cost exceeds benefit; alternative `hecs` |
-| D7 | World dimension: **2.5D** | Accepted | User requirement; avoids 3D tooling cost | Free-camera 3D desired |
+| D7 | World dimension: **2.5D** | Accepted | User requirement; avoids 3D tooling cost. ADR 0009 allows fixed-angle orthographic meshes under this dimension | Free-camera 3D desired |
 | D8 | Look: render scene to G-buffer, **GPU glyphize** to cell buffer | Accepted | Core differentiator | Spike S1 fails |
 | D9 | Content model: **hybrid**: authored 2.5D layers/tiles/sprites (with normal/depth/material maps) through glyphize, plus hand-authored UI | Accepted | Matches reference look and keeps UI crisp | Authoring cost too high |
 | D10 | Editor: separate native app, **egui/eframe** with normal fonts and docking | Accepted | User requirement: tools look normal | egui limits block needed UX |
@@ -568,6 +571,12 @@ pub struct Projection25 {
 
 Presets: `top_down` (k_depth=1, k_height=0), `oblique` (k_depth≈0.5, k_height≈1), `side_on` (k_depth=0, k_height=1; layers parallax by depth), `isometric_like`. Games choose one; the engine supports all via the same struct.
 
+A rotation-like preset — `k_depth = sin p`, `k_height = cos p`,
+`depth_a = cos p`, `depth_b = −sin p` — reproduces an ARPG pitch at yaw 0 with
+no projection change (ADR 0009): at 52° that is `(0.788, 0.616, 0.616,
+−0.788)`, a true rotation (determinant −1). A non-zero yaw is not in the
+struct; adding one is the conditional slice of ADR 0009 D2.
+
 ### 7.2 Scene structure
 
 A **Scene** is a collection of:
@@ -575,7 +584,8 @@ A **Scene** is a collection of:
 | Element | Description |
 |---------|-------------|
 | **Layer stack** | Ordered 2.5D layers (see 7.3), each with a depth offset and parallax factor |
-| **Entities** | ECS entities with components (transform, sprite, collider, light, gameplay data) |
+| **Entities** | ECS entities with components (transform, sprite, mesh, collider, light, gameplay data) |
+| **Meshes** | Fixed-angle mesh entities (`Mesh25`), drawn by `MeshPass` with depth testing against a hardware depth attachment seeded from the scene pass's depth target (ADR 0009) |
 | **Lights** | `Light25` entities (ambient, point, spot-like) with position including height |
 | **Camera** | `Camera25` with position, zoom, bounds, follow target, smoothing |
 | **Environment** | Ambient color, fog/haze, sky/background layer, global material animation params |
@@ -585,7 +595,7 @@ Scenes are authored as RON (human-editable, diffable) and compiled to binary for
 
 ### 7.3 Layer types (the content model)
 
-Three source layer types produce the data the scene pass renders into the G-buffer. All carry **material information**, not just color, because glyph selection depends on materials.
+Four source types produce the data the scene pass renders into the G-buffer. All carry **material information**, not just color, because glyph selection depends on materials.
 
 1. **Painted layers ("billboards with depth")**
    - Per-layer texture set: `albedo` (RGBA), `normal` (tangent/world normal), `depth` (height or per-pixel depth), `material_id` (index map), optional `emissive`.
@@ -602,6 +612,12 @@ Three source layer types produce the data the scene pass renders into the G-buff
    - Sprite sheet frames with `albedo`, optional `normal`, `material_id` (single value or map), `emissive`.
    - Anchored in world space; depth derived from `y`/`z`, optionally per-pixel depth for tall objects.
    - Animation clips (frame sequences, timing) are assets.
+
+4. **Meshes (fixed-angle, ADR 0009)**
+   - Static or per-frame posed triangle meshes (`Mesh25`): vertex position, normal, vertex colour, optional emissive; one material id per mesh.
+   - Authored procedurally in game code first; a `.glyphmesh` format with an offline glTF import comes later (the tool owns the `gltf` crate, never the runtime).
+   - Drawn by `MeshPass` into the same six G-buffer targets (the shadow target cleared to white), with depth testing against a hardware depth attachment seeded from the scene pass's `R32Float` depth target; they sort against tiles and painted layers by the same `dy·depth_a + dz·depth_b` value.
+   - Animation is a vertex-shader wiggle plus per-part transforms; skeletal animation stays a non-goal.
 
 Plus **procedural/animated materials** evaluated in the scene pass shader (water flow, foliage sway, fire flicker), driven by uniform parameters and flow-map textures. These are shader snippets registered by plugins (Section 8.5).
 
@@ -651,8 +667,10 @@ The scene pass writes an `entity_id` (u32 `SimId` low bits or a render-world han
  SIM WORLD ──extract──▶ RENDER WORLD
                             │
         ┌───────────────────┴─────────────────────────────────────────┐
-        │ PHASE 1  Scene       : layers/tiles/sprites ─▶ G-BUFFER      │
-        │ PHASE 2  Lighting    : G-BUFFER + lights ─▶ LIT COLOR (HDR)  │
+        │ PHASE 1  Scene       : layers/tiles/sprites/meshes ─▶ G-BUFFER   │
+        │ PHASE 2  Lighting    : G-BUFFER + lights ─▶ LIT COLOR (HDR)      │
+        │          Water (ADR 0009): shades what is below the surface ─▶   │
+        │          visibility + glint                                  │
         │ PHASE 3  Glyphize    : LIT/G-BUFFER ─▶ WORLD CELL BUFFER     │
         │ PHASE 4  CellFx      : cell-space effects (compute)          │
         │ PHASE 5  Glow        : emissive/bright cells ─▶ glow texture │
@@ -701,6 +719,7 @@ app.add_render_pass(RenderPhase::CellFx, WaveDistortPass::new())
 | `gbuffer.material` | `R16Uint` | material ID index into material table |
 | `gbuffer.emissive` | `Rgba16Float` or `Rg11b10Ufloat` | glow source |
 | `gbuffer.shadow` | `R8Unorm` | how much of the light reaches a pixel: what the baked shadow map of a painted layer says, and one for a surface that says nothing (7.4) |
+| `water.visibility` | `Rg8Unorm` | per-pixel visibility and glint, written by the water post pass (ADR 0009), read by glyphize; cleared to full in scenes with no water |
 | `gbuffer.entity` | `R32Uint` | picking (feature `pick`) |
 | `lit` | `Rgba16Float` | HDR lit color |
 | `cells.world` | storage buffer of `GpuCell` | glyphize output |
@@ -1558,7 +1577,12 @@ Estimates assume a single developer working part-time with Claude Code assistanc
 > the last of the editor (§13.9, the stage E4) and the rebinding of §12.1.
 > **What M11 did not land is §8.5**, the procedural scene materials, whose
 > status says what it takes; it is the first thing of M12, with the
-> height-field shadows of the tile layers (§7.4).
+> height-field shadows of the tile layers (§7.4). **M13 is next: fixed-angle
+> meshes and water** (ADR 0009, accepted 2026-12-16): a `MeshPass` with a
+> seeded depth attachment, a `WaterPass` that shades what is below the
+> surface, depth-driven glyph opacity, and a directional key light for the
+> biomes — built for `games/fisch`, the second game, and written to be
+> reusable.
 
 ### Dependency graph of milestones
 

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fisch · ASCII look preview</title>
+<meta name="claude:search" content="Interactive mockup of a 3D fishing game rendered entirely as ASCII glyphs with an ARPG-style isometric camera. Real low-poly models (a fisher on a dock, fish) are rasterized, then converted to characters with depth-based opacity. Switch biomes, camera angle and see the intermediate render passes. Similar to Path of Exile or Diablo camera, Roblox Fisch.">
+<style>
+:root{--bg:#f6f5f1;--fg:#1d1d1b;--muted:#5d5d58;--line:#d4d2c8;--panel:#ebe9e1;--btn:#fff;--btn-on:#1d1d1b;--btn-on-fg:#f6f5f1;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14151a;--fg:#ecebe6;--muted:#9a9a93;--line:#34353c;--panel:#1c1e25;--btn:#1c1e25;--btn-on:#ecebe6;--btn-on-fg:#14151a}}
+:root[data-theme="dark"]{--bg:#14151a;--fg:#ecebe6;--muted:#9a9a93;--line:#34353c;--panel:#1c1e25;--btn:#1c1e25;--btn-on:#ecebe6;--btn-on-fg:#14151a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:20px 16px 32px}
+h1{font-size:20px;font-weight:600;margin:0 0 4px}
+p{margin:0 0 12px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.lbl{font-size:13px;color:var(--muted);min-width:64px}
+button{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--btn);color:var(--fg);cursor:pointer}
+button[aria-pressed="true"]{background:var(--btn-on);color:var(--btn-on-fg);border-color:var(--btn-on)}
+.stage{background:var(--panel);border-radius:12px;padding:10px;margin:4px 0 12px}
+canvas{display:block;width:100%;height:auto;border-radius:8px;background:#05070a}
+label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+input[type=range]{width:150px}
+.val{font-size:13px;min-width:34px;font-variant-numeric:tabular-nums}
+.note{font-size:13px;margin-top:14px}
+</style></head><body><main>
+<h1>Fisch · ASCII look preview</h1>
+<p>Real low-poly models, rasterized by a software mini-renderer, then converted to glyphs. It is a stand-in for what a mesh pass feeding Glyphize would produce.</p>
+<div class="row"><span class="lbl">Biome</span>
+<button data-b="pond">Pond · dawn</button><button data-b="swamp">Swamp · dusk</button><button data-b="moon">Moonlit lake</button><button data-b="volc">Volcanic</button></div>
+<div class="row"><span class="lbl">Pass</span>
+<button data-v="ascii">Final ASCII</button><button data-v="lit">Lit render</button><button data-v="normal">Normals</button><button data-v="depth">Depth</button></div>
+<div class="stage"><canvas id="cv" role="img" aria-label="Animated ASCII fishing scene: a fisher on a wooden dock casts a line into a lake where low-poly fish swim."></canvas></div>
+<div class="row"><span class="lbl">Camera</span>
+<label>Pitch <input type="range" id="sP" min="30" max="80" value="52"><span class="val" id="vP">52°</span></label>
+<label>Yaw <input type="range" id="sY" min="0" max="90" value="40"><span class="val" id="vY">40°</span></label></div>
+<div class="row"><span class="lbl">Style</span>
+<label><input type="checkbox" id="tOp" checked> Artsy shading</label>
+<label><input type="checkbox" id="tGl" checked> Bloom</label>
+<label><input type="checkbox" id="tAn" checked> Animate</label></div>
+<p class="note">ARPG cameras sit around 50–55° pitch. Lower is more oblique, higher is closer to top-down. Underwater things fade in opacity and density with depth; fish and the fisher get outline glyphs (<code>| / - \</code>) from the silhouette.</p>
+</main>
+<script>
+const COLS=100,ROWS=44,BX=3,BY=6,PW=COLS*BX,PH=ROWS*BY,NP=PW*PH;
+const Z=new Float32Array(NP),MAT=new Uint8Array(NP),ALB=new Float32Array(NP*3),NRM=new Float32Array(NP*3),WP=new Float32Array(NP*3),EMI=new Float32Array(NP);
+const LIT=new Float32Array(NP*3),VIS=new Float32Array(NP),UW=new Float32Array(NP),GL=new Float32Array(NP);
+const E=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t;
+const mixc=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
+const smt=(a,b,v)=>{const t=E((v-a)/(b-a),0,1);return t*t*(3-2*t)};
+const hx=s=>{s=s.replace('#','');if(s.length===3)s=s[0]+s[0]+s[1]+s[1]+s[2]+s[2];return[parseInt(s.slice(0,2),16)/255,parseInt(s.slice(2,4),16)/255,parseInt(s.slice(4,6),16)/255]};
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],mul=(a,k)=>[a[0]*k,a[1]*k,a[2]*k];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const nrm=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]};
+function hash(x,y){const h=Math.sin(x*127.1+y*311.7)*43758.5453;return h-Math.floor(h)}
+function vn(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,s=t=>t*t*(3-2*t);return lerp(lerp(hash(xi,yi),hash(xi+1,yi),s(xf)),lerp(hash(xi,yi+1),hash(xi+1,yi+1),s(xf)),s(yf))}
+function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+const cam={yaw:40,pitch:52,ppu:50,tx:0.2,ty:0.4,tz:0};
+let rx,ry,ux,uy,uz,fx,fy,fz,sinP;
+function setCam(){const ya=cam.yaw*Math.PI/180,pa=cam.pitch*Math.PI/180,cp=Math.cos(pa);sinP=Math.sin(pa);
+fx=-Math.sin(ya)*cp;fy=Math.cos(ya)*cp;fz=-sinP;rx=Math.cos(ya);ry=Math.sin(ya);ux=ry*fz;uy=-rx*fz;uz=rx*fy-ry*fx}
+
+class MB{constructor(mat,o){o=o||{};this.mat=mat;this.emi=o.emi||0;this.p=[];this.n=[];this.c=[];this.e=[];this.i=[]}
+v(p,n,c,e){this.p.push(p[0],p[1],p[2]);this.n.push(n[0],n[1],n[2]);this.c.push(c[0],c[1],c[2]);this.e.push(e===undefined?this.emi:e);return this.p.length/3-1}
+tri(a,b,c,col,e){const n=nrm(cross(sub(b,a),sub(c,a)));const i=this.v(a,n,col,e);this.v(b,n,col,e);this.v(c,n,col,e);this.i.push(i,i+1,i+2)}
+quad(a,b,c,d,col,e){this.tri(a,b,c,col,e);this.tri(a,c,d,col,e)}
+box(cx,cy,cz,sx,sy,sz,col,e){const x=sx/2,y=sy/2,z=sz/2,P=(i,j,k)=>[cx+i*x,cy+j*y,cz+k*z];
+this.quad(P(-1,-1,1),P(1,-1,1),P(1,1,1),P(-1,1,1),col,e);
+this.quad(P(-1,-1,-1),P(-1,1,-1),P(1,1,-1),P(1,-1,-1),mul(col,0.6),e);
+this.quad(P(1,-1,-1),P(1,1,-1),P(1,1,1),P(1,-1,1),mul(col,0.85),e);
+this.quad(P(-1,-1,-1),P(-1,-1,1),P(-1,1,1),P(-1,1,-1),mul(col,0.85),e);
+this.quad(P(-1,1,-1),P(-1,1,1),P(1,1,1),P(1,1,-1),mul(col,0.8),e);
+this.quad(P(-1,-1,-1),P(1,-1,-1),P(1,-1,1),P(-1,-1,1),mul(col,0.8),e)}
+beam(a,b,w,col,e){const ax=nrm(sub(b,a));let t=Math.abs(ax[2])>0.9?[1,0,0]:[0,0,1];const p1=mul(nrm(cross(ax,t)),w/2),p2=mul(nrm(cross(ax,p1)),w/2);
+const q=(s,t2)=>[add(add(a,mul(p1,s)),mul(p2,t2)),add(add(b,mul(p1,s)),mul(p2,t2))];
+const A=q(-1,-1),B=q(1,-1),C=q(1,1),D=q(-1,1);
+this.quad(A[0],B[0],B[1],A[1],col,e);this.quad(B[0],C[0],C[1],B[1],col,e);this.quad(C[0],D[0],D[1],C[1],col,e);this.quad(D[0],A[0],A[1],D[1],col,e);
+this.quad(A[0],D[0],C[0],B[0],col,e);this.quad(A[1],B[1],C[1],D[1],col,e)}
+sphere(c,rxx,ryy,rzz,col,e,sg){sg=sg||8;const rg=[];for(let a=0;a<=sg;a++){const th=Math.PI*a/sg;for(let b=0;b<sg*2;b++){const ph=Math.PI*b/sg,n=[Math.sin(th)*Math.cos(ph),Math.sin(th)*Math.sin(ph),Math.cos(th)];
+this.v([c[0]+n[0]*rxx,c[1]+n[1]*ryy,c[2]+n[2]*rzz],n,col,e)}}
+const base=this.p.length/3-(sg+1)*sg*2,w=sg*2;for(let a=0;a<sg;a++)for(let b=0;b<w;b++){const i0=base+a*w+b,i1=base+a*w+(b+1)%w,i2=base+(a+1)*w+b,i3=base+(a+1)*w+(b+1)%w;this.i.push(i0,i2,i1,i1,i2,i3)}}
+cone(c,r,h,col,e,sg){sg=sg||6;const tip=[c[0],c[1],c[2]+h];for(let b=0;b<sg;b++){const a0=2*Math.PI*b/sg,a1=2*Math.PI*(b+1)/sg;
+const p0=[c[0]+Math.cos(a0)*r,c[1]+Math.sin(a0)*r,c[2]],p1=[c[0]+Math.cos(a1)*r,c[1]+Math.sin(a1)*r,c[2]];this.tri(p0,p1,tip,mul(col,0.8+0.2*Math.cos(a0-1)),e)}}}
+
+let proj_sx=new Float32Array(1),proj_sy=proj_sx,proj_sd=proj_sx;
+function drawMB(m){const nv=m.p.length/3;if(proj_sx.length<nv){proj_sx=new Float32Array(nv);proj_sy=new Float32Array(nv);proj_sd=new Float32Array(nv)}
+const p=m.p;for(let v=0;v<nv;v++){const dx=p[v*3]-cam.tx,dy=p[v*3+1]-cam.ty,dz=p[v*3+2]-cam.tz;
+proj_sx[v]=PW/2+(dx*rx+dy*ry)*cam.ppu;proj_sy[v]=PH/2-(dx*ux+dy*uy+dz*uz)*cam.ppu;proj_sd[v]=dx*fx+dy*fy+dz*fz}
+const I=m.i,mat=m.mat;
+for(let t=0;t<I.length;t+=3){const a=I[t],b=I[t+1],c=I[t+2];
+const x0=proj_sx[a],y0=proj_sy[a],x1=proj_sx[b],y1=proj_sy[b],x2=proj_sx[c],y2=proj_sy[c];
+const minx=Math.max(0,Math.floor(Math.min(x0,x1,x2))),maxx=Math.min(PW-1,Math.ceil(Math.max(x0,x1,x2))),miny=Math.max(0,Math.floor(Math.min(y0,y1,y2))),maxy=Math.min(PH-1,Math.ceil(Math.max(y0,y1,y2)));
+if(minx>maxx||miny>maxy)continue;
+const area=(x1-x0)*(y2-y0)-(x2-x0)*(y1-y0);if(Math.abs(area)<1e-4)continue;const ia=1/area;
+const d0=proj_sd[a],d1=proj_sd[b],d2=proj_sd[c];
+for(let y=miny;y<=maxy;y++){const py=y+0.5;for(let x=minx;x<=maxx;x++){const px=x+0.5;
+const w0=((x1-px)*(y2-py)-(x2-px)*(y1-py))*ia,w1=((x2-px)*(y0-py)-(x0-px)*(y2-py))*ia,w2=1-w0-w1;
+if(w0<-0.001||w1<-0.001||w2<-0.001)continue;
+const d=w0*d0+w1*d1+w2*d2,idx=y*PW+x;if(d>=Z[idx])continue;
+Z[idx]=d;MAT[idx]=mat;const k=idx*3;
+ALB[k]=w0*m.c[a*3]+w1*m.c[b*3]+w2*m.c[c*3];ALB[k+1]=w0*m.c[a*3+1]+w1*m.c[b*3+1]+w2*m.c[c*3+1];ALB[k+2]=w0*m.c[a*3+2]+w1*m.c[b*3+2]+w2*m.c[c*3+2];
+NRM[k]=w0*m.n[a*3]+w1*m.n[b*3]+w2*m.n[c*3];NRM[k+1]=w0*m.n[a*3+1]+w1*m.n[b*3+1]+w2*m.n[c*3+1];NRM[k+2]=w0*m.n[a*3+2]+w1*m.n[b*3+2]+w2*m.n[c*3+2];
+WP[k]=w0*p[a*3]+w1*p[b*3]+w2*p[c*3];WP[k+1]=w0*p[a*3+1]+w1*p[b*3+1]+w2*p[c*3+1];WP[k+2]=w0*p[a*3+2]+w1*p[b*3+2]+w2*p[c*3+2];
+EMI[idx]=w0*m.e[a]+w1*m.e[b]+w2*m.e[c]}}}}
+function line3d(a,b,col,e,mat){const pa=[PW/2+((a[0]-cam.tx)*rx+(a[1]-cam.ty)*ry)*cam.ppu,PH/2-((a[0]-cam.tx)*ux+(a[1]-cam.ty)*uy+(a[2]-cam.tz)*uz)*cam.ppu,(a[0]-cam.tx)*fx+(a[1]-cam.ty)*fy+(a[2]-cam.tz)*fz];
+const pb=[PW/2+((b[0]-cam.tx)*rx+(b[1]-cam.ty)*ry)*cam.ppu,PH/2-((b[0]-cam.tx)*ux+(b[1]-cam.ty)*uy+(b[2]-cam.tz)*uz)*cam.ppu,(b[0]-cam.tx)*fx+(b[1]-cam.ty)*fy+(b[2]-cam.tz)*fz];
+const n=Math.ceil(Math.max(Math.abs(pb[0]-pa[0]),Math.abs(pb[1]-pa[1])))+1;
+for(let s=0;s<=n;s++){const u=s/n;for(let o=0;o<2;o++){const x=Math.round(lerp(pa[0],pb[0],u))+o,y=Math.round(lerp(pa[1],pb[1],u));if(x<0||x>=PW||y<0||y>=PH)continue;
+const idx=y*PW+x,d=lerp(pa[2],pb[2],u)-0.15;if(d>=Z[idx])continue;Z[idx]=d;MAT[idx]=mat;const k=idx*3;ALB[k]=col[0];ALB[k+1]=col[1];ALB[k+2]=col[2];NRM[k]=0;NRM[k+1]=0;NRM[k+2]=1;
+WP[k]=lerp(a[0],b[0],u);WP[k+1]=lerp(a[1],b[1],u);WP[k+2]=lerp(a[2],b[2],u);EMI[idx]=e}}}
+
+const BIOMES={
+pond:{label:'Pond - dawn',sky:'#f3c99a',L:[-0.62,-0.28,0.55],lc:'#ffd9a0',lk:1.0,amb:'#7486a6',ambG:'#3c3a38',water:'#2fa3b3',wl:0.95,kA:0.5,kV:0.32,wr:' .:-~=+oO0@',
+land:['#5f9a4e','#86b25a'],bank:'#c8ae7e',bed:['#a39470','#8c8062'],wood:'#a07448',fol:['#2f7d4a','#4f9a52'],rock:'#8d8d88',sparkle:1,mist:0,mistC:'#fff',skyR:'#ffe3bd',hi:'#fff0c8',
+fish:['#ffb347','#e9f1f1','#f4845f'],fglow:0,hero:{col:'#ffd23f',glow:0.2,len:2.4,name:'Golden carp'},waterEmit:0,lamp:0.5,tree:0},
+swamp:{label:'Swamp - dusk',sky:'#8d6a58',L:[-0.5,0.35,0.34],lc:'#ff9a55',lk:0.95,amb:'#51486a',ambG:'#2b2a24',water:'#5c7d3b',wl:0.55,kA:1.05,kV:0.8,wr:' .,;:~=*%&',
+land:['#3d5a34','#51663a'],bank:'#5b4a38',bed:['#303a28','#262e20'],wood:'#6e5236',fol:['#3f6b3e','#5a8a46'],rock:'#5f6358',sparkle:0.4,mist:0.55,mistC:'#aab27e',skyR:'#d98a5a',hi:'#d6ee94',
+fish:['#9bb86a','#c4a86a','#79957a'],fglow:0,hero:{col:'#d8f2dc',glow:0.14,len:2.5,name:'Ghost gar'},waterEmit:0,lamp:1.1,tree:1},
+moon:{label:'Moonlit lake - night',sky:'#0b1230',L:[-0.4,-0.5,0.62],lc:'#8fb4ff',lk:0.8,amb:'#202c5a',ambG:'#0b1024',water:'#143d80',wl:0.5,kA:0.42,kV:0.3,wr:' .`:*oO0',
+land:['#1f3a46','#274a52'],bank:'#2b3b52',bed:['#1b2c46','#14223a'],wood:'#5a4636',fol:['#14323a','#1c4448'],rock:'#4a5568',sparkle:1.4,mist:0.22,mistC:'#4a6aa8',skyR:'#2a3f7a',hi:'#c8e2ff',
+fish:['#5af0ff','#ff6edc','#78ffaa'],fglow:0.75,hero:{col:'#ffd36a',glow:0.65,len:2.5,name:'Lantern angler',lure:1},waterEmit:0,lamp:1.2,tree:0},
+volc:{label:'Volcanic lake - ember',sky:'#4a160c',L:[-0.3,0.4,0.5],lc:'#ff8a40',lk:0.9,amb:'#5a3030',ambG:'#241010',water:'#ff6a1a',wl:0.72,kA:0.85,kV:0.5,wr:' .:-=+*x%#@',
+land:['#2d1c1c','#3a2422'],bank:'#4d3428',bed:['#241212','#1a0c0c'],wood:'#5c4030',fol:['#1c1416','#2a1c1c'],rock:'#3a3030',sparkle:0.7,mist:0.4,mistC:'#a04a30',skyR:'#ff7a38',hi:'#ffd080',
+fish:['#ff9a30','#ff5a28','#ffc050'],fglow:0.4,hero:{col:'#ffd070',glow:0.6,len:2.5,name:'Magma eel'},waterEmit:0.45,lamp:1.2,tree:2}};
+const PAL=['sky','lc','amb','ambG','water','bank','wood','rock','skyR','hi','mistC'];
+let B=null,bkey='pond';
+const LAKE=[6.4,5.4];
+function hFn(x,y){const r=Math.sqrt((x/LAKE[0])*(x/LAKE[0])+(y/LAKE[1])*(y/LAKE[1]))+0.12*(vn(x*0.25+5,y*0.25+9)-0.5)*2;
+return lerp(-3.3,1.1,smt(0.45,1.15,r))+(vn(x*0.9,y*0.9)-0.5)*(r>0.8?0.3:0.14)}
+const MASK=new Uint8Array(160*160);
+for(let j=0;j<160;j++)for(let i=0;i<160;i++)MASK[j*160+i]=hFn(i*0.2-16,j*0.2-16)<-0.02?1:0;
+const inLake=(x,y)=>{const i=((x+16)*5)|0,j=((y+16)*5)|0;return i>=0&&i<160&&j>=0&&j<160&&MASK[j*160+i]===1};
+
+let statics=[],fishInsts=[],hero=null,lights=[];
+const DECK=0.27,CP=[-2.0,0.0],HOOK=[2.3,0.8];
+
+function buildFish(spec){const m=new MB(5,{emi:spec.emi||0}),NS=12,NR=8;
+const g=u=>Math.max(Math.pow(Math.sin(Math.PI*Math.pow(u,0.75)),0.75),0.09*smt(0.7,1,u));
+const back=mul(spec.col,0.78),belly=mixc(spec.col,[1,1,1],0.5);
+for(let k=0;k<=NS;k++){const u=k/NS,x=0.5-u,gg=g(u);for(let j=0;j<NR;j++){const ph=2*Math.PI*j/NR,s=Math.sin(ph),co=Math.cos(ph);
+m.v([x,co*spec.gi*0.5*gg,s*(s>0?spec.hi:spec.hi*0.8)*0.5*gg],[0,0,0],mixc(belly,back,smt(-0.3,0.5,s)))}}
+for(let k=0;k<NS;k++)for(let j=0;j<NR;j++){const a=k*NR+j,b=k*NR+(j+1)%NR,c=(k+1)*NR+j,d=(k+1)*NR+(j+1)%NR;m.i.push(a,c,b,b,c,d)}
+const nn=new Float32Array(m.p.length);
+for(let t=0;t<m.i.length;t+=3){const a=m.i[t],b=m.i[t+1],c=m.i[t+2],P=i=>[m.p[i*3],m.p[i*3+1],m.p[i*3+2]],n=cross(sub(P(b),P(a)),sub(P(c),P(a)));
+for(const v of [a,b,c]){nn[v*3]+=n[0];nn[v*3+1]+=n[1];nn[v*3+2]+=n[2]}}
+for(let v=0;v<m.p.length/3;v++){const n=nrm([nn[v*3],nn[v*3+1],nn[v*3+2]]);m.n[v*3]=n[0];m.n[v*3+1]=n[1];m.n[v*3+2]=n[2]}
+const fc=mixc(spec.col,[1,1,1],0.25),tl=spec.tail,topz=x=>spec.hi*0.5*g(0.5-x);
+m.tri([-0.47,0,0],[-0.5-tl,0,tl],[-0.5-tl*0.65,0,0],fc);m.tri([-0.47,0,0],[-0.5-tl*0.65,0,0],[-0.5-tl,0,-tl],fc);
+m.tri([0.14,0,topz(0.14)],[-0.14,0,topz(-0.14)],[-0.1,0,topz(-0.1)+spec.hi*0.5],fc);
+for(const sg of [1,-1]){const w=spec.gi*0.5*g(0.3)*0.9;m.tri([0.2,sg*w,-0.03],[0.08,sg*w,-0.03],[0.04,sg*(w+spec.gi*0.45),-spec.hi*0.28],fc)}
+return m}
+function fishInst(spec){const base=buildFish(spec);return{spec,base,m:{mat:5,p:new Float32Array(base.p.length),n:new Float32Array(base.n.length),c:base.c,e:base.e,i:base.i}}}
+function poseFish(f,x,y,z,yaw,pitch,t,len,wig){const b=f.base,m=f.m,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+for(let v=0;v<b.p.length/3;v++){let lx=b.p[v*3],ly=b.p[v*3+1],lz=b.p[v*3+2];const tf=Math.max(0,0.5-lx);ly+=0.11*wig*tf*tf*Math.sin(t*7-tf*6);
+let px=lx*cp-lz*sp,pz=lx*sp+lz*cp;px*=len;ly*=len;pz*=len;
+m.p[v*3]=x+px*cy-ly*sy;m.p[v*3+1]=y+px*sy+ly*cy;m.p[v*3+2]=z+pz;
+let nx=b.n[v*3],ny=b.n[v*3+1],nz=b.n[v*3+2];const qx=nx*cp-nz*sp,qz=nx*sp+nz*cp;
+m.n[v*3]=qx*cy-ny*sy;m.n[v*3+1]=qx*sy+ny*cy;m.n[v*3+2]=qz}}
+
+function setBiome(k){bkey=k;const s=BIOMES[k];B=Object.assign({},s);for(const p of PAL)B[p]=hx(s[p]);B.land=s.land.map(hx);B.bed=s.bed.map(hx);B.fol=s.fol.map(hx);B.fish=s.fish.map(hx);B.hero=Object.assign({},s.hero,{col:hx(s.hero.col)});
+B.L=nrm(s.L);B.wsh=mul(B.water,B.wl);B.fglow=s.fglow;
+const r=rng(k.charCodeAt(0)*131+7);statics=[];
+const land=new MB(1),bed=new MB(2),G=0.6,R0=11;
+for(let gy=-R0;gy<R0;gy+=G)for(let gx=-R0;gx<R0;gx+=G){const p=(x,y)=>[x,y,hFn(x,y)],a=p(gx,gy),b=p(gx+G,gy),c=p(gx+G,gy+G),d=p(gx,gy+G);
+for(const tr of [[a,b,c],[a,c,d]]){const h=(tr[0][2]+tr[1][2]+tr[2][2])/3,cx=(tr[0][0]+tr[1][0]+tr[2][0])/3,cy=(tr[0][1]+tr[1][1]+tr[2][1])/3,nz=hash(cx*7,cy*5);
+let col,mb;
+if(h<-0.04){col=mixc(B.bed[0],B.bed[1],nz);mb=bed;if(h>-0.5)col=mixc(col,B.bank,0.5*(1-(-h)/0.5))}
+else if(h<0.22){col=mixc(B.bank,B.land[0],smt(0,0.22,h)*0.4+nz*0.15);mb=land}
+else{col=mixc(B.land[0],B.land[1],nz);mb=land}
+mb.tri(tr[0],tr[1],tr[2],col)}}
+statics.push(land,bed);
+const dk=new MB(3),pl=hx('#a07448');
+for(let i=0;i<10;i++){const c=mixc(B.wood,[0,0,0],0.1+0.08*hash(i,3));dk.box(-6.3+i*0.55,0,DECK-0.05,0.5,1.35,0.1,c)}
+for(let i=0;i<6;i++)for(const sy of [-0.7,0.7]){dk.beam([-6.0+i*0.9,sy*0.85,-1.7],[-6.0+i*0.9,sy*0.85,DECK-0.03],0.14,mixc(B.wood,[0,0,0],0.35))}
+dk.beam([-3.4,-0.95,DECK],[-3.4,-0.95,1.9],0.1,mixc(B.wood,[0,0,0],0.3));statics.push(dk);
+const lamp=new MB(9,{emi:1.7*B.lamp});lamp.box(-3.4,-0.95,2.0,0.22,0.22,0.26,hx('#ffd27a'));statics.push(lamp);
+const rk=new MB(6),fl=new MB(7),pl2=new MB(10);
+for(let i=0;i<46;i++){const x=(r()-0.5)*22,y=(r()-0.5)*22,h=hFn(x,y);if(h<0.5||(Math.abs(y)<1.4&&x<-1))continue;
+if(h>0.9&&i%3===0){const s=0.25+r()*0.5;rk.sphere([x,y,h+0.05],s,s*0.9,s*0.6,mixc(B.rock,[1,1,1],r()*0.15),0,6);continue}
+if(h<0.9)continue;const sc=0.8+r()*0.9;
+if(B.tree===2){fl.cone([x,y,h-0.1],0.45*sc,2.6*sc,mixc(B.fol[0],B.fol[1],r()),0.0,5)}
+else if(B.tree===1){fl.beam([x,y,h-0.1],[x+0.15,y,h+2.6*sc],0.16,mixc(B.wood,[0,0,0],0.4));fl.sphere([x+0.1,y,h+2.5*sc],0.7*sc,0.7*sc,0.3*sc,mixc(B.fol[0],B.fol[1],r()),0,5)}
+else{fl.beam([x,y,h-0.1],[x,y,h+0.6*sc],0.2,mixc(B.wood,[0,0,0],0.3));fl.cone([x,y,h+0.4*sc],0.9*sc,1.5*sc,mixc(B.fol[0],B.fol[1],r()),0,6);fl.cone([x,y,h+1.2*sc],0.65*sc,1.3*sc,mixc(B.fol[0],B.fol[1],r()),0,6)}}
+for(let i=0;i<150;i++){const x=(r()-0.5)*14,y=(r()-0.5)*12,h=hFn(x,y);if(Math.abs(y)<1&&x<-1.5)continue;
+if(h<-0.3&&h>-1.2&&i%4===0){const c=mixc(B.fol[1],[1,1,1],0.1);pl2.cone([x,y,0.02],0.34+r()*0.15,0.015,c,0,8);if(r()<0.3)pl2.sphere([x+0.05,y,0.08],0.07,0.07,0.07,hx('#f6a6c8'),0,4)}
+if(h>-0.12&&h<0.35&&i%2===0){const hh=0.8+r()*0.8;pl2.beam([x,y,h-0.05],[x+(r()-0.5)*0.25,y+(r()-0.5)*0.2,h+hh],0.06,mixc(B.fol[1],B.land[1],0.4))}}
+statics.push(rk,fl,pl2);
+fishInsts=[];const specs=[[0.55,0.2,0.26,0.22],[0.9,0.3,0.38,0.3],[1.3,0.36,0.46,0.36]];
+for(let i=0;i<7;i++){const sz=i<3?0:(i<6?1:2),sp=specs[sz],col=B.fish[i%B.fish.length];
+const f=fishInst({col,gi:sp[1],hi:sp[2],tail:sp[3],emi:B.fglow*0.55});f.len=sp[0]*1.3;f.cx=(r()-0.5)*3;f.cy=(r()-0.5)*2.4;f.ax=1.6+r()*2.4;f.ay=1.2+r()*1.9;f.w=(0.18+r()*0.3)*(r()<0.5?-1:1);f.ph=r()*6.28;f.z=-0.6-r()*1.8;fishInsts.push(f)}
+hero={f:fishInst({col:B.hero.col,gi:0.4,hi:0.5,tail:0.4,emi:B.hero.glow*0.6})};
+}
+
+const S={op:true,gl:true,an:true};
+const NC=COLS*ROWS,CHR=new Array(NC),FGc=new Float32Array(NC*3),BGc=new Float32Array(NC*3),ALP=new Float32Array(NC),PRO=new Uint8Array(NC);
+const RAMPS={1:'.,\'":;%&#@',2:' .:-=+',3:'-=+#',4:' .:oO0@',5:' .:oO0@',6:'.:o0O#',7:'^"&%8@',8:'|*',9:'@',10:'"^&%8@'};
+const EDGE={3:1,4:1,5:1,7:1,8:1};
+let T=0,state={bite:0,hx:0,hy:0,hz:0,tip:[0,0,0],bob:[0,0,0],lights:[]};
+const BAY=[[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]];
+function char_(t,bite){const m=new MB(4),K=1.18,cx=CP[0],cy=CP[1],cz=DECK,bob=Math.sin(t*1.6)*0.012,lean=bite*0.1;
+const pants=hx('#3a4a6c'),coat=hx('#d4622f'),skin=hx('#f0c49c'),hat=hx('#f0d48c'),boot=hx('#2a2420');
+const P=(a,b,c)=>[cx+a*K,cy+b*K,cz+c*K],bx=(a,b,c,sx,sy,sz,col)=>m.box(cx+a*K,cy+b*K,cz+c*K,sx*K,sy*K,sz*K,col);
+bx(0,0.12,0.42,0.18,0.16,0.8,pants);bx(0,-0.12,0.42,0.18,0.16,0.8,pants);bx(0.03,0.12,0.07,0.28,0.18,0.14,boot);bx(0.03,-0.12,0.07,0.28,0.18,0.14,boot);
+bx(lean*0.3,0,1.1+bob,0.34,0.52,0.64,coat);bx(lean*0.3,0,0.84+bob,0.36,0.54,0.06,hx('#4a3a2a'));
+m.sphere(P(0.04+lean*0.5,0,1.62+bob),0.2*K,0.2*K,0.22*K,skin,0,7);
+m.cone(P(0.04+lean*0.5,0,1.72+bob),0.46*K,0.1*K,hat,0,9);m.cone(P(0.04+lean*0.5,0,1.76+bob),0.24*K,0.22*K,mixc(hat,[0,0,0],0.15),0,8);
+m.beam(P(0,-0.3,1.32+bob),P(0.42,-0.2,1.12),0.13*K,coat);m.beam(P(0,0.3,1.32+bob),P(0.3,0.04,1.0),0.13*K,coat);
+const tip=P(2.1,0.2,1.65-bite*0.5+Math.sin(t*2)*0.03);
+m.beam(P(0,-0.12,0.85),tip,0.13,hx('#e8d8a8'));return{m,tip}}
+function renderWorld(t){
+setCam();Z.fill(1e9);MAT.fill(0);EMI.fill(0);
+const p=t%12,bite=smt(9.2,9.7,p)*(1-smt(11.4,11.9,p));state.bite=bite;
+for(const s of statics)drawMB(s);
+const lights=[{p:[-3.4,-0.95,2.0],c:mixc(hx('#ffc070'),[1,1,1],0.1),I:B.lamp*0.9,R:6}];
+for(const f of fishInsts){const a=f.w*t+f.ph,x=f.cx+f.ax*Math.cos(a),y=f.cy+f.ay*Math.sin(a),dx=-f.ax*Math.sin(a)*f.w,dy=f.ay*Math.cos(a)*f.w,yaw=Math.atan2(dy,dx);
+const z=f.z+Math.sin(t*0.6+f.ph)*0.15;poseFish(f,x,y,z,yaw,Math.sin(t*0.5+f.ph)*0.08,t*(0.8+f.len*0.2)+f.ph,f.len,1);drawMB(f.m);
+if(B.fglow>0.5)lights.push({p:[x,y,z],c:f.spec.col,I:0.9*B.fglow,R:2.8})}
+const a=t*0.5,ox=HOOK[0]+1.7*Math.cos(a),oy=HOOK[1]+1.3*Math.sin(a),hz0=-1.3;
+const hxp=lerp(ox,HOOK[0]+0.35+Math.sin(t*13)*0.12*bite,bite),hyp=lerp(oy,HOOK[1]+Math.cos(t*11)*0.1*bite,bite),hzp=lerp(hz0,-1.9,bite);
+const hyaw=bite>0.5?Math.sin(t*9)*0.6:a+Math.PI/2;
+poseFish(hero.f,hxp,hyp,hzp,hyaw,Math.sin(t*3)*0.1*bite,t*(1+bite*3),B.hero.len,1+bite);drawMB(hero.f.m);
+lights.push({p:[hxp,hyp,hzp],c:B.hero.col,I:B.hero.glow*1.2,R:4.2});
+if(B.hero.lure){const lx=hxp+Math.cos(hyaw)*B.hero.len*0.65,ly=hyp+Math.sin(hyaw)*B.hero.len*0.65,lm=new MB(9,{emi:2.2});lm.sphere([lx,ly,hzp+0.45],0.09,0.09,0.09,hx('#fff2a0'),2.2,5);drawMB(lm);lights.push({p:[lx,ly,hzp+0.45],c:hx('#ffe080'),I:1.8,R:5})}
+const ch=char_(t,bite);drawMB(ch.m);
+const bz=0.06-0.1*bite*Math.abs(Math.sin(t*17))+Math.sin(t*2.1)*0.012,bx=HOOK[0]+0.1,by=HOOK[1];
+const bm=new MB(8);bm.sphere([bx,by,bz+0.06],0.17,0.17,0.17,hx('#f2483c'),0,6);bm.sphere([bx,by,bz+0.2],0.09,0.09,0.09,hx('#ffffff'),0,5);drawMB(bm);
+const tip=ch.tip;let pv=tip;
+for(let s=1;s<=14;s++){const u=s/14,q=[lerp(tip[0],bx,u),lerp(tip[1],by,u),lerp(tip[2],bz+0.2,u)-0.55*Math.sin(Math.PI*u)*(1-bite*0.8)];line3d(pv,q,[1,1,0.95],0.6,8);pv=q}
+line3d([bx,by,bz],[hxp+Math.cos(hyaw)*B.hero.len*0.5,hyp,hzp+0.05],[0.9,0.92,0.92],0.1,8);
+state.hx=hxp;state.hy=hyp;state.hz=hzp;state.lights=lights;state.bobx=bx;state.boby=by}
+function shade(t){
+const L=B.L,lc=mul(B.lc,B.lk),tcx=-fx,tcy=-fy,tcz=-fz,lights=state.lights,amb=B.amb,ag=B.ambG,mist=B.mist,sk=B.sky,wsh=B.wsh;
+const H=[L[0]+tcx,L[1]+tcy,L[2]+tcz];
+for(let i=0;i<NP;i++){const k=i*3;
+if(Z[i]>=1e8){LIT[k]=sk[0];LIT[k+1]=sk[1];LIT[k+2]=sk[2];VIS[i]=1;UW[i]=0;GL[i]=0;continue}
+let nx=NRM[k],ny=NRM[k+1],nz=NRM[k+2];const nl=Math.hypot(nx,ny,nz)||1;nx/=nl;ny/=nl;nz/=nl;
+if(nx*tcx+ny*tcy+nz*tcz<0){nx=-nx;ny=-ny;nz=-nz}
+const wx=WP[k],wy=WP[k+1],wz=WP[k+2],ndl=Math.max(0,nx*L[0]+ny*L[1]+nz*L[2]),hh=nz*0.5+0.5;
+let r=amb[0]*hh+ag[0]*(1-hh)+lc[0]*ndl,g=amb[1]*hh+ag[1]*(1-hh)+lc[1]*ndl,b=amb[2]*hh+ag[2]*(1-hh)+lc[2]*ndl;
+r*=ALB[k];g*=ALB[k+1];b*=ALB[k+2];
+for(let q=0;q<lights.length;q++){const li=lights[q],dx=wx-li.p[0],dy=wy-li.p[1],dz=wz-li.p[2],d2=dx*dx+dy*dy+dz*dz;if(d2>=li.R*li.R)continue;
+const d=Math.sqrt(d2),at=(1-d/li.R)*(1-d/li.R)*li.I*(0.45+0.55*Math.max(0,-(nx*dx+ny*dy+nz*dz)/(d+0.01)));
+r+=ALB[k]*li.c[0]*at;g+=ALB[k+1]*li.c[1]*at;b+=ALB[k+2]*li.c[2]*at}
+const e=EMI[i];if(e>0){r+=ALB[k]*e;g+=ALB[k+1]*e;b+=ALB[k+2]*e}
+let vis=1,uw=0,gl=0;
+if(wz<-0.01){const s=-wz/sinP,xw=wx+s*tcx,yw=wy+s*tcy;
+if(inLake(xw,yw)){const tA=(1-Math.exp(-B.kA*s))*(MAT[i]===5?0.45:1);vis=Math.exp(-B.kV*s);uw=1;
+if(MAT[i]===2){const c1=Math.sin(xw*2.3+t*0.9+Math.sin(yw*1.7+t*0.7)*1.6)*Math.sin(yw*2.5-t*0.8+Math.sin(xw*1.3)*1.3),cs=Math.pow(Math.max(0,c1),3)*0.9*Math.exp(-0.45*s);r+=ALB[k]*lc[0]*cs*2;g+=ALB[k+1]*lc[1]*cs*2;b+=ALB[k+2]*lc[2]*cs*2}
+r=r*(1-tA)+wsh[0]*tA;g=g*(1-tA)+wsh[1]*tA;b=b*(1-tA)+wsh[2]*tA;
+if(B.waterEmit){const we=tA*B.waterEmit;EMI[i]=Math.max(EMI[i],we*0.7)}
+const wv=0.8+0.4*(0.5+0.25*Math.sin(xw*1.7+t*1.3+yw*0.9)+0.25*Math.sin(xw*0.7-t*0.8+yw*1.9));r*=wv;g*=wv;b*=wv;if(B.waterEmit){const vv=Math.abs(Math.sin(xw*0.9+Math.sin(yw*0.8+t*0.25)*2.2)*Math.sin(yw*1.1+Math.sin(xw*0.6-t*0.2)*1.8)),vm=0.3+1.2*Math.pow(vv,0.6);r*=vm;g*=vm;b*=vm}const fr=0.1+0.1*vn(xw*0.4+t*0.15,yw*0.4),sr=B.skyR;r=lerp(r,sr[0],fr);g=lerp(g,sr[1],fr);b=lerp(b,sr[2],fr);
+const sp=Math.pow(Math.max(0,Math.sin(xw*2.7+Math.sin(yw*1.3+t*0.5)*1.5+t*1.1)*Math.sin(yw*3.1+Math.sin(xw*1.1-t*0.4)*1.3-t*0.9)),10)*B.sparkle;
+let ring=0;const dxb=xw-state.bobx,dyb=yw-state.boby,db=Math.sqrt(dxb*dxb+dyb*dyb);
+if(db<1.9){const ph=(t*0.55)%1;for(let q=0;q<3;q++){const rr=((ph+q/3)%1)*1.8;ring+=Math.exp(-((db-rr)*(db-rr))/0.012)*(1-rr/1.8)}}
+if(state.bite>0.5){const dxh=xw-state.hx,dyh=yw-state.hy,dh=Math.sqrt(dxh*dxh+dyh*dyh),rr=((t*2.2)%1)*1.1;ring+=Math.exp(-((dh-rr)*(dh-rr))/0.01)*(1-rr/1.1)*0.9}
+const gs=Math.min(1,sp*0.9+ring*0.8);if(gs>0.3){r+=B.hi[0]*gs;g+=B.hi[1]*gs;b+=B.hi[2]*gs;gl=gs;vis=1}}}
+else if(wz<0.05&&wz>-0.3&&MAT[i]<=2&&MAT[i]>0){const fo=smt(-0.3,0,wz)*(1-smt(0,0.05,wz))*(0.5+0.5*Math.sin(8*(wx+wy)+t*1.4)+0.0);if(fo>0.35){r=lerp(r,1,fo*0.6);g=lerp(g,1,fo*0.6);b=lerp(b,1,fo*0.6);gl=fo*0.5}}
+if(mist){const m=mist*(0.5+0.5*Math.sin(wx*0.5+t*0.3)*Math.sin(wy*0.45-t*0.2))*Math.exp(-Math.max(0,wz)*1.1);r=lerp(r,B.mistC[0],m);g=lerp(g,B.mistC[1],m);b=lerp(b,B.mistC[2],m)}
+LIT[k]=1-Math.exp(-r*1.6);LIT[k+1]=1-Math.exp(-g*1.6);LIT[k+2]=1-Math.exp(-b*1.6);VIS[i]=vis;UW[i]=uw;GL[i]=gl}}
+
+const mc=new Int16Array(16),mx=new Float32Array(16),my=new Float32Array(16),mr=new Float32Array(16),mg=new Float32Array(16),mb=new Float32Array(16),mv=new Float32Array(16);
+const GE=new Float32Array(NC*3),GT=new Float32Array(NC*3);
+function glyphize(){const n=BX*BY;GE.fill(0);
+for(let cy=0;cy<ROWS;cy++)for(let cx=0;cx<COLS;cx++){const ci=cy*COLS+cx;
+mc.fill(0);mx.fill(0);my.fill(0);mr.fill(0);mg.fill(0);mb.fill(0);mv.fill(0);
+let sr=0,sg=0,sb=0,su=0,sgl=0,se=0;
+for(let yy=0;yy<BY;yy++)for(let xx=0;xx<BX;xx++){const i=(cy*BY+yy)*PW+cx*BX+xx,k=i*3,m=MAT[i];
+const r=LIT[k],g=LIT[k+1],b=LIT[k+2];mc[m]++;mx[m]+=xx;my[m]+=yy;mr[m]+=r;mg[m]+=g;mb[m]+=b;mv[m]+=VIS[i];
+sr+=r;sg+=g;sb+=b;su+=UW[i];sgl+=GL[i];const e=EMI[i];if(e>0.05){se+=e;GE[ci*3]+=r*e;GE[ci*3+1]+=g*e;GE[ci*3+2]+=b*e}}
+sr/=n;sg/=n;sb/=n;su/=n;sgl/=n;
+let dm=0,em=0;for(let m=1;m<16;m++){if(mc[m]>mc[dm])dm=m;if(EDGE[m]&&mc[m]>mc[em])em=m}
+const dith=(BAY[cy&3][cx&3]+0.5)/16-0.5;
+let ch,fr=sr,fg=sg,fb=sb,vis=mv[dm]/Math.max(1,mc[dm]),ramp,edge=false;
+const fracE=em?mc[em]/n:0;
+if(em&&fracE>0.1&&fracE<0.9){edge=true;const ox=mx[em]/mc[em]-(BX-1)/2,oy=my[em]/mc[em]-(BY-1)/2,ax=Math.abs(ox),ay=Math.abs(oy);
+ch=ax>ay*1.6?'|':ay>ax*1.6?'-':(ox*oy>0?'/':'\\');if(em===8&&fracE<0.2)ch=ax>ay*1.2?'|':ay>ax*1.2?'-':(ox*oy>0?'/':'\\');
+fr=mr[em]/mc[em];fg=mg[em]/mc[em];fb=mb[em]/mc[em];vis=mv[em]/mc[em]}
+else{ramp=RAMPS[dm]||' .:-=+';if(su>0.55&&(dm===1||dm===2||dm===6))ramp=B.wr;
+let lu=E((0.2126*sr+0.7152*sg+0.0722*sb-0.1)/0.62,0,1);if(su>0.55&&(dm===1||dm===2||dm===6))lu*=0.35+0.65*vis;ch=ramp[Math.round(E(lu+dith*0.07,0,1)*(ramp.length-1))];
+if(dm===0)ch=' '}
+const lum=E(0.2126*fr+0.7152*fg+0.0722*fb,0,1);
+if(sgl>0.12&&!edge){ch=sgl>0.5?'*':'+';vis=1}
+let al=(0.3+0.7*Math.pow(lum,0.6))*lerp(0.3,1,vis);if(edge)al=Math.max(al,0.55*lerp(0.5,1,vis));if(sgl>0.12)al=1;
+CHR[ci]=ch;const j=ci*3;
+FGc[j]=E(fr*1.18,0,1)*255;FGc[j+1]=E(fg*1.18,0,1)*255;FGc[j+2]=E(fb*1.18,0,1)*255;
+BGc[j]=sr*255*0.34;BGc[j+1]=sg*255*0.34;BGc[j+2]=sb*255*0.34;ALP[ci]=E(al,0,1);PRO[ci]=0}
+if(S.gl){for(let pass=0;pass<2;pass++){GT.set(GE);for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)for(let c=0;c<3;c++){let s=0,w=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=COLS||Y>=ROWS)continue;s+=GT[(Y*COLS+X)*3+c];w++}GE[(y*COLS+x)*3+c]=s/w*1.35}}
+for(let ci=0;ci<NC;ci++){const j=ci*3,gm=Math.max(GE[j],GE[j+1],GE[j+2])/n;if(gm<0.01)continue;const k=Math.min(1,gm*1.4);
+BGc[j]+=GE[j]/n*255*0.7;BGc[j+1]+=GE[j+1]/n*255*0.7;BGc[j+2]+=GE[j+2]/n*255*0.7;
+FGc[j]=lerp(FGc[j],255,k*0.25);FGc[j+1]=lerp(FGc[j+1],255,k*0.25);FGc[j+2]=lerp(FGc[j+2],255,k*0.25);ALP[ci]=Math.min(1,ALP[ci]+k*0.5);if(CHR[ci]===' '&&k>0.2)CHR[ci]='.'}}}
+function renderFrame(t){renderWorld(t);shade(t);glyphize()}
+
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const FONT='11px ui-monospace,"SF Mono",Menlo,Consolas,monospace';ctx.font=FONT;
+const CW=ctx.measureText('M').width,CHH=13,W=Math.ceil(COLS*CW),H=ROWS*CHH,dpr=Math.min(2,window.devicePixelRatio||1);
+cv.width=W*dpr;cv.height=H*dpr;
+const oc=document.createElement('canvas');oc.width=PW;oc.height=PH;const octx=oc.getContext('2d'),img=octx.createImageData(PW,PH);
+let view='ascii',dirty=true,last=0;
+function hud(x,y,s,col,bg){for(let k=0;k<s.length;k++){const X=x+k;if(X<0||X>=COLS)continue;const i=y*COLS+X;PRO[i]=1;
+if(bg){BGc[i*3]=bg[0];BGc[i*3+1]=bg[1];BGc[i*3+2]=bg[2]}
+if(s[k]!==' '){CHR[i]=s[k];FGc[i*3]=col[0];FGc[i*3+1]=col[1];FGc[i*3+2]=col[2];ALP[i]=1}}}
+function drawHud(t){const pb=[8,10,14],tx=[226,230,226],dm=[130,144,158],bite=state.bite;
+hud(1,0,' '+B.label+' ',tx,pb);
+for(let x=0;x<COLS;x++)hud(x,ROWS-1,' ',tx,[6,8,12]);
+const tv=bite>0.5?0.62+0.3*Math.sin(t*9):0.14+0.05*Math.sin(t*1.3),nf=Math.round(tv*12);
+hud(1,ROWS-1,'TENSION [',dm);
+for(let k=0;k<12;k++){const c=mixc([120,220,140],[255,90,70],tv);hud(10+k,ROWS-1,k<nf?'|':'-',k<nf?c:[70,80,92])}
+hud(22,ROWS-1,']',dm);
+const nm=bkey==='pond'?'Golden carp':bkey==='swamp'?'Ghost gar':bkey==='moon'?'Lantern angler':'Magma eel';
+const msg=bite>0.5?'! '+nm+' on the line - hold SPACE to reel !':'Waiting for a bite'+'...'.slice(0,1+Math.floor(t*2)%3);
+hud(Math.round((COLS-msg.length)/2),ROWS-1,msg,bite>0.5?[255,130,100]:tx)}
+function drawAscii(){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font=FONT;ctx.textBaseline='middle';ctx.textAlign='left';
+const flat=!S.op;
+for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const i=y*COLS+x,j=i*3,fl=flat&&!PRO[i];
+ctx.fillStyle=fl?'rgb(8,10,13)':'rgb('+E(BGc[j]|0,0,255)+','+E(BGc[j+1]|0,0,255)+','+E(BGc[j+2]|0,0,255)+')';ctx.fillRect(x*CW,y*CHH,CW+0.6,CHH)}
+for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const i=y*COLS+x,c=CHR[i];if(c===' ')continue;const j=i*3,fl=flat&&!PRO[i];
+const a=fl?1:ALP[i];if(a<0.03)continue;
+ctx.fillStyle=fl?'rgb(200,212,200)':'rgba('+E(FGc[j]|0,0,255)+','+E(FGc[j+1]|0,0,255)+','+E(FGc[j+2]|0,0,255)+','+a.toFixed(2)+')';
+ctx.fillText(c,x*CW,y*CHH+CHH/2+0.5)}}
+function drawPixels(){const d=img.data;let zmin=1e9,zmax=-1e9;
+if(view==='depth')for(let i=0;i<NP;i++){const z=Z[i];if(z<1e8){if(z<zmin)zmin=z;if(z>zmax)zmax=z}}
+for(let i=0;i<NP;i++){const k=i*3,o=i*4;let r,g,b;
+if(view==='lit'){r=LIT[k];g=LIT[k+1];b=LIT[k+2]}
+else if(view==='normal'){if(Z[i]>=1e8){r=g=b=0.05}else{let nx=NRM[k],ny=NRM[k+1],nz=NRM[k+2];const l=Math.hypot(nx,ny,nz)||1;nx/=l;ny/=l;nz/=l;if(nx*-fx+ny*-fy+nz*-fz<0){nx=-nx;ny=-ny;nz=-nz}r=nx*0.5+0.5;g=ny*0.5+0.5;b=nz*0.5+0.5}}
+else{if(Z[i]>=1e8)r=g=b=0.04;else{const v=1-(Z[i]-zmin)/Math.max(1e-3,zmax-zmin);r=g=b=Math.pow(v,1.3)}}
+d[o]=E(r*255,0,255);d[o+1]=E(g*255,0,255);d[o+2]=E(b*255,0,255);d[o+3]=255}
+octx.putImageData(img,0,0);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(oc,0,0,W,H)}
+function loop(ms){const dt=Math.min(0.05,(ms-last)/1000||0);last=ms;
+if(S.an||dirty){if(S.an)T+=dt;renderFrame(T);if(view==='ascii'){if(S.hud)drawHud(T);drawAscii()}else drawPixels();dirty=false}
+requestAnimationFrame(loop)}
+S.hud=true;
+const $=id=>document.getElementById(id);
+function mark(sel,attr,val){document.querySelectorAll(sel).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[attr]===val)))}
+document.querySelectorAll('[data-b]').forEach(b=>b.addEventListener('click',()=>{setBiome(b.dataset.b);mark('[data-b]','b',b.dataset.b);dirty=true}));
+document.querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.v;mark('[data-v]','v',view);dirty=true}));
+$('tOp').addEventListener('change',e=>{S.op=e.target.checked;dirty=true});
+$('tGl').addEventListener('change',e=>{S.gl=e.target.checked;dirty=true});
+$('tAn').addEventListener('change',e=>{S.an=e.target.checked;dirty=true});
+$('sP').addEventListener('input',e=>{cam.pitch=+e.target.value;$('vP').textContent=e.target.value+'°';dirty=true});
+$('sY').addEventListener('input',e=>{cam.yaw=+e.target.value;$('vY').textContent=e.target.value+'°';dirty=true});
+setBiome('pond');mark('[data-b]','b','pond');mark('[data-v]','v','ascii');requestAnimationFrame(loop);
+
+
+</script></body></html>
