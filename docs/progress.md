@@ -239,6 +239,51 @@ stands on the dock.
 
 **745 tests pass.**
 
+Updated the next day: **M13f1, the water pass**, and the pond has water.
+
+- **The water is a post pass, and the region is a mask.** `WaterBody` was
+  already in the scene format; now the extract carries it
+  (`ExtractedWaterBody`, `RenderWorld::water`), and the **mask** is what
+  the pass samples: `build_scene` walks the tiles of the layer the body
+  sits on and marks the ones whose tileset material is the one the body
+  names (`tile_material`), one texel a tile, uploaded as an `R8Unorm`
+  texture and re-uploaded only when it changed. The mask is on the ground,
+  not on the screen, which is what lets a fish over the lake be underwater
+  without being the lake — and because it is resolved from the tiles every
+  frame, painting the lake in the editor moves the water.
+- **The pass** (`gf_render::water`, `water.wgsl`): after the lighting, it
+  unprojects every pixel from the G-buffer's depth (the inverse of
+  `lighting.wgsl`), and a pixel is underwater when the place of the surface
+  it shows is inside the mask and below the level. The ray runs along
+  `(k_height, −k_depth)`, so the path is the drop over the depth part of
+  that direction; the colour is absorbed toward the water's own by
+  `1 − e^(−kA·path)` times a per-material exemption (the fish, 45 %), and
+  the visibility `e^(−kV·path)` goes to the **`water.visibility`** target
+  (`Rg8Unorm`, cleared to full where there is no water) for the glyphize
+  of M13g. The CPU side of both formulas (`water_path`, `water_terms`) is
+  public and unit-tested, and a device test holds the shader to it.
+- **The look is a file.** `gf_world::settings::WaterSettings`
+  (`*.water.ron`), a resource of the world the way the graphics settings
+  are: the mockup's water keys, with a default that is the pond. The pond
+  scene's water body is now `level: 128` — half a unit above the bed —
+  which is what gives the lake its depth; the bank stays at the level.
+- Two things the tests caught, both worth writing down. The mask is
+  sampled at the **place of the surface**, not at the ray's crossing of
+  the water surface: the mockup tests the crossing point, which is the
+  same thing over a lake of many units and is not over a lake of one-unit
+  tiles (a half-tile band at the far shore went unshaded). And the camera
+  of the uniform was in **sub-units** rather than units, which moved every
+  pixel of the pond a whole tile to the right and shaded nothing; the
+  device test could not see it because its camera stands at the origin,
+  so the uniform test now pins the camera and its height.
+
+Tests: the mask and its grid, the extract, the uniform layout, the two
+CPU formulas, the shader's validation and its agreement with the CPU, and
+on a device the visibility and the absorption of a pixel over the water
+against the formula, the raised tile above the surface left untouched, and
+the pond with and without its body of water a different picture (over five
+thousand pixels of the lake). **775 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the

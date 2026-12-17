@@ -47,7 +47,7 @@
         (
             name: Some("pond"),
             transform: Some((position: (x: 0, y: 0), height: 0)),
-            water_body: Some((level: 0, size: (x: 3328, y: 2048), tile_material: Some(2))),
+            water_body: Some((level: 128, size: (x: 3328, y: 2048), tile_material: Some(2))),
         ),
         (
             name: Some("ground"),

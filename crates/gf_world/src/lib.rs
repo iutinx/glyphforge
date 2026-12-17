@@ -56,7 +56,8 @@ pub use scene::{
 pub use schedule::WorldSchedule;
 pub use settings::{
     DitherMode, FullscreenMode, GRAPHICS_SETTINGS_FILE_VERSION, GraphicsSettings,
-    GraphicsSettingsLoader, VsyncMode,
+    GraphicsSettingsLoader, VsyncMode, WATER_SETTINGS_FILE_VERSION, WaterExemption, WaterSettings,
+    WaterSettingsLoader,
 };
 pub use snapshot::WorldSnapshot;
 

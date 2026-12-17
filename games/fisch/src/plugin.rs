@@ -33,7 +33,7 @@ use gf_ui::{StringTable, StringTableLoader, Theme, ThemeLoader, UiEvent, UiState
 use gf_world::GraphicsSettings;
 use gf_world::components::TickInput;
 use gf_world::ecs::{Query, Res, ResMut, Stored};
-use gf_world::settings::GraphicsSettingsLoader;
+use gf_world::settings::{GraphicsSettingsLoader, WaterSettings, WaterSettingsLoader};
 use gf_world::{
     Camera25, Name, Projection25, SceneFile, SceneLoader, Sprite, Transform25, spawn_scene,
 };
@@ -300,6 +300,15 @@ impl FischRuntime {
         if let Some(strings) = app.assets().get(&strings_handle).cloned() {
             self.ui_state.strings = strings.clone();
             self.strings = strings;
+        }
+
+        // The look of the water of the biome: a file, the way the graphics
+        // settings are, so a biome is data and not code (ADR 0009).
+        let water_handle = app
+            .assets_mut()
+            .load::<WaterSettings>(Path::new("water/pond.water.ron"));
+        if let Some(water) = app.assets().get(&water_handle).cloned() {
+            app.world_mut().insert_resource(water);
         }
     }
 
@@ -575,4 +584,5 @@ pub fn register_loaders(server: &mut AssetServer) {
     server.add_loader(Box::new(PromptTableLoader));
     server.add_loader(Box::new(SceneLoader));
     server.add_loader(Box::new(GraphicsSettingsLoader));
+    server.add_loader(Box::new(WaterSettingsLoader));
 }

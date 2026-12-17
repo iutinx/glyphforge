@@ -52,6 +52,7 @@ pub mod tileset;
 pub mod uniforms;
 pub mod upload;
 pub mod viewer;
+pub mod water;
 
 #[cfg(test)]
 mod device_tests;
@@ -98,3 +99,7 @@ pub use tileset::{SurfaceNormal, TileDef, TilesetAsset, TilesetFile, TilesetLoad
 pub use uniforms::LayerUniforms;
 pub use upload::{AtlasTexture, GlyphDescBuffer};
 pub use viewer::{ViewMode, ViewPass, ViewUniforms};
+pub use water::{
+    NO_EXEMPT_MATERIAL, VisibilityTarget, WATER_SHADER_NAME, WATER_UNIFORM_SIZE,
+    WATER_VISIBILITY_FORMAT, WaterMask, WaterPass, WaterUniforms, water_path, water_terms,
+};

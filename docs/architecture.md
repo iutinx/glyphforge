@@ -724,7 +724,7 @@ app.add_render_pass(RenderPhase::CellFx, WaveDistortPass::new())
 | `gbuffer.emissive` | `Rgba16Float` or `Rg11b10Ufloat` | glow source |
 | `gbuffer.shadow` | `R8Unorm` | how much of the light reaches a pixel: what the baked shadow map of a painted layer says, and one for a surface that says nothing (7.4) |
 | `gbuffer.depth` (hardware) | `Depth32Float` | the depth the meshes test against: the G-buffer's `R32Float` sort key remapped into it by the depth-seed pass, and the number a model writes to its clip z (ADR 0009, D6) |
-| `water.visibility` | `Rg8Unorm` | per-pixel visibility and glint, written by the water post pass (ADR 0009), read by glyphize; cleared to full in scenes with no water |
+| `water.visibility` | `Rg8Unorm` | per-pixel visibility and glint, written by the water post pass (ADR 0009) over the whole picture, read by glyphize (M13g); a scene with no body of water has no target at all, which the glyphize reads as fully visible |
 | `gbuffer.entity` | `R32Uint` | picking (feature `pick`) |
 | `lit` | `Rgba16Float` | HDR lit color |
 | `cells.world` | storage buffer of `GpuCell` | glyphize output |
@@ -793,6 +793,57 @@ nearer than everything, and clamps to the near end on both sides.
 A model of a mesh that is not loaded is not drawn, with one warning for
 it, not one every frame; a mesh that does not validate is the placeholder
 cube of the loader. Both are the fail-soft rule (1.4, 1.5).
+
+#### 8.4.2 The water, and how it knows where it is (ADR 0009, M13f)
+
+The water is not a surface that is drawn and blended: the G-buffer is
+opaque, so a body of water is a **post pass** over it (ADR 0009, D5). The
+`WaterBody` component carries the level of the surface and the region; the
+pass shades what is below it. A lake bed is authored *below* the level
+(`level: 128` is half a unit above the ground of `games/fisch`), and the
+bank is at the level, so the water is a property of the ground and not a
+second surface drawn over it.
+
+The one thing the G-buffer does not say is **which pixels are over the
+water**: the pixels of a fish above the lake are a fish, not a lake. The
+answer is a **mask** — one texel per tile of the layer the body sits on,
+built each frame by `build_scene` from the tiles whose tileset material is
+the one the body names (`WaterBody::tile_material`), and uploaded as an
+`R8Unorm` texture. A body that names no material is water over the whole
+of the layer it sits on. The mask follows the tiles, which is what lets
+the editor paint a lake and see the water follow.
+
+The pass (`gf_render::water`, `water.wgsl`) runs after the lighting and
+rebuilds the world position of every pixel from the depth, the inverse of
+the projection (`unproject_at`, the formula `lighting.wgsl` has). A pixel
+is underwater when the place of the surface it shows is inside the mask
+and below the level; the ray runs along `(k_height, -k_depth)`, so the
+**path** through the water is the drop divided by the depth part of that
+direction:
+
+```
+path  = (level - z) * length(k_depth, k_height) / k_depth
+tA    = (1 - e^(-kA * path)) * exemption      // the absorption
+vis   = e^(-kV * path)                        // the visibility
+```
+
+`tA` mixes the lit colour toward the water's own and `vis` goes to the
+`water.visibility` target (`Rg8Unorm`) for the glyphize to fade the glyphs
+with the depth (M13g); a scene with no body of water makes no target at
+all, and the glyphize reads that as fully visible. The
+settings are a resource of the world (`gf_world::settings::WaterSettings`,
+a `*.water.ron` file), the way the graphics settings are: `kA`, `kV`, the
+water colour, and the per-material **exemption** — the fish of the fisch
+plan takes 45 % of the absorption, so a model stays readable at depth.
+
+The mask is sampled at the place of the surface the pixel shows, not at
+where the ray crosses the surface of the water: the mockup tests the
+crossing point, which is the same thing over a lake of many units and is
+not over a lake of one-unit tiles.
+
+The CPU side of the two formulas (`water_path`, `water_terms`) is public
+and unit-tested, and the device test holds the shader to it — the same
+arrangement as `lighting.rs` and its `shade`.
 
 ### 8.5 Material shaders (animated materials in the scene pass)
 
@@ -1628,9 +1679,12 @@ Estimates assume a single developer working part-time with Claude Code assistanc
 > biomes — built for `games/fisch`, the second game, and written to be
 > reusable. **The meshes are in** (M13a, M13c, M13d and M13e, 2026-12-16):
 > the pitch-52 preset, the scene format v3, the mesh data and the store, the
-> depth seed and the mesh pass (§8.4.1). **The water is next** (M13f): the
-> `WaterBody` data is in the scene format, and the pass that shades it is
-> the next slice.
+> depth seed and the mesh pass (§8.4.1). **The water pass is in** (M13f1,
+> 2026-12-17): the `WaterBody` data is extracted, the region is a mask of
+> the tiles of the water material, and the pass shades what is below the
+> level into the `water.visibility` target (§8.4.2). **The look of the
+> water and the biome light are next** (M13f2): the caustics, the foam, the
+> glints, the ripples, the directional key light and the two-tone ambient.
 
 ### Dependency graph of milestones
 

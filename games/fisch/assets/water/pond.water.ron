@@ -1,0 +1,9 @@
+(
+    version: 1,
+    absorption_k: 0.5,
+    visibility_k: 0.32,
+    water_colour: (r: 47, g: 163, b: 179, a: 255),
+    exemption: Some((material: 5, factor: 0.45)),
+    glint_colour: (r: 255, g: 240, b: 200, a: 255),
+    sky_reflection: (r: 255, g: 227, b: 189, a: 255),
+)

@@ -102,4 +102,5 @@ not an error.
 - [Glyph set files (`*.glyphset.ron`)](glyph_set.md)
 - [Glyph material files (`*.glyphmat.ron`)](glyph_material.md)
 - [Texture set files (`*.texture.ron`)](texture_set.md)
+- [Water settings files (`*.water.ron`)](water_settings.md)
 - [Project files (`project.ron`)](project.md)

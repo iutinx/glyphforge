@@ -15,7 +15,7 @@ use gf_gpu::GpuContext;
 use gf_world::GraphicsSettings;
 
 use crate::error::RenderError;
-use crate::extract::RenderWorld;
+use crate::extract::{ExtractedCamera, RenderWorld};
 use crate::gbuffer::{DepthBuffer, GBuffer, GBufferTarget};
 use crate::glow::{GlowPass, GlowRecordCtx, WORLD_HDR_FORMAT, WorldColorTarget};
 use crate::glyphize::{GlyphizePass, GlyphizeRecordCtx, GlyphizeUniforms, WorldCellBuffers};
@@ -27,6 +27,7 @@ use crate::offscreen::Offscreen;
 use crate::particles::{FreeGlyphPass, ParticleSystem};
 use crate::post_final::{PostFinalParams, PostFinalPass, PostFinalRecordCtx};
 use crate::present::{Layer, PresentPass};
+use crate::scene::SceneFrame;
 use crate::scene::{ScenePass, build_scene};
 use crate::shake::ScreenShake;
 use crate::sheet::{SheetTexture, Sheets};
@@ -35,6 +36,24 @@ use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
 use crate::upload::{AtlasTexture, GlyphDescBuffer};
 use crate::viewer::{ViewMode, ViewPass};
+use crate::water::{VisibilityTarget, WaterMask, WaterPass};
+
+/// The targets the water leaves: the shaded colour, which the glyphize
+/// reads in place of the lit one, and the visibility of every pixel.
+struct WaterTargets {
+    lit: LitTarget,
+    visibility: VisibilityTarget,
+}
+
+/// The views of the water of a frame, for the passes that follow.
+///
+/// The views are cloned out of the pipeline's targets, so the borrow of
+/// the pipeline ends with the water and the glyphize can go on. The
+/// visibility view comes with the glyphize that reads it (M13g).
+#[derive(Clone)]
+struct WaterViews {
+    lit: wgpu::TextureView,
+}
 
 const DEPTH_VIEW_SCALE: f32 = 1.0 / 16.0;
 const LIT_EXPOSURE: f32 = 1.0;
@@ -81,6 +100,7 @@ pub struct WorldPipeline {
     present: PresentPass,
     scene: ScenePass,
     mesh: MeshPass,
+    water_pass: WaterPass,
     mesh_buffers: MeshBuffers,
     lighting: LightingPass,
     view: ViewPass,
@@ -101,6 +121,11 @@ pub struct WorldPipeline {
     gbuffer: Option<GBuffer>,
     depth: Option<DepthBuffer>,
     lit: Option<LitTarget>,
+    /// The lit colour the water leaves, and the visibility the glyphize
+    /// fades with: only when the frame shades a body of water.
+    water: Option<WaterTargets>,
+    water_mask: Option<WaterMask>,
+    water_warned: bool,
     world_color: Option<WorldColorTarget>,
     sheets: SheetTexture,
     texture_sets: TextureSetTexture,
@@ -126,6 +151,7 @@ impl WorldPipeline {
         let present = PresentPass::new(gpu)?;
         let scene = ScenePass::new(gpu)?;
         let mesh = MeshPass::new(gpu)?;
+        let water_pass = WaterPass::new(gpu)?;
         let mesh_buffers = MeshBuffers::new(gpu.device(), gpu.queue(), &Meshes::new());
         let lighting = LightingPass::new(gpu)?;
         let view = ViewPass::new(gpu)?;
@@ -140,6 +166,7 @@ impl WorldPipeline {
             present,
             scene,
             mesh,
+            water_pass,
             mesh_buffers,
             lighting,
             view,
@@ -160,6 +187,9 @@ impl WorldPipeline {
             gbuffer: None,
             depth: None,
             lit: None,
+            water: None,
+            water_mask: None,
+            water_warned: false,
             world_color: None,
             sheets,
             texture_sets,
@@ -434,6 +464,26 @@ impl WorldPipeline {
             .draw(gpu, gbuffer, lit, &camera, &render_world.lights, None, 1)?;
         let d_light = t1.elapsed();
 
+        // The water: a post pass over the lit picture, shading what is
+        // below the surface (ADR 0009). A scene with no body of water, or
+        // a body over no tile, runs neither the pass nor its targets, and
+        // the glyphize reads the lit target as it always did.
+        let t_water = Instant::now();
+        let shaded = shade_water(
+            &mut self.water_pass,
+            &mut self.water,
+            &mut self.water_mask,
+            &mut self.water_warned,
+            gpu,
+            gbuffer,
+            lit,
+            render_world,
+            &frame,
+            &camera,
+        )?;
+        let d_water = t_water.elapsed();
+        let lit_view = shaded.as_ref().map_or(lit.view(), |water| &water.lit);
+
         let debug_view = match view_mode {
             PipelineViewMode::Albedo => {
                 Some((gbuffer.view(GBufferTarget::Albedo), ViewMode::Albedo))
@@ -451,7 +501,7 @@ impl WorldPipeline {
             PipelineViewMode::Shadow => {
                 Some((gbuffer.view(GBufferTarget::Shadow), ViewMode::Shadow))
             }
-            PipelineViewMode::Lit => Some((lit.view(), ViewMode::Lit)),
+            PipelineViewMode::Lit => Some((lit_view, ViewMode::Lit)),
             PipelineViewMode::FinalPicture | PipelineViewMode::WorldOnly => None,
         };
 
@@ -469,6 +519,7 @@ impl WorldPipeline {
                 ("scene", d_scene),
                 ("meshes", d_models),
                 ("lighting", d_light),
+                ("water", d_water),
             ];
             return Ok(());
         }
@@ -560,7 +611,7 @@ impl WorldPipeline {
             gpu.queue(),
             &mut encoder,
             &GlyphizeRecordCtx {
-                lit_view: lit.view(),
+                lit_view,
                 depth_view: gbuffer.view(GBufferTarget::Depth),
                 material_view: gbuffer.view(GBufferTarget::Material),
                 emissive_view: gbuffer.view(GBufferTarget::Emissive),
@@ -676,6 +727,7 @@ impl WorldPipeline {
             ("scene", d_scene),
             ("meshes", d_models),
             ("lighting", d_light),
+            ("water", d_water),
             ("glyphize", d_glyph),
         ];
         Ok(())
@@ -724,6 +776,90 @@ impl WorldPipeline {
         self.ui_atlas_tex = Some(ui_tex);
         res
     }
+}
+
+/// Shades the water of a frame, and gives back the views it wrote.
+///
+/// The mask of the frame is uploaded when it changed, which is what lets
+/// the editor paint the lake and see the water follow: the mask is
+/// resolved from the tiles every frame and compared, not cached against
+/// the scene. A scene of no water, or a body over no tile, shades nothing
+/// and the lit target goes to the glyphize as it is.
+///
+/// The parts of the pipeline are handed over one by one, so that the
+/// caller can hold the G-buffer while the water is shaded.
+///
+/// # Errors
+///
+/// Returns an error when a pipeline cannot be built.
+#[allow(clippy::too_many_arguments)]
+fn shade_water(
+    pass: &mut WaterPass,
+    targets: &mut Option<WaterTargets>,
+    mask: &mut Option<WaterMask>,
+    warned: &mut bool,
+    gpu: &GpuContext,
+    gbuffer: &GBuffer,
+    lit: &LitTarget,
+    render_world: &RenderWorld,
+    frame: &SceneFrame,
+    camera: &ExtractedCamera,
+) -> Result<Option<WaterViews>, RenderError> {
+    let Some(body) = render_world.water.first() else {
+        return Ok(None);
+    };
+    if render_world.water.len() > 1 && !*warned {
+        tracing::warn!(
+            bodies = render_world.water.len(),
+            "the scene has more bodies of water than the pass shades; the first is shaded"
+        );
+        *warned = true;
+    }
+    let Some(region) = frame.water.as_ref() else {
+        return Ok(None);
+    };
+
+    let size = gbuffer.size();
+    if targets
+        .as_ref()
+        .is_none_or(|water| water.lit.size() != size)
+    {
+        *targets = Some(WaterTargets {
+            lit: LitTarget::new(gpu.device(), size),
+            visibility: VisibilityTarget::new(gpu.device(), size),
+        });
+    }
+    let mask_size = (region.columns, region.rows);
+    if mask
+        .as_ref()
+        .is_none_or(|held| (held.columns, held.rows) != mask_size)
+    {
+        *mask = Some(WaterMask::new(gpu.device(), gpu.queue(), region));
+    } else if let Some(held) = mask.as_ref() {
+        held.upload(gpu.queue(), region);
+    }
+
+    let water = targets.as_mut().ok_or_else(|| RenderError::Pipeline {
+        message: "the water targets are missing".to_owned(),
+    })?;
+    let held = mask.as_ref().ok_or_else(|| RenderError::Pipeline {
+        message: "the water mask is missing".to_owned(),
+    })?;
+    pass.draw(
+        gpu,
+        gbuffer,
+        lit,
+        &water.lit,
+        &water.visibility,
+        held,
+        camera,
+        region,
+        body,
+        &render_world.water_settings,
+    )?;
+    Ok(Some(WaterViews {
+        lit: water.lit.view().clone(),
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -824,6 +960,8 @@ mod tests {
             }],
             settings: GraphicsSettings::default(),
             meshes: Vec::new(),
+            water: Vec::new(),
+            water_settings: gf_world::WaterSettings::default(),
             free_glyphs: Vec::new(),
         };
 

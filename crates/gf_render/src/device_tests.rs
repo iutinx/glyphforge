@@ -19,7 +19,8 @@ use gf_gpu::GpuContext;
 use gf_gpu::config::GpuConfig;
 
 use crate::extract::{
-    ExtractedCamera, ExtractedLight, ExtractedPaintedLayer, ExtractedTileLayer, RenderWorld,
+    ExtractedCamera, ExtractedLight, ExtractedPaintedLayer, ExtractedTileLayer, ExtractedWaterBody,
+    RenderWorld,
 };
 use crate::gbuffer::{GBuffer, GBufferTarget};
 use crate::lighting::{LightingPass, LitTarget, gpu_lights, shade};
@@ -32,10 +33,12 @@ use crate::texture_set::{
 };
 use crate::tileset::Tilesets;
 use crate::uniforms::LayerUniforms;
+use crate::water::{VisibilityTarget, WaterMask, WaterPass, water_path, water_terms};
 use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
 use gf_world::LightKind;
 use gf_world::projection::ScreenPoint;
+use gf_world::settings::WaterSettings;
 
 /// The difference the two are allowed to have in a channel.
 ///
@@ -1685,6 +1688,262 @@ fn the_lighting_pass_lights_what_the_shader_says() {
     let empty = lit_at(&bytes, bytes_per_row, 12, 3);
     assert!(empty[0].abs() < 1.0e-6, "nothing is lit: {}", empty[0]);
     assert!(empty[3].abs() < 1.0e-6, "nothing is there: {}", empty[3]);
+}
+
+/// A body of water over a region, of the material the tiles name.
+fn water_body(id: u64, x: i32, y: i32, level: i32, material: u32) -> ExtractedWaterBody {
+    ExtractedWaterBody {
+        identity: SimId::new(id),
+        position: Vec2Fx::new(x, y),
+        level,
+        size: Vec2Fx::new(1024, 1024),
+        tile_material: Some(material),
+    }
+}
+
+/// A frame of the water test: the lit picture before the pass, after it,
+/// and the visibility it wrote.
+struct WaterFrame {
+    before: Vec<u8>,
+    after: Vec<u8>,
+    visible: Vec<u8>,
+    size: UVec2,
+    region: crate::scene::WaterRegion,
+    world: [f32; 3],
+}
+
+impl WaterFrame {
+    /// The visibility of a pixel, out of one.
+    fn visibility_at(&self, x: u32, y: u32) -> f32 {
+        let per_row = u64::from(self.size.x) * 2;
+        let offset = u64::from(y) * per_row + u64::from(x) * 2;
+        let byte = self.visible[usize::try_from(offset).expect("in range")];
+        f32::from(byte) / 255.0
+    }
+
+    /// The lit colour of a pixel, as the pass left it.
+    fn after_at(&self, x: u32, y: u32) -> [f32; 4] {
+        let per_row = u64::from(self.size.x) * 8;
+        let offset = u64::from(y) * per_row + u64::from(x) * 8;
+        let bytes = &self.after[usize::try_from(offset).expect("in range")..];
+        let half =
+            |index: usize| half(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]));
+        [half(0), half(1), half(2), half(3)]
+    }
+
+    /// The lit colour of a pixel, as the lighting left it.
+    fn before_at(&self, x: u32, y: u32) -> [f32; 4] {
+        let per_row = u64::from(self.size.x) * 8;
+        let offset = u64::from(y) * per_row + u64::from(x) * 8;
+        let bytes = &self.before[usize::try_from(offset).expect("in range")..];
+        let half =
+            |index: usize| half(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]));
+        [half(0), half(1), half(2), half(3)]
+    }
+}
+
+/// The scene of the water tests: two tiles, the near one the water (the
+/// material 1) and the far one raised a unit up, so it stands above the
+/// surface; lit, and the water pass run over it.
+fn draw_water(context: &GpuContext, size: UVec2) -> WaterFrame {
+    let (mut store, tileset) = scene_tilesets();
+    let camera = scene_camera();
+    let settings = WaterSettings::pond();
+    let render = RenderWorld {
+        camera: Some(camera),
+        tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 3])],
+        water: vec![water_body(1, 0, 0, 64, 1)],
+        water_settings: settings.clone(),
+        ..RenderWorld::default()
+    };
+    let frame = build_scene(
+        &render,
+        Some((size.x, size.y)),
+        &mut store,
+        &mut Sheets::new(),
+        None,
+        &mut TextureSets::new(),
+    );
+    let region = frame.water.clone().expect("the mask of the water");
+    assert_eq!(region.mask, vec![255, 0], "the near tile is the water");
+
+    let gbuffer = GBuffer::new(context.device(), size);
+    let mut scene = ScenePass::new(context).expect("the scene shader validates");
+    scene
+        .draw(
+            context,
+            &gbuffer,
+            &frame,
+            &no_sheets(context),
+            &no_texture_sets(context),
+            None,
+            0,
+        )
+        .expect("the scene is drawn");
+    let lit = LitTarget::new(context.device(), size);
+    let mut lighting = LightingPass::new(context).expect("the lighting shader validates");
+    lighting
+        .draw(
+            context,
+            &gbuffer,
+            &lit,
+            render.camera.as_ref().expect("there is a camera"),
+            &lighting_lights(),
+            None,
+            0,
+        )
+        .expect("the lighting is drawn");
+
+    let shaded = LitTarget::new(context.device(), size);
+    let visibility = VisibilityTarget::new(context.device(), size);
+    let mask = WaterMask::new(context.device(), context.queue(), &region);
+    let mut water = WaterPass::new(context).expect("the water shader validates");
+    water
+        .draw(
+            context,
+            &gbuffer,
+            &lit,
+            &shaded,
+            &visibility,
+            &mask,
+            render.camera.as_ref().expect("there is a camera"),
+            &region,
+            &render.water[0],
+            &settings,
+        )
+        .expect("the water is drawn");
+
+    let before = read_texture_block(context, lit.texture(), size, 8).expect("the lit is read");
+    let after = read_texture_block(context, shaded.texture(), size, 8).expect("the shaded is read");
+    let visible =
+        read_texture_block(context, visibility.texture(), size, 2).expect("the visibility is read");
+
+    // Where the pixel over the near tile is in the world, which is what the
+    // pass worked out from the depth.
+    let (px, py) = (3_u32, 14_u32);
+    let (index, _, along) = covering(
+        &frame,
+        f64::from(size.y),
+        f64::from(px) + 0.5,
+        f64::from(py) + 0.5,
+    )
+    .expect("a tile is under the pixel");
+    assert_eq!(frame.instances[index].material, 1, "the water tile");
+    let instance = frame.instances[index];
+    let depth = f64::from(instance.depth) + f64::from(instance.depth_v) * along;
+    let world = camera
+        .projection
+        .unproject_at(
+            ScreenPoint {
+                x: as_f32(f64::from(px) + 0.5),
+                y: as_f32(f64::from(py) + 0.5 - f64::from(size.y)),
+                depth: as_f32(depth),
+            },
+            camera.position,
+            camera.height,
+            camera.zoom,
+        )
+        .expect("the oblique view has an inverse");
+
+    WaterFrame {
+        before,
+        after,
+        visible,
+        size,
+        region,
+        world: [world.x, world.y, world.z],
+    }
+}
+
+/// The water pass shades what is below the surface, and the CPU says what
+/// the shader says: the visibility and the absorption of a pixel over the
+/// water are the ones the formula gives.
+#[test]
+fn the_water_pass_shades_what_is_below_the_surface() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(24, 16);
+    let drawn = draw_water(&context, size);
+    let settings = WaterSettings::pond();
+    let camera = scene_camera();
+
+    let path = water_path(
+        drawn.world[2],
+        64.0 / 256.0,
+        camera.projection.k_depth,
+        camera.projection.k_height,
+    )
+    .expect("the bed is under the surface");
+    let (absorbed, seen) = water_terms(path, settings.absorption_k, settings.visibility_k, 1.0);
+
+    let visibility = drawn.visibility_at(3, 14);
+    assert!(
+        (visibility - seen).abs() < 0.02,
+        "the visibility is {visibility} and the CPU says {seen}"
+    );
+    assert!(visibility < 0.99, "the water fades the pixel: {visibility}");
+
+    let before = drawn.before_at(3, 14);
+    let after = drawn.after_at(3, 14);
+    let water_linear = settings.water_colour.to_linear();
+    for channel in 0..3 {
+        #[allow(clippy::cast_possible_truncation)]
+        let water_channel = water_linear[channel] as f32;
+        let expected = before[channel] * (1.0 - absorbed) + water_channel * absorbed;
+        assert!(
+            (after[channel] - expected).abs() < 0.03,
+            "the channel {channel} is {} and the CPU says {expected}",
+            after[channel]
+        );
+    }
+}
+
+/// What stands above the surface is left alone: the raised tile is a unit
+/// up, over the level, and its colour and its visibility do not move.
+#[test]
+fn the_water_leaves_what_is_above_the_surface_alone() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(24, 16);
+    let drawn = draw_water(&context, size);
+
+    let (rx, ry) = (9_u32, 8_u32);
+    assert!(
+        drawn.visibility_at(rx, ry) > 0.99,
+        "the raised tile is fully visible: {}",
+        drawn.visibility_at(rx, ry)
+    );
+    let before = drawn.before_at(rx, ry);
+    let after = drawn.after_at(rx, ry);
+    for channel in 0..4 {
+        assert!(
+            (before[channel] - after[channel]).abs() < 1.0e-3,
+            "the channel {channel} of the raised tile is untouched"
+        );
+    }
+}
+
+/// The mask is the region of the body: a tile of another material is not
+/// water, and the water ends where the layer ends.
+#[test]
+fn the_water_stops_where_the_mask_stops() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let size = UVec2::new(24, 16);
+    let drawn = draw_water(&context, size);
+
+    // The far tile is of the material 3, which the body does not name, so
+    // the water does not reach it: the pixel over it is fully visible.
+    let (fx, fy) = (9_u32, 8_u32);
+    assert!(drawn.visibility_at(fx, fy) > 0.99);
+    // And the mask says so.
+    assert_eq!(drawn.region.mask, vec![255, 0]);
 }
 
 /// The sheets of the sprite tests: a sheet of two frames of eight by

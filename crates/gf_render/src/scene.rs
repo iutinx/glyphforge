@@ -41,8 +41,8 @@ use wgpu::{
 
 use crate::error::RenderError;
 use crate::extract::{
-    ExtractedCamera, ExtractedPaintedLayer, ExtractedSprite, ExtractedTileLayer, RenderWorld,
-    the_picture,
+    ExtractedCamera, ExtractedPaintedLayer, ExtractedSprite, ExtractedTileLayer,
+    ExtractedWaterBody, RenderWorld, the_picture,
 };
 use crate::gbuffer::GBuffer;
 use crate::sheet::{SheetAsset, SheetTexture, Sheets};
@@ -164,6 +164,66 @@ impl SceneUniforms {
 pub struct SceneFrame {
     /// The tiles, far ones first.
     pub instances: Vec<TileInstance>,
+    /// The water of the frame: the mask the water pass samples, or `None`
+    /// when there is no body of water to shade.
+    pub water: Option<WaterRegion>,
+}
+
+/// The water of one frame, as the mask the water pass samples.
+///
+/// The water is a post pass over the G-buffer, so it has to know which
+/// pixels are over the water. That is not a shape the G-buffer says: the
+/// pixels of a fish over the lake are a fish, not a lake. The mask is the
+/// answer — one texel per tile of the layer the body sits on, and the red
+/// channel says whether the tile is the water the body names
+/// (ADR 0009, D5; docs/architecture.md 8.4.2).
+///
+/// The pass samples it at the place of the surface the pixel shows, which
+/// is on the ground: the mask is a map of the ground, not of the screen.
+///
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaterRegion {
+    /// Where the tile `(0, 0)` of the mask stands, in units. A tile is one
+    /// unit of the world, so the texel of a place is the place minus this.
+    pub origin: Vec2Fx,
+    /// How many tiles the mask is wide.
+    pub columns: u32,
+    /// How many tiles the mask is deep.
+    pub rows: u32,
+    /// The mask, one byte a tile, in rows: 255 is water, zero is not.
+    pub mask: Vec<u8>,
+}
+
+impl WaterRegion {
+    /// The texel of a place on the ground, or `None` when the place is
+    /// outside the mask.
+    #[must_use]
+    pub fn texel(&self, place: Vec2Fx) -> Option<usize> {
+        let x = place.x.checked_sub(self.origin.x)?;
+        let y = place.y.checked_sub(self.origin.y)?;
+        if x < 0 || y < 0 {
+            return None;
+        }
+        let x = usize::try_from(x).ok()?;
+        let y = usize::try_from(y).ok()?;
+        let columns = usize::try_from(self.columns).ok()?;
+        let rows = usize::try_from(self.rows).ok()?;
+        let wide = columns.checked_mul(SUB as usize)?;
+        let deep = rows.checked_mul(SUB as usize)?;
+        if x >= wide || y >= deep {
+            return None;
+        }
+        Some((y / SUB as usize) * columns + (x / SUB as usize))
+    }
+
+    /// Whether the tile of a place on the ground is water.
+    #[must_use]
+    pub fn is_water(&self, place: Vec2Fx) -> bool {
+        self.texel(place)
+            .and_then(|index| self.mask.get(index).copied())
+            .unwrap_or(0)
+            > 127
+    }
 }
 
 /// Builds the picture from the extract, for the scene pass to draw.
@@ -297,7 +357,86 @@ pub fn build_scene(
         sheets.warn_missing(id);
     }
 
-    SceneFrame { instances }
+    SceneFrame {
+        instances,
+        water: water_region(render, tilesets),
+    }
+}
+
+/// The water of the frame: the mask of the first body of water, as the
+/// pass samples it.
+///
+/// The mask is built on the tile grid of the first layer, in the order of
+/// the identities, whose tiles reach into the region of the body. A tile
+/// is water when its tileset says it is the material the body names; a
+/// body that names no material is water over the whole of the layer it
+/// sits on. A scene of more than one body of water shades the first one
+/// and the pipeline says so once, the way the lights do.
+fn water_region(render: &RenderWorld, tilesets: &Tilesets) -> Option<WaterRegion> {
+    let body = render.water.first()?;
+    let wanted = body.tile_material;
+    let layer = render
+        .tile_layers
+        .iter()
+        .find(|layer| layer_reaches(layer, body))?;
+    let columns = layer.columns;
+    let rows = u32::try_from(layer.rows()).unwrap_or(0);
+    if columns == 0 || rows == 0 {
+        return None;
+    }
+
+    let mut mask = vec![0_u8; (columns as usize) * (rows as usize)];
+    for y in 0..rows {
+        for x in 0..columns {
+            let corner = place(layer, x as usize, y as usize);
+            let water = match wanted {
+                None => true,
+                Some(wanted) => render.tile_layers.iter().any(|other| {
+                    tile_at_world(other, corner)
+                        .and_then(|tile| tilesets.get(other.tileset)?.tile(tile))
+                        .is_some_and(|def| u32::from(def.material) == wanted)
+                }),
+            };
+            if water {
+                mask[(y as usize) * (columns as usize) + x as usize] = 255;
+            }
+        }
+    }
+
+    Some(WaterRegion {
+        origin: layer.position,
+        columns,
+        rows,
+        mask,
+    })
+}
+
+/// Whether the tiles of a layer reach into the region of a body of water.
+fn layer_reaches(layer: &ExtractedTileLayer, body: &ExtractedWaterBody) -> bool {
+    let near_x = i64::from(layer.position.x);
+    let near_y = i64::from(layer.position.y);
+    let far_x = near_x.saturating_add(i64::from(layer.columns) * i64::from(SUB));
+    let far_y = near_y.saturating_add(i64::try_from(layer.rows()).unwrap_or(0) * i64::from(SUB));
+    let body_near_x = i64::from(body.position.x);
+    let body_near_y = i64::from(body.position.y);
+    let body_far_x = body_near_x.saturating_add(i64::from(body.size.x));
+    let body_far_y = body_near_y.saturating_add(i64::from(body.size.y));
+    near_x < body_far_x && far_x > body_near_x && near_y < body_far_y && far_y > body_near_y
+}
+
+/// The tile of a layer at a place on the ground, when the place is a tile
+/// corner of it.
+///
+/// The layers of a scene stand on the same grid of whole units, which is
+/// what a tile is; a layer that is off the grid by a fraction of a unit
+/// contributes nothing rather than a tile it does not have.
+fn tile_at_world(layer: &ExtractedTileLayer, place: Vec2Fx) -> Option<u32> {
+    let x = place.x.checked_sub(layer.position.x)?;
+    let y = place.y.checked_sub(layer.position.y)?;
+    if x < 0 || y < 0 || x % SUB != 0 || y % SUB != 0 {
+        return None;
+    }
+    layer.tile_at(u32::try_from(x / SUB).ok()?, u32::try_from(y / SUB).ok()?)
 }
 
 /// The projection the camera draws with.
@@ -1866,5 +2005,206 @@ mod tests {
 
         assert_eq!(frame.instances[0].edge_x, [12.0, 0.0]);
         assert!((frame.instances[0].edge_y[1] + 6.0).abs() < 1.0e-4);
+    }
+
+    /// A store with one tileset of three tiles: tile 1 is the water (the
+    /// material 7), tile 2 is the bank (the material 1).
+    fn water_tiles() -> (Tilesets, AssetId) {
+        let id = AssetId::new();
+        let mut store = Tilesets::new();
+        store.insert(
+            id,
+            TilesetAsset {
+                file: TilesetFile {
+                    version: 1,
+                    tiles: vec![
+                        TileDef {
+                            albedo: Rgba8::BLACK,
+                            ..TileDef::default()
+                        },
+                        TileDef {
+                            albedo: Rgba8::new(44, 108, 148, 255),
+                            material: 7,
+                            ..TileDef::default()
+                        },
+                        TileDef {
+                            albedo: Rgba8::new(86, 118, 78, 255),
+                            material: 1,
+                            ..TileDef::default()
+                        },
+                    ],
+                },
+            },
+        );
+        (store, id)
+    }
+
+    /// A body of water over a region, of a tile material.
+    fn water(id: u64, x: i32, y: i32, level: i32, material: Option<u32>) -> ExtractedWaterBody {
+        ExtractedWaterBody {
+            identity: SimId::new(id),
+            position: Vec2Fx::new(x, y),
+            level,
+            size: Vec2Fx::new(2048, 2048),
+            tile_material: material,
+        }
+    }
+
+    #[test]
+    fn the_water_mask_marks_the_tiles_of_the_material() {
+        let (mut store, tileset) = water_tiles();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 3, vec![1, 2, 1, 1, 1, 2])],
+            water: vec![water(1, 0, 0, 64, Some(7))],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            Some((96, 96)),
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
+
+        let region = frame.water.expect("the body of water is there");
+        assert_eq!((region.columns, region.rows), (3, 2));
+        assert_eq!(region.origin, Vec2Fx::ZERO);
+        // The water tile is 1: the first row is water, bank, water; the
+        // second is water, water, bank.
+        assert_eq!(region.mask, vec![255, 0, 255, 255, 255, 0]);
+        assert!(
+            region.is_water(Vec2Fx::new(0, 0)),
+            "the water at the origin"
+        );
+        assert!(!region.is_water(Vec2Fx::new(256, 0)), "the bank between");
+        assert!(
+            region.is_water(Vec2Fx::new(512, 0)),
+            "the water to the right"
+        );
+    }
+
+    #[test]
+    fn the_mask_is_built_on_the_grid_of_the_layer() {
+        let (mut store, tileset) = water_tiles();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 512, 256, 0, 2, vec![1, 1])],
+            water: vec![water(1, 512, 256, 64, Some(7))],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
+
+        let region = frame.water.expect("the body of water is there");
+        assert_eq!(region.origin, Vec2Fx::new(512, 256));
+        assert!(region.is_water(Vec2Fx::new(512, 256)));
+        assert!(
+            region.is_water(Vec2Fx::new(700, 300)),
+            "the middle of the tile"
+        );
+        assert!(
+            !region.is_water(Vec2Fx::new(512 - 1, 256)),
+            "before the layer"
+        );
+        assert!(
+            !region.is_water(Vec2Fx::new(512, 256 + 512)),
+            "past the layer"
+        );
+    }
+
+    #[test]
+    fn a_body_of_no_material_is_water_over_the_whole_layer() {
+        let (mut store, tileset) = water_tiles();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![1, 2])],
+            water: vec![water(1, 0, 0, 64, None)],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
+
+        let region = frame.water.expect("the body of water is there");
+        assert_eq!(region.mask, vec![255, 255]);
+    }
+
+    #[test]
+    fn a_scene_of_no_water_has_no_mask() {
+        let (mut store, tileset) = water_tiles();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![1, 2])],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
+
+        assert!(frame.water.is_none());
+    }
+
+    #[test]
+    fn a_body_of_water_outside_every_layer_has_no_mask() {
+        let (mut store, tileset) = water_tiles();
+        let render = RenderWorld {
+            camera: Some(camera()),
+            tile_layers: vec![layer(1, tileset, 0, 0, 0, 2, vec![1, 2])],
+            water: vec![water(1, 4096, 4096, 64, Some(7))],
+            ..RenderWorld::default()
+        };
+
+        let frame = build_scene(
+            &render,
+            None,
+            &mut store,
+            &mut Sheets::new(),
+            None,
+            &mut TextureSets::new(),
+        );
+
+        assert!(frame.water.is_none(), "the body is over no tile");
+    }
+
+    #[test]
+    fn the_texel_of_a_place_outside_the_mask_is_none() {
+        let region = WaterRegion {
+            origin: Vec2Fx::ZERO,
+            columns: 2,
+            rows: 1,
+            mask: vec![255, 0],
+        };
+
+        assert_eq!(region.texel(Vec2Fx::new(0, 0)), Some(0));
+        assert_eq!(
+            region.texel(Vec2Fx::new(255, 255)),
+            Some(0),
+            "the edge of the tile"
+        );
+        assert_eq!(region.texel(Vec2Fx::new(256, 0)), Some(1));
+        assert_eq!(region.texel(Vec2Fx::new(512, 0)), None, "past the mask");
+        assert_eq!(region.texel(Vec2Fx::new(-1, 0)), None, "before the mask");
     }
 }

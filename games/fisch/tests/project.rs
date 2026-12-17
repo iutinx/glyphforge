@@ -20,6 +20,7 @@ use gf_world::GraphicsSettings;
 use gf_world::components::Name;
 use gf_world::ecs::World;
 use gf_world::scene::{SceneFile, spawn_scene};
+use gf_world::settings::WaterSettings;
 
 /// The assets of the project, as the game looks for them.
 fn dev_roots() -> Vec<PathBuf> {
@@ -77,6 +78,24 @@ fn the_project_and_its_assets_load_through_every_registered_loader() {
         .and_then(|entity| entity.water_body.as_ref())
         .expect("the pond is a body of water");
     assert_eq!(water.tile_material, Some(2), "the water tiles are the pond");
+    assert_eq!(
+        water.level, 128,
+        "the surface stands half a unit above the bed, which is what gives the lake its depth"
+    );
+
+    // The look of the water is a file, and it loads through the registry.
+    let water_handle = server.load::<WaterSettings>(Path::new("water/pond.water.ron"));
+    let settings = server
+        .get(&water_handle)
+        .cloned()
+        .expect("the water settings load through the full registry");
+    assert_eq!(settings.absorption_k, 0.5);
+    assert_eq!(settings.visibility_k, 0.32);
+    assert_eq!(
+        settings.exemption.map(|exemption| exemption.material),
+        Some(5),
+        "the fish absorbs less than the bed"
+    );
 
     let fisher = scene
         .entities
@@ -158,6 +177,73 @@ fn the_sim_starts_on_the_title_and_goes_to_the_dock() {
     assert_eq!(sim.mode, FischMode::Dock);
 }
 
+/// The pond, ready to be drawn: the pipeline, the tileset and the sheet of
+/// the project, through the registry.
+struct Pond {
+    pipeline: WorldPipeline,
+    tilesets: Tilesets,
+    sheets: Sheets,
+    texture_sets: TextureSets,
+    glyphize: GlyphizeSettings,
+    atlas: AtlasAsset,
+}
+
+impl Pond {
+    /// The pond of the project, as the game loads it.
+    fn new(context: &GpuContext, server: &mut AssetServer) -> Self {
+        let atlas = atlas(server);
+        let mut pipeline = WorldPipeline::new(context).expect("the pipeline");
+        pipeline.set_atlas(context, &atlas);
+        pipeline.set_materials(context, &atlas, &materials(server, &atlas));
+        let mut tilesets = Tilesets::new();
+        tilesets.insert(tileset_handle(), tileset(server));
+        let mut sheets = Sheets::new();
+        sheets.insert(sheet_handle(), sheet(server));
+        pipeline.set_sheets(context, &sheets);
+        Self {
+            pipeline,
+            tilesets,
+            sheets,
+            texture_sets: TextureSets::new(),
+            glyphize: GlyphizeSettings::default(),
+            atlas,
+        }
+    }
+
+    /// One frame of a world, read back.
+    fn frame(&mut self, context: &GpuContext, world: &mut World) -> Vec<u8> {
+        let projection = fisch_projection();
+        let size = UVec2::new(320, 240);
+        let render_world = extract(
+            world,
+            &ExtractCtx {
+                projection,
+                viewport_px: Some((size.x, size.y)),
+                alpha: 0.0,
+            },
+        );
+        let offscreen = Offscreen::new(context.device(), size);
+        self.pipeline
+            .render_to_view(
+                context,
+                offscreen.view(),
+                offscreen.format(),
+                size,
+                self.atlas.file.atlas.cell_px,
+                &render_world,
+                &mut self.tilesets,
+                &mut self.sheets,
+                &mut self.texture_sets,
+                &mut self.glyphize,
+                &GraphicsSettings::default(),
+                PipelineViewMode::FinalPicture,
+                None,
+            )
+            .expect("the frame is drawn");
+        offscreen.read(context).expect("the frame is read back")
+    }
+}
+
 /// The pond is drawn: the scene reaches the renderer, and the frame that
 /// comes out of the pipeline has more than one colour in it. A world
 /// without the fisher is a different picture, which is what says the
@@ -172,18 +258,17 @@ fn the_pond_is_drawn_on_the_gpu() {
     };
     let mut server = server();
     server.poll();
-    let projection = fisch_projection();
     let scene = scene(&mut server);
-    let atlas = atlas(&mut server);
-    let tileset = tileset(&mut server);
-    let sheet = sheet(&mut server);
 
     let mut world = World::new();
     let mut allocator = SimIdAllocator::new();
     spawn_scene(&mut world, &scene, &mut allocator);
+    world.insert_resource(water(&mut server));
 
     // The scene reaches the renderer: the camera is the projection of the
-    // game, and the pond has its tiles, its fisher and its lights.
+    // game, and the pond has its tiles, its fisher, its lights and its
+    // water.
+    let projection = fisch_projection();
     let reached = extract(
         &mut world,
         &ExtractCtx {
@@ -201,52 +286,15 @@ fn the_pond_is_drawn_on_the_gpu() {
     assert!(!reached.tile_layers.is_empty(), "the pond has its tiles");
     assert!(!reached.sprites.is_empty(), "the fisher is carried");
     assert!(!reached.lights.is_empty(), "the pond is lit");
+    let pond = reached
+        .water
+        .first()
+        .expect("the body of water is carried to the renderer");
+    assert_eq!(pond.level, 128, "the surface stands half a unit up");
+    assert_eq!(pond.tile_material, Some(2));
 
-    let size = UVec2::new(320, 240);
-    let mut pipeline = WorldPipeline::new(&context).expect("the pipeline");
-    pipeline.set_atlas(&context, &atlas);
-    pipeline.set_materials(&context, &atlas, &materials(&mut server, &atlas));
-
-    let mut tilesets = Tilesets::new();
-    tilesets.insert(tileset_handle(), tileset);
-    let mut sheets = Sheets::new();
-    sheets.insert(sheet_handle(), sheet);
-    pipeline.set_sheets(&context, &sheets);
-    let mut texture_sets = TextureSets::new();
-    let mut glyphize = GlyphizeSettings::default();
-    let graphics = GraphicsSettings::default();
-
-    let mut frame = |world: &mut World| {
-        let render_world = extract(
-            world,
-            &ExtractCtx {
-                projection,
-                viewport_px: Some((size.x, size.y)),
-                alpha: 0.0,
-            },
-        );
-        let offscreen = Offscreen::new(context.device(), size);
-        pipeline
-            .render_to_view(
-                &context,
-                offscreen.view(),
-                offscreen.format(),
-                size,
-                atlas.file.atlas.cell_px,
-                &render_world,
-                &mut tilesets,
-                &mut sheets,
-                &mut texture_sets,
-                &mut glyphize,
-                &graphics,
-                PipelineViewMode::FinalPicture,
-                None,
-            )
-            .expect("the frame is drawn");
-        offscreen.read(&context).expect("the frame is read back")
-    };
-
-    let with_fisher = frame(&mut world);
+    let mut pond_scene = Pond::new(&context, &mut server);
+    let with_fisher = pond_scene.frame(&context, &mut world);
     assert!(many_colours(&with_fisher), "the pond is drawn");
 
     let mut bare = World::new();
@@ -263,9 +311,74 @@ fn the_pond_is_drawn_on_the_gpu() {
     bare.despawn(fisher);
     assert_ne!(
         with_fisher,
-        frame(&mut bare),
+        pond_scene.frame(&context, &mut bare),
         "the fisher stands on the dock and is drawn"
     );
+}
+
+/// The water shades what is below the surface: the pond without its body
+/// of water is a different picture than the pond with it, and the pixels
+/// that change are the ones over the lake.
+#[test]
+fn the_water_shades_the_pond() {
+    let Ok(context) = GpuContext::new(&GpuConfig::default()) else {
+        return;
+    };
+    let mut server = server();
+    server.poll();
+    let scene = scene(&mut server);
+
+    let mut pond_scene = Pond::new(&context, &mut server);
+    let mut wet = World::new();
+    let mut allocator = SimIdAllocator::new();
+    spawn_scene(&mut wet, &scene, &mut allocator);
+    wet.insert_resource(water(&mut server));
+    let with_water = pond_scene.frame(&context, &mut wet);
+
+    let mut dry = World::new();
+    let mut allocator = SimIdAllocator::new();
+    spawn_scene(&mut dry, &scene, &mut allocator);
+    dry.insert_resource(water(&mut server));
+    let pond = {
+        let mut entities = dry.query::<(gf_world::ecs::Entity, &gf_world::WaterBody)>();
+        entities.iter(&dry).map(|(entity, _)| entity).next()
+    };
+    if let Some(pond) = pond {
+        dry.despawn(pond);
+    }
+    assert!(
+        dry.query::<&gf_world::WaterBody>()
+            .iter(&dry)
+            .next()
+            .is_none(),
+        "the body of water is gone"
+    );
+    let without_water = pond_scene.frame(&context, &mut dry);
+
+    assert_ne!(
+        with_water, without_water,
+        "the water shades the pond: without it the bed is not absorbed"
+    );
+    let changed = with_water
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(without_water.as_chunks::<4>().0)
+        .filter(|(one, two)| one != two)
+        .count();
+    assert!(
+        changed > 1000,
+        "the lake is a thousand pixels of the picture: {changed} changed"
+    );
+}
+
+/// The look of the water of the pond, loaded through the registry.
+fn water(server: &mut AssetServer) -> WaterSettings {
+    let handle = server.load::<WaterSettings>(Path::new("water/pond.water.ron"));
+    server
+        .get(&handle)
+        .cloned()
+        .expect("the water settings load")
 }
 
 /// Whether a frame holds more than a handful of colours.

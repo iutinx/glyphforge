@@ -34,11 +34,11 @@ use gf_core::ids::SimId;
 use gf_world::camera::Camera25;
 use gf_world::components::{
     Identity, Light25, LightKind, Mesh25, Orientation25, PaintedLayer, PreviousOrientation,
-    PreviousTransform, Sprite, TileLayer, Transform25,
+    PreviousTransform, Sprite, TileLayer, Transform25, WaterBody,
 };
 use gf_world::ecs::World;
 use gf_world::projection::{Projection25, ScreenBox};
-use gf_world::settings::GraphicsSettings;
+use gf_world::settings::{GraphicsSettings, WaterSettings};
 
 use crate::particles::FreeGlyph;
 
@@ -211,6 +211,27 @@ pub struct ExtractedMesh {
     pub wiggle: f32,
 }
 
+/// A body of water, as the renderer shades it.
+///
+/// The water is not a surface that is drawn and blended: the G-buffer is
+/// opaque, so a body of water is a post pass that shades what is below its
+/// level (ADR 0009, D5). The pass that reads this is the water pass; the
+/// data lands here so that the scene format has one bump in M13.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedWaterBody {
+    /// Who it is, for the order of the list.
+    pub identity: SimId,
+    /// Where it stands, between the last two ticks: the near corner of
+    /// the region.
+    pub position: Vec2Fx,
+    /// How high the surface stands above the ground, in sub-units.
+    pub level: i32,
+    /// How far the body reaches to the right and ahead, in sub-units.
+    pub size: Vec2Fx,
+    /// Which tile material marks a tile as water inside the region.
+    pub tile_material: Option<u32>,
+}
+
 /// A light, as the renderer lights with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExtractedLight {
@@ -253,6 +274,10 @@ pub struct RenderWorld {
     pub lights: Vec<ExtractedLight>,
     /// The meshes, in the order of their identities.
     pub meshes: Vec<ExtractedMesh>,
+    /// The bodies of water, in the order of their identities.
+    pub water: Vec<ExtractedWaterBody>,
+    /// The look of the water of the world.
+    pub water_settings: WaterSettings,
     /// Presentation and accessibility settings for the current frame.
     pub settings: GraphicsSettings,
     /// Cosmetic sub-cell glyphs (particles, sparkles).
@@ -298,8 +323,16 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
     let mut meshes = the_meshes(world, ctx, &camera, alpha);
     meshes.sort_unstable_by_key(|mesh| mesh.identity);
 
+    let mut water = the_water_bodies(world, alpha);
+    water.sort_unstable_by_key(|body| body.identity);
+
     let settings = world
         .get_resource::<GraphicsSettings>()
+        .cloned()
+        .unwrap_or_default();
+
+    let water_settings = world
+        .get_resource::<WaterSettings>()
         .cloned()
         .unwrap_or_default();
 
@@ -315,6 +348,8 @@ pub fn extract(world: &mut World, ctx: &ExtractCtx) -> RenderWorld {
         sprites,
         lights,
         meshes,
+        water,
+        water_settings,
         settings,
         free_glyphs: Vec::new(),
     }
@@ -529,6 +564,32 @@ fn the_meshes(
     meshes
 }
 
+/// The bodies of water, not yet sorted.
+///
+/// A body of water has no cull against the picture: its region is on the
+/// ground, and the pass that shades it is the one that knows whether a
+/// pixel is over it.
+fn the_water_bodies(world: &mut World, alpha: u8) -> Vec<ExtractedWaterBody> {
+    let mut bodies = Vec::new();
+    let mut state = world.query::<(
+        &Identity,
+        &Transform25,
+        Option<&PreviousTransform>,
+        &WaterBody,
+    )>();
+    for (identity, transform, previous, body) in state.iter(world) {
+        let (position, _) = interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
+        bodies.push(ExtractedWaterBody {
+            identity: identity.0,
+            position,
+            level: body.level,
+            size: body.size,
+            tile_material: body.tile_material,
+        });
+    }
+    bodies
+}
+
 /// The camera that draws: the one with the lowest identity, when there
 /// is more than one.
 fn the_camera(world: &mut World) -> Option<Camera25> {
@@ -647,9 +708,10 @@ mod tests {
     use gf_core::ids::SimId;
     use gf_world::components::{
         Identity, Light25, LightKind, Mesh25, Orientation25, PreviousOrientation, Sprite,
-        TileLayer, Transform25,
+        TileLayer, Transform25, WaterBody,
     };
     use gf_world::ecs::Entity;
+    use gf_world::settings::WaterSettings;
 
     /// The context of a test: the oblique projection, a picture of 96 by
     /// 96 pixels, no fraction of a tick.
@@ -1034,6 +1096,65 @@ mod tests {
             .map(|mesh| mesh.identity.as_u64())
             .collect();
         assert_eq!(identities, vec![1, 2, 3]);
+    }
+
+    /// A body of water that stands somewhere, at a level above the ground.
+    fn water_entity(world: &mut World, id: u64, x: i32, y: i32, level: i32) {
+        world.spawn((
+            Identity(SimId::new(id)),
+            Transform25 {
+                position: Vec2Fx::new(x, y),
+                height: 0,
+            },
+            WaterBody {
+                level,
+                size: Vec2Fx::new(1024, 1024),
+                tile_material: Some(2),
+            },
+        ));
+    }
+
+    #[test]
+    fn a_body_of_water_is_extracted_where_it_stands() {
+        let mut world = World::new();
+        water_entity(&mut world, 1, 512, 1024, 64);
+
+        let rendered = extract(&mut world, &ctx(Some((96, 96)), 1.0));
+
+        assert_eq!(rendered.water.len(), 1);
+        let body = &rendered.water[0];
+        assert_eq!(body.identity, SimId::new(1));
+        assert_eq!(body.position, Vec2Fx::new(512, 1024));
+        assert_eq!(body.level, 64, "a quarter of a unit above the ground");
+        assert_eq!(body.size, Vec2Fx::new(1024, 1024));
+        assert_eq!(body.tile_material, Some(2));
+    }
+
+    #[test]
+    fn the_water_settings_of_the_world_come_with_the_extract() {
+        let mut world = World::new();
+        world.insert_resource(WaterSettings::pond());
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert_eq!(rendered.water_settings.absorption_k, 0.5);
+        assert_eq!(
+            rendered
+                .water_settings
+                .exemption
+                .map(|exemption| exemption.material),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn a_world_of_no_water_has_the_default_settings() {
+        let mut world = World::new();
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert_eq!(rendered.water.len(), 0);
+        assert_eq!(rendered.water_settings, WaterSettings::default());
     }
 
     #[test]
