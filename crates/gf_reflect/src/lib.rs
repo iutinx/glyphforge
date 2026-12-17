@@ -71,6 +71,8 @@ pub enum ReflectValue {
     Vec2Fx(Vec2Fx),
     /// Packed sRGB RGBA8 color `[r, g, b, a]`.
     Rgba8([u8; 4]),
+    /// Optional packed sRGB RGBA8 color (e.g. a field that may be unset).
+    OptionRgba8(Option<[u8; 4]>),
     /// Stable asset UUID.
     AssetId(AssetId),
     /// Deterministic simulation entity identity.
@@ -219,6 +221,12 @@ impl_primitive_reflect!(Vec2Fx, "Vec2Fx", Vec2Fx, "Vec2Fx");
 impl_primitive_reflect!(AssetId, "AssetId", AssetId, "AssetId");
 impl_primitive_reflect!(SimId, "SimId", SimId, "SimId");
 impl_primitive_reflect!(Option<SimId>, "Option<SimId>", OptionSimId, "Option<SimId>");
+impl_primitive_reflect!(
+    Option<[u8; 4]>,
+    "Option<Rgba8>",
+    OptionRgba8,
+    "Option<Rgba8>"
+);
 
 impl Reflect for [u8; 4] {
     fn type_info() -> &'static TypeInfo {

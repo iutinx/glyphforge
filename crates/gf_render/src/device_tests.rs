@@ -37,6 +37,7 @@ use crate::water::{VisibilityTarget, WaterMask, WaterPass, water_path, water_ter
 use gf_core::fixed::Vec2Fx;
 use gf_core::ids::SimId;
 use gf_world::LightKind;
+use gf_world::Orientation25;
 use gf_world::projection::ScreenPoint;
 use gf_world::settings::WaterSettings;
 
@@ -1555,6 +1556,8 @@ fn lighting_lights() -> Vec<ExtractedLight> {
             radius: 1024,
             intensity: 255,
             colour: Rgba8::WHITE,
+            orientation: Orientation25::default(),
+            ground_colour: None,
         },
         ExtractedLight {
             identity: SimId::new(2),
@@ -1564,28 +1567,62 @@ fn lighting_lights() -> Vec<ExtractedLight> {
             radius: 0,
             intensity: 64,
             colour: Rgba8::WHITE,
+            orientation: Orientation25::default(),
+            ground_colour: None,
         },
     ]
 }
 
-/// The lighting pass lights what the shader says.
-///
-/// The scene is drawn into the G-buffer, the lights are handed over, and
-/// the lit target is read back: a pixel of a tile is lit the way the CPU
-/// side of the shader says, from the inverse of the projection, the
-/// normal the G-buffer holds and the lights as the pass hands them to
-/// the GPU.
-#[test]
-fn the_lighting_pass_lights_what_the_shader_says() {
-    let _guard = gpu_lock();
-    let Some(context) = context() else {
-        return;
-    };
-    let (mut store, tileset) = scene_tilesets();
+/// The lights of the key light test: a sun overhead, and the two tones of
+/// the world's light.
+fn key_lights() -> Vec<ExtractedLight> {
+    vec![
+        ExtractedLight {
+            identity: SimId::new(1),
+            kind: LightKind::Directional,
+            position: Vec2Fx::ZERO,
+            height: 0,
+            radius: 0,
+            intensity: 255,
+            colour: Rgba8::WHITE,
+            orientation: Orientation25::from_degrees(0.0, 90.0),
+            ground_colour: None,
+        },
+        ExtractedLight {
+            identity: SimId::new(2),
+            kind: LightKind::Ambient,
+            position: Vec2Fx::ZERO,
+            height: 0,
+            radius: 0,
+            intensity: 255,
+            colour: Rgba8::new(116, 134, 166, 255),
+            orientation: Orientation25::default(),
+            ground_colour: Some(Rgba8::new(60, 58, 56, 255)),
+        },
+    ]
+}
 
+/// One lit pixel of the lighting test, and the parts of it a test holds the
+/// shader to.
+struct LitPixel {
+    /// The bytes of the lit target.
+    bytes: Vec<u8>,
+    /// How many bytes a row of the target is.
+    bytes_per_row: u64,
+    /// The colour of the surface, in linear light.
+    albedo: [f32; 3],
+    /// The way the surface faces.
+    normal: [f32; 3],
+    /// Where the surface is, in units.
+    world: [f32; 3],
+}
+
+/// Draws the scene of the lighting test with `lights` and reads back the
+/// pixel in the middle of the near tile.
+fn lit_pixel(context: &GpuContext, lights: &[ExtractedLight]) -> LitPixel {
+    let (mut store, tileset) = scene_tilesets();
     let size = UVec2::new(24, 16);
     let camera = scene_camera();
-    let lights = lighting_lights();
     let render = RenderWorld {
         camera: Some(camera),
         tile_layers: vec![scene_layer(1, tileset, 0, 0, 0, 2, vec![1, 2, 3, 1])],
@@ -1603,38 +1640,36 @@ fn the_lighting_pass_lights_what_the_shader_says() {
     );
 
     let gbuffer = GBuffer::new(context.device(), size);
-    let mut scene = ScenePass::new(&context).expect("the scene shader validates");
+    let mut scene = ScenePass::new(context).expect("the scene shader validates");
     scene
         .draw(
-            &context,
+            context,
             &gbuffer,
             &frame,
-            &no_sheets(&context),
-            &no_texture_sets(&context),
+            &no_sheets(context),
+            &no_texture_sets(context),
             None,
             0,
         )
         .expect("the scene is drawn");
 
     let lit = LitTarget::new(context.device(), size);
-    let mut lighting = LightingPass::new(&context).expect("the lighting shader validates");
+    let mut lighting = LightingPass::new(context).expect("the lighting shader validates");
     lighting
         .draw(
-            &context,
+            context,
             &gbuffer,
             &lit,
             render.camera.as_ref().expect("there is a camera"),
-            &lights,
+            lights,
             None,
             0,
         )
         .expect("the lighting is drawn");
 
-    let bytes = read_texture_block(&context, lit.texture(), size, 8).expect("the lit is read");
-    let bytes_per_row = u64::from(size.x) * 8;
+    let bytes = read_texture_block(context, lit.texture(), size, 8).expect("the lit is read");
 
-    // The pixel in the middle of the near tile: a tile is there, and the
-    // lamp is over it.
+    // The pixel in the middle of the near tile.
     let (px, py) = (3.5_f64, 15.5_f64);
     let (index, _, along) = covering(&frame, f64::from(size.y), px, py).expect("a tile is there");
     let instance = frame.instances[index];
@@ -1655,25 +1690,29 @@ fn the_lighting_pass_lights_what_the_shader_says() {
         .expect("the oblique view has an inverse");
 
     let surface = Rgba8::unpack(instance.albedo);
-    let albedo = surface.to_linear();
     let facing = Rgba8::unpack(instance.normal);
-    let normal = [
-        f32::from(facing.r) / 255.0 * 2.0 - 1.0,
-        f32::from(facing.g) / 255.0 * 2.0 - 1.0,
-        f32::from(facing.b) / 255.0 * 2.0 - 1.0,
-    ];
+    LitPixel {
+        bytes_per_row: u64::from(size.x) * 8,
+        albedo: [
+            as_f32(surface.to_linear()[0]),
+            as_f32(surface.to_linear()[1]),
+            as_f32(surface.to_linear()[2]),
+        ],
+        normal: [
+            f32::from(facing.r) / 255.0 * 2.0 - 1.0,
+            f32::from(facing.g) / 255.0 * 2.0 - 1.0,
+            f32::from(facing.b) / 255.0 * 2.0 - 1.0,
+        ],
+        world: [world.x, world.y, world.z],
+        bytes,
+    }
+}
 
-    let handed = gpu_lights(&lights);
-    let ambient = [handed.ambient[0], handed.ambient[1], handed.ambient[2]];
-    let expected = shade(
-        [as_f32(albedo[0]), as_f32(albedo[1]), as_f32(albedo[2])],
-        normal,
-        [world.x, world.y, world.z],
-        ambient,
-        &handed.lights,
-    );
-
-    let drawn = lit_at(&bytes, bytes_per_row, 3, 15);
+/// Holds the lit pixel the pass drew against the CPU side of the shader.
+fn the_shader_agrees_with_the_cpu(lights: &[ExtractedLight], pixel: &LitPixel) {
+    let handed = gpu_lights(lights);
+    let expected = shade(pixel.albedo, pixel.normal, pixel.world, &handed);
+    let drawn = lit_at(&pixel.bytes, pixel.bytes_per_row, 3, 15);
     for (channel, value) in expected.iter().enumerate() {
         assert!(
             (drawn[channel] - value).abs() < 0.03,
@@ -1685,9 +1724,41 @@ fn the_lighting_pass_lights_what_the_shader_says() {
     assert!(drawn[3] > 0.99, "a surface is there: {}", drawn[3]);
 
     // Where nothing is drawn, nothing is lit.
-    let empty = lit_at(&bytes, bytes_per_row, 12, 3);
+    let empty = lit_at(&pixel.bytes, pixel.bytes_per_row, 12, 3);
     assert!(empty[0].abs() < 1.0e-6, "nothing is lit: {}", empty[0]);
     assert!(empty[3].abs() < 1.0e-6, "nothing is there: {}", empty[3]);
+}
+
+/// The lighting pass lights what the shader says.
+///
+/// The scene is drawn into the G-buffer, the lights are handed over, and
+/// the lit target is read back: a pixel of a tile is lit the way the CPU
+/// side of the shader says, from the inverse of the projection, the
+/// normal the G-buffer holds and the lights as the pass hands them to
+/// the GPU.
+#[test]
+fn the_lighting_pass_lights_what_the_shader_says() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let lights = lighting_lights();
+    let pixel = lit_pixel(&context, &lights);
+    the_shader_agrees_with_the_cpu(&lights, &pixel);
+}
+
+/// The key light and the two-tone ambient are lit the way the CPU says: the
+/// sun overhead lights a surface that faces up, and the ground's colour is
+/// the one a surface that faces down takes.
+#[test]
+fn the_key_light_and_the_two_tone_ambient_light_what_the_shader_says() {
+    let _guard = gpu_lock();
+    let Some(context) = context() else {
+        return;
+    };
+    let lights = key_lights();
+    let pixel = lit_pixel(&context, &lights);
+    the_shader_agrees_with_the_cpu(&lights, &pixel);
 }
 
 /// A body of water over a region, of the material the tiles name.
@@ -2332,6 +2403,8 @@ fn a_painted_layer_carries_its_own_shadow() {
             radius: 0,
             intensity: 255,
             colour: Rgba8::new(255, 255, 255, 255),
+            orientation: Orientation25::default(),
+            ground_colour: None,
         }],
         ..RenderWorld::default()
     };

@@ -54,12 +54,14 @@ pub const LIGHTING_SHADER_NAME: &str = "lighting";
 /// The body of the pass.
 const PASS_BODY: &str = include_str!("shaders/lighting.wgsl");
 
-/// The uniforms of the pass: the picture, the camera and the projection.
+/// The uniforms of the pass: the picture, the camera, the projection, the
+/// light of the world and the key light.
 ///
 /// The layout is the one the shader reads, and the offsets are checked by
 /// the tests, the way the layer uniforms are (docs/architecture.md 8.4).
-/// The `ambient` is a `vec4`, so it sits on a sixteen byte edge; the rest
-/// are scalars and `vec2`s, which is why they come first.
+/// The two ambients and the key are `vec4`s, so they sit on sixteen byte
+/// edges; the scalars and `vec2`s, which are not, come between them and
+/// after them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LightingUniforms {
@@ -76,17 +78,25 @@ pub struct LightingUniforms {
     pub depth_a: f32,
     /// How much a step up counts in the depth.
     pub depth_b: f32,
-    /// The light of the world itself, in linear light, already as bright
-    /// as it is: red, green, blue, and a fourth number that is not used.
+    /// The light of the world itself for a surface that faces up, in linear
+    /// light, already as bright as it is.
     pub ambient: [f32; 4],
+    /// The light of the world itself for a surface that faces down. The
+    /// sky's when the scene has no ground colour, which is a flat ambient.
+    pub ambient_ground: [f32; 4],
     /// How many pixels a unit of the world is, with the zoom.
     pub scale: f32,
     /// How high the camera is, in units.
     pub camera_height: f32,
     /// How many point lights the frame has.
     pub light_count: u32,
-    /// Padding, so that the struct is a whole number of sixteen bytes.
+    /// Padding, so that the key light follows on a sixteen byte edge.
     pub padding: f32,
+    /// The direction the key light comes from: x, y, z, and whether there
+    /// is one at all in the fourth number.
+    pub key_direction: [f32; 4],
+    /// The key light: the colour in linear light, and how bright out of one.
+    pub key_colour: [f32; 4],
 }
 
 /// A point light, as the GPU lights with it.
@@ -193,6 +203,7 @@ pub struct LightingPass {
     uniforms: Buffer,
     lights: Buffer,
     warned: bool,
+    warned_key: bool,
 }
 
 impl LightingPass {
@@ -234,6 +245,7 @@ impl LightingPass {
             uniforms,
             lights,
             warned: false,
+            warned_key: false,
         })
     }
 
@@ -250,7 +262,9 @@ impl LightingPass {
                     ty: BindingType::Buffer {
                         ty: BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(64),
+                        min_binding_size: NonZeroU64::new(
+                            u64::try_from(std::mem::size_of::<LightingUniforms>()).unwrap_or(64),
+                        ),
                     },
                     count: None,
                 },
@@ -299,7 +313,7 @@ impl LightingPass {
     /// # Errors
     ///
     /// Returns an error when the pipeline cannot be built.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn draw(
         &mut self,
         context: &GpuContext,
@@ -311,6 +325,18 @@ impl LightingPass {
         part: u32,
     ) -> Result<(), RenderError> {
         let pipeline = Self::pipeline(&self.device, &self.library, &self.layout, &mut self.cache)?;
+
+        let keys = lights
+            .iter()
+            .filter(|light| light.kind == LightKind::Directional)
+            .count();
+        if keys > 1 && !self.warned_key {
+            tracing::warn!(
+                keys,
+                "the frame has more than one key light; the first in the order of their identities is used"
+            );
+            self.warned_key = true;
+        }
 
         let mut frame = gpu_lights(lights);
         let held = usize::try_from(MAX_LIGHTS).unwrap_or(usize::MAX);
@@ -326,6 +352,9 @@ impl LightingPass {
             frame.lights.truncate(held);
         }
 
+        let key_direction = frame.key.map_or([0.0_f32; 4], |key| {
+            [key.direction[0], key.direction[1], key.direction[2], 1.0]
+        });
         let uniforms = LightingUniforms {
             size: [pixels(lit.size.x), pixels(lit.size.y)],
             camera: [units(camera.position.x), units(camera.position.y)],
@@ -334,10 +363,13 @@ impl LightingPass {
             depth_a: camera.projection.depth_a,
             depth_b: camera.projection.depth_b,
             ambient: frame.ambient,
+            ambient_ground: frame.ambient_ground,
             scale: camera.projection.scale(camera.zoom),
             camera_height: units(camera.height),
             light_count: u32::try_from(frame.lights.len()).unwrap_or(u32::MAX),
             padding: 0.0,
+            key_direction,
+            key_colour: frame.key.map_or([0.0_f32; 4], |key| key.colour),
         };
         context
             .queue()
@@ -492,14 +524,20 @@ impl LightingPass {
 
 /// The lights of a frame, as the GPU lights with them.
 ///
-/// The ambient lights have no place, so they are summed into one term —
-/// the order of the identities is the order they are handed over in, so
-/// the sum is the same on every machine — and the point lights become the
-/// list of the shader. A light that is neither kind is left out.
+/// The ambient lights have no place, so they are summed into the two terms
+/// of the world's light — the order of the identities is the order they are
+/// handed over in, so the sum is the same on every machine — and the point
+/// lights become the list of the shader. The first directional light of the
+/// order becomes the key; a second one is left out, the way the water pass
+/// leaves out a second body of water. A light that is none of the three
+/// kinds is left out.
 #[must_use]
 pub fn gpu_lights(lights: &[ExtractedLight]) -> FrameLights {
     let mut ambient = [0.0_f32; 4];
+    let mut ground = [0.0_f32; 4];
+    let mut any_ground = false;
     let mut points = Vec::new();
+    let mut key = None;
     for light in lights {
         match light.kind {
             LightKind::Ambient => {
@@ -508,6 +546,15 @@ pub fn gpu_lights(lights: &[ExtractedLight]) -> FrameLights {
                 ambient[0] += as_f32(colour[0]) * brightness;
                 ambient[1] += as_f32(colour[1]) * brightness;
                 ambient[2] += as_f32(colour[2]) * brightness;
+                // An ambient light that says no ground colour is flat: it
+                // adds nothing to the ground term.
+                if let Some(colour) = light.ground_colour {
+                    let below = colour.to_linear();
+                    ground[0] += as_f32(below[0]) * brightness;
+                    ground[1] += as_f32(below[1]) * brightness;
+                    ground[2] += as_f32(below[2]) * brightness;
+                    any_ground = true;
+                }
             }
             LightKind::Point => {
                 let colour = light.colour.to_linear();
@@ -526,11 +573,32 @@ pub fn gpu_lights(lights: &[ExtractedLight]) -> FrameLights {
                     ],
                 });
             }
+            LightKind::Directional => {
+                if key.is_none() {
+                    let colour = light.colour.to_linear();
+                    key = Some(KeyLight {
+                        direction: light.orientation.sun_direction(),
+                        colour: [
+                            as_f32(colour[0]),
+                            as_f32(colour[1]),
+                            as_f32(colour[2]),
+                            f32::from(light.intensity) / 255.0,
+                        ],
+                    });
+                }
+            }
         }
+    }
+    // A scene that says no ground colour is the flat ambient of the older
+    // engine: the ground term is the sky's.
+    if !any_ground {
+        ground = ambient;
     }
     FrameLights {
         lights: points,
         ambient,
+        ambient_ground: ground,
+        key,
     }
 }
 
@@ -539,8 +607,24 @@ pub fn gpu_lights(lights: &[ExtractedLight]) -> FrameLights {
 pub struct FrameLights {
     /// The point lights, in the order of their identities.
     pub lights: Vec<GpuLight>,
-    /// The light of the world itself, in linear light.
+    /// The light of the world itself for a surface that faces up, in linear
+    /// light.
     pub ambient: [f32; 4],
+    /// The light of the world itself for a surface that faces down; the
+    /// sky's when the scene has no ground colour, which is a flat ambient.
+    pub ambient_ground: [f32; 4],
+    /// The key light of the frame, when the scene has one.
+    pub key: Option<KeyLight>,
+}
+
+/// The key light of a frame: where it comes from, and what it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct KeyLight {
+    /// The direction the light comes from, a unit vector: x to the right, y
+    /// forward and z up. The light travels the other way.
+    pub direction: [f32; 3],
+    /// What it is: the colour in linear light, and how bright out of one.
+    pub colour: [f32; 4],
 }
 
 /// The colour a surface is lit with, from the parts of it.
@@ -549,15 +633,18 @@ pub struct FrameLights {
 /// together: the same formula, the same order, the same numbers
 /// (docs/architecture.md 8.9).
 #[must_use]
-pub fn shade(
-    albedo: [f32; 3],
-    normal: [f32; 3],
-    world: [f32; 3],
-    ambient: [f32; 3],
-    lights: &[GpuLight],
-) -> [f32; 3] {
-    let mut light = ambient;
-    for lamp in lights {
+pub fn shade(albedo: [f32; 3], normal: [f32; 3], world: [f32; 3], frame: &FrameLights) -> [f32; 3] {
+    // The two-tone ambient of the world: a surface that faces up takes the
+    // sky's light, and one that faces down takes the ground's.
+    let facing = (normal[2] * 0.5 + 0.5).clamp(0.0, 1.0);
+    let mut light = mix(frame.ambient_ground, frame.ambient, facing);
+    if let Some(key) = frame.key {
+        let lambert = dot(normal, key.direction).max(0.0);
+        light[0] += key.colour[0] * key.colour[3] * lambert;
+        light[1] += key.colour[1] * key.colour[3] * lambert;
+        light[2] += key.colour[2] * key.colour[3] * lambert;
+    }
+    for lamp in &frame.lights {
         let to_light = [
             lamp.place[0] - world[0],
             lamp.place[1] - world[1],
@@ -576,6 +663,15 @@ pub fn shade(
         albedo[1] * light[1],
         albedo[2] * light[2],
     ]
+}
+
+/// One colour, so much of the way from the first to the second.
+fn mix(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
+    let mut out = [0.0_f32; 4];
+    for (index, value) in out.iter_mut().enumerate() {
+        *value = from[index] * (1.0 - t) + to[index] * t;
+    }
+    out
 }
 
 /// How much of a light reaches a place, out of one.
@@ -647,12 +743,28 @@ mod tests {
             radius: 256,
             intensity: 200,
             colour,
+            orientation: gf_world::Orientation25::default(),
+            ground_colour: None,
         }
+    }
+
+    /// A key light as the extract hands it over.
+    fn key_light(id: u64, yaw: f32, pitch: f32, colour: Rgba8) -> ExtractedLight {
+        let mut light = extracted(id, LightKind::Directional, 0, 0, 0, colour);
+        light.orientation = gf_world::Orientation25::from_degrees(yaw, pitch);
+        light.intensity = 255;
+        light
+    }
+
+    /// The lights of a frame with nothing in it.
+    fn empty_frame() -> FrameLights {
+        FrameLights::default()
     }
 
     #[test]
     fn the_uniforms_are_a_whole_number_of_sixteen_bytes() {
         assert_eq!(size_of::<LightingUniforms>() % 16, 0);
+        assert_eq!(size_of::<LightingUniforms>(), 112);
     }
 
     #[test]
@@ -664,9 +776,13 @@ mod tests {
         assert_eq!(offset_of!(LightingUniforms, depth_a), 24);
         assert_eq!(offset_of!(LightingUniforms, depth_b), 28);
         assert_eq!(offset_of!(LightingUniforms, ambient), 32);
-        assert_eq!(offset_of!(LightingUniforms, scale), 48);
-        assert_eq!(offset_of!(LightingUniforms, camera_height), 52);
-        assert_eq!(offset_of!(LightingUniforms, light_count), 56);
+        assert_eq!(offset_of!(LightingUniforms, ambient_ground), 48);
+        assert_eq!(offset_of!(LightingUniforms, scale), 64);
+        assert_eq!(offset_of!(LightingUniforms, camera_height), 68);
+        assert_eq!(offset_of!(LightingUniforms, light_count), 72);
+        assert_eq!(offset_of!(LightingUniforms, padding), 76);
+        assert_eq!(offset_of!(LightingUniforms, key_direction), 80);
+        assert_eq!(offset_of!(LightingUniforms, key_colour), 96);
     }
 
     #[test]
@@ -689,6 +805,51 @@ mod tests {
         assert!((frame.ambient[0] - red).abs() < 1.0e-5);
         assert!(frame.ambient[1].abs() < 1.0e-6);
         assert!((frame.ambient[2] - blue).abs() < 1.0e-5);
+        // Neither of them says a ground colour, so the ambient is flat.
+        assert_eq!(frame.ambient_ground, frame.ambient);
+        assert!(frame.key.is_none());
+    }
+
+    #[test]
+    fn an_ambient_light_with_a_ground_colour_lights_the_two_tones() {
+        let mut light = extracted(
+            1,
+            LightKind::Ambient,
+            0,
+            0,
+            0,
+            Rgba8::new(255, 255, 255, 255),
+        );
+        light.ground_colour = Some(Rgba8::new(0, 0, 0, 255));
+        light.intensity = 255;
+
+        let frame = gpu_lights(&[light]);
+
+        assert!(frame.ambient[0] > 0.99, "the sky is white");
+        assert!(frame.ambient_ground[0] < 1.0e-6, "the ground is black");
+    }
+
+    #[test]
+    fn the_first_key_light_of_the_order_is_the_one_that_is_used() {
+        let lights = [
+            key_light(2, 0.0, 0.0, Rgba8::new(255, 0, 0, 255)),
+            key_light(1, 90.0, 0.0, Rgba8::new(0, 0, 255, 255)),
+        ];
+        let frame = gpu_lights(&lights);
+
+        let key = frame.key.expect("the key light is there");
+        // The identity 2 comes first in the order the extract hands over.
+        assert!((key.direction[0]).abs() < 1.0e-6);
+        assert!((key.direction[1] - 1.0).abs() < 1.0e-6, "yaw 0 is ahead");
+        assert!(key.colour[0] > 0.99 && key.colour[1].abs() < 1.0e-6);
+        assert!((key.colour[3] - 1.0).abs() < 1.0e-6, "the intensity is 255");
+    }
+
+    #[test]
+    fn a_key_light_without_an_orientation_faces_ahead() {
+        let frame = gpu_lights(&[extracted(1, LightKind::Directional, 0, 0, 0, Rgba8::WHITE)]);
+        let key = frame.key.expect("the key light is there");
+        assert!((key.direction[1] - 1.0).abs() < 1.0e-6);
     }
 
     #[test]
@@ -715,16 +876,63 @@ mod tests {
     #[test]
     fn a_surface_is_lit_by_the_ambient_light_alone() {
         let albedo = [0.5, 0.25, 0.125];
-        let lit = shade(
-            albedo,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 0.0],
-            [0.2, 0.2, 0.2],
-            &[],
-        );
+        let mut frame = empty_frame();
+        frame.ambient = [0.2, 0.2, 0.2, 0.0];
+        frame.ambient_ground = frame.ambient;
+        let lit = shade(albedo, [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], &frame);
         assert!((lit[0] - 0.1).abs() < 1.0e-6);
         assert!((lit[1] - 0.05).abs() < 1.0e-6);
         assert!((lit[2] - 0.025).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_surface_that_faces_down_takes_the_light_of_the_ground() {
+        let albedo = [1.0, 1.0, 1.0];
+        let mut frame = empty_frame();
+        frame.ambient = [1.0, 0.0, 0.0, 0.0];
+        frame.ambient_ground = [0.0, 0.0, 1.0, 0.0];
+
+        // Up: the sky's red. Down: the ground's blue. Sideways: half of
+        // each, the way the mockup mixes the two tones.
+        let up = shade(albedo, [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], &frame);
+        assert!(up[0] > 0.99 && up[2].abs() < 1.0e-6);
+        let down = shade(albedo, [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], &frame);
+        assert!(down[2] > 0.99 && down[0].abs() < 1.0e-6);
+        let side = shade(albedo, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], &frame);
+        assert!((side[0] - 0.5).abs() < 1.0e-6 && (side[2] - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn the_key_light_lights_a_surface_that_faces_it() {
+        let albedo = [1.0, 1.0, 1.0];
+        let mut frame = empty_frame();
+        frame.key = Some(KeyLight {
+            direction: [0.0, 0.0, 1.0],
+            colour: [1.0, 1.0, 1.0, 1.0],
+        });
+
+        // Overhead, so a surface that faces up is fully lit.
+        let up = shade(albedo, [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], &frame);
+        assert!(up[0] > 0.99, "the key is overhead: {}", up[0]);
+        // Facing away: nothing.
+        let back = shade(albedo, [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], &frame);
+        assert!(back[0].abs() < 1.0e-6, "facing away: {}", back[0]);
+        // A surface that faces the light at forty-five degrees takes half.
+        let half = shade(
+            albedo,
+            [
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ],
+            [0.0, 0.0, 0.0],
+            &frame,
+        );
+        assert!(
+            (half[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1.0e-6,
+            "the Lambert term is the cosine: {}",
+            half[0]
+        );
     }
 
     #[test]
@@ -734,19 +942,19 @@ mod tests {
             place: [0.0, 0.0, 1.0, 10.0],
             tint: [1.0, 1.0, 1.0, 1.0],
         };
-        let lights = [lamp];
-        let dark = [0.0, 0.0, 0.0];
+        let mut frame = empty_frame();
+        frame.lights = vec![lamp];
 
         // Straight under the light, and facing up: fully lit.
-        let under = shade(albedo, [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], dark, &lights);
+        let under = shade(albedo, [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], &frame);
         assert!(under[0] > 0.9, "the light is straight above: {}", under[0]);
 
         // A hundred units away, when the light reaches ten: nothing.
-        let far = shade(albedo, [0.0, 0.0, 1.0], [100.0, 0.0, 0.0], dark, &lights);
+        let far = shade(albedo, [0.0, 0.0, 1.0], [100.0, 0.0, 0.0], &frame);
         assert!(far[0] < 1.0e-6, "out of reach: {}", far[0]);
 
         // Facing away from the light: nothing.
-        let back = shade(albedo, [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], dark, &lights);
+        let back = shade(albedo, [0.0, 0.0, -1.0], [0.0, 0.0, 0.0], &frame);
         assert!(back[0] < 1.0e-6, "facing away: {}", back[0]);
     }
 

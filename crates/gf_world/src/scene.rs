@@ -20,22 +20,25 @@ use crate::components::{
 use crate::ecs::{Entity, World, sorted_by_identity, spawn};
 
 /// Current format version for `*.scene.ron` files.
-pub const SCENE_FILE_VERSION: u32 = 3;
+pub const SCENE_FILE_VERSION: u32 = 4;
 
 /// Current format version for `*.prefab.ron` files.
 pub const PREFAB_FILE_VERSION: u32 = 2;
 
 /// Migration table for scene files.
 ///
-/// Version 2 adds the painted layer of an entity, and nothing else; version
-/// 3 adds the mesh, the orientation and the body of water of an entity
-/// (ADR 0009). Nothing of either is in the older file: the fields have
-/// defaults, so a file of an earlier version is a file of version 3 that
-/// does not say them, and the steps only move the version of the file. The
-/// scene of the slice is written by hand and by the editor, so the steps
-/// are the textual ones the glyph materials use, and not a round trip
-/// through the value (a value of a scene does not survive: `kind: Point` is
-/// a unit of an enum in the value, and the reader would lose it).
+/// Version 2 adds the painted layer of an entity, version 3 adds the mesh,
+/// the orientation and the body of water of an entity (ADR 0009), and
+/// version 4 adds the ground colour of an ambient light and the key light
+/// itself, whose direction is the orientation of the entity (ADR 0009,
+/// M13f). Nothing of any of them is in the older file: the fields have
+/// defaults, so a file of an earlier version is a file of the engine's
+/// version that does not say them, and the steps only move the version of
+/// the file. The scene of the slice is written by hand and by the editor,
+/// so the steps are the textual ones the glyph materials use, and not a
+/// round trip through the value (a value of a scene does not survive:
+/// `kind: Point` is a unit of an enum in the value, and the reader would
+/// lose it).
 const SCENE_MIGRATIONS: &[Migration] = &[
     Migration {
         from: 1,
@@ -44,6 +47,10 @@ const SCENE_MIGRATIONS: &[Migration] = &[
     Migration {
         from: 2,
         migrate: |bytes| bump_version(bytes, 2, 3),
+    },
+    Migration {
+        from: 3,
+        migrate: |bytes| bump_version(bytes, 3, 4),
     },
 ];
 
@@ -573,7 +580,81 @@ mod tests {
             &["entities"],
         )
         .expect("the chain of migrations runs");
-        assert_eq!(scene.version, 3);
+        assert_eq!(scene.version, SCENE_FILE_VERSION);
+    }
+
+    #[test]
+    fn a_scene_carries_a_key_light_and_its_two_tone_ambient() {
+        // ADR 0009, M13f: the key light of a biome is a directional light
+        // whose direction is the orientation of its entity, and an ambient
+        // light may say the colour it has from below.
+        let text = r#"(
+    version: 4,
+    name: "pond",
+    entities: [
+        (
+            name: Some("dawn_light"),
+            orientation: Some((yaw: -29440, pitch: 9984)),
+            light: Some((kind: Directional, radius: 0, intensity: 255, colour: (r: 255, g: 217, b: 160, a: 255))),
+        ),
+        (
+            name: Some("ambient"),
+            light: Some((kind: Ambient, radius: 0, intensity: 175, colour: (r: 116, g: 134, b: 166, a: 255), ground_colour: Some((r: 60, g: 58, b: 56, a: 255)))),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = ron::de::from_str(text).expect("the scene is read");
+        let key = scene.entities[0]
+            .light
+            .as_ref()
+            .expect("the key light is there");
+        assert_eq!(key.kind, crate::components::LightKind::Directional);
+        assert_eq!(
+            scene.entities[0].orientation,
+            Some(Orientation25 {
+                yaw: -29440,
+                pitch: 9984
+            })
+        );
+        let ambient = scene.entities[1]
+            .light
+            .as_ref()
+            .expect("the ambient is there");
+        assert_eq!(ambient.ground_colour, Some(Rgba8::new(60, 58, 56, 255)));
+    }
+
+    #[test]
+    fn a_scene_of_version_three_migrates_to_the_version_of_the_engine() {
+        // Version 4 adds the ground colour of an ambient light, and a file
+        // of version 3 is a file of version 4 that does not say it: the
+        // step moves the version and the data is kept.
+        let text = r#"(
+    version: 3,
+    name: "pond",
+    entities: [
+        (
+            name: Some("ambient"),
+            light: Some((kind: Ambient, radius: 0, intensity: 175, colour: (r: 116, g: 134, b: 166, a: 255))),
+        ),
+    ],
+)"#;
+        let scene: SceneFile = read_versioned(
+            text.as_bytes(),
+            Path::new("scenes/pond.scene.ron"),
+            SCENE_MIGRATIONS,
+            true,
+            &["entities"],
+        )
+        .expect("the scene of version 3 is migrated");
+        assert_eq!(scene.version, SCENE_FILE_VERSION);
+        let light = scene.entities[0]
+            .light
+            .as_ref()
+            .expect("the ambient survives");
+        assert_eq!(
+            light.ground_colour, None,
+            "the flat ambient of an older scene"
+        );
     }
 
     #[test]

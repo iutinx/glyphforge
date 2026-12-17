@@ -80,8 +80,10 @@ pub struct Sprite {
 /// is the same on every machine (docs/architecture.md 6.2). Zero is
 /// straight ahead (down the y axis) and no pitch.
 ///
-/// The component is the *orientation* of a model; where it is, is the
-/// transform of the entity, the way it is for everything else.
+/// The component is the *orientation* of a model, and the direction a
+/// directional light comes from (`LightKind::Directional`); where the
+/// thing is, is the transform of the entity, the way it is for everything
+/// else in the world.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Orientation25 {
     /// How far it is turned around the up axis, in sub-degrees.
@@ -141,6 +143,27 @@ impl Orientation25 {
     #[allow(clippy::cast_precision_loss)]
     pub fn pitch_radians(&self) -> f32 {
         self.pitch as f32 * RADIANS_PER_SUB_DEGREE
+    }
+
+    /// The direction a directional light comes from (ADR 0009, the biome
+    /// light of M13f).
+    ///
+    /// The yaw is the azimuth, measured from straight ahead (down the y
+    /// axis) toward the right (the x axis), and the pitch is how high the
+    /// sun stands: zero is the horizon, 90 degrees is overhead. The light
+    /// itself travels the other way, so the lighting pass takes the
+    /// Lambert term against this direction, not its opposite. The
+    /// trigonometry is the deterministic one of `gf_core::dmath`, so the
+    /// direction is the same on every machine (docs/architecture.md 6.2).
+    #[must_use]
+    pub fn sun_direction(&self) -> [f32; 3] {
+        let yaw = self.yaw_radians();
+        let pitch = self.pitch_radians();
+        let sine = gf_core::dmath::sinf(yaw);
+        let cosine = gf_core::dmath::cosf(yaw);
+        let rise = gf_core::dmath::sinf(pitch);
+        let flat = gf_core::dmath::cosf(pitch);
+        [flat * sine, flat * cosine, rise]
     }
 }
 
@@ -317,6 +340,12 @@ pub struct Light25 {
     /// surface, and it has no coverage.
     #[serde(default = "white_light")]
     pub colour: Rgba8,
+    /// The colour an ambient light has from below, in sRGB (ADR 0009, the
+    /// two-tone ambient of M13f). `None` is the flat ambient of the older
+    /// scenes: the light is [`Self::colour`] in every direction. The kind
+    /// it belongs to is [`LightKind::Ambient`]; the other kinds ignore it.
+    #[serde(default)]
+    pub ground_colour: Option<Rgba8>,
 }
 
 /// The colour a light has when the file does not say one: white.
@@ -326,8 +355,9 @@ fn white_light() -> Rgba8 {
 
 /// The kinds of light.
 ///
-/// The directional light of the document (the sun) is not here yet: it
-/// needs a direction, and the slice that wants one is the lighting pass.
+/// The directional light is the key light of a biome (ADR 0009, M13f): it
+/// has no place and no falloff, only a direction, and that direction is the
+/// [`Orientation25`] of its entity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LightKind {
     /// The light of the world itself: it has no place.
@@ -335,6 +365,9 @@ pub enum LightKind {
     Ambient,
     /// The light of a lamp.
     Point,
+    /// The key light of a scene: a fixed direction, from the orientation
+    /// of the entity, with no place and no falloff.
+    Directional,
 }
 
 /// Where something stood one tick ago.
@@ -470,6 +503,74 @@ mod tests {
     #[test]
     fn the_light_of_the_world_is_ambient() {
         assert_eq!(LightKind::default(), LightKind::Ambient);
+    }
+
+    #[test]
+    fn a_light_carries_the_ground_colour_of_its_ambient() {
+        let light = Light25 {
+            kind: LightKind::Ambient,
+            radius: 0,
+            intensity: 175,
+            colour: Rgba8::new(116, 134, 166, 255),
+            ground_colour: Some(Rgba8::new(60, 58, 56, 255)),
+        };
+
+        // The flat ambient of an older scene has no ground colour.
+        let flat = Light25 {
+            kind: LightKind::Ambient,
+            radius: 0,
+            intensity: 175,
+            colour: Rgba8::new(116, 134, 166, 255),
+            ground_colour: None,
+        };
+        assert_eq!(flat.ground_colour, None);
+        assert_eq!(light.ground_colour, Some(Rgba8::new(60, 58, 56, 255)));
+    }
+
+    #[test]
+    fn the_sun_is_straight_ahead_at_the_horizon_by_default() {
+        // Zero is straight ahead (down the y axis) and no pitch: the light
+        // comes from the horizon in front of the camera.
+        let direction = Orientation25::default().sun_direction();
+        assert!((direction[0]).abs() < 1.0e-6);
+        assert!((direction[1] - 1.0).abs() < 1.0e-6);
+        assert!((direction[2]).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_yaw_of_ninety_degrees_puts_the_sun_to_the_right() {
+        let direction = Orientation25::from_degrees(90.0, 0.0).sun_direction();
+        assert!((direction[0] - 1.0).abs() < 1.0e-6);
+        assert!((direction[1]).abs() < 1.0e-6);
+        assert!((direction[2]).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_pitch_of_ninety_degrees_puts_the_sun_overhead() {
+        // Overhead is overhead whatever the azimuth is.
+        for yaw in [-180.0_f32, -45.0, 0.0, 90.0, 180.0] {
+            let direction = Orientation25::from_degrees(yaw, 90.0).sun_direction();
+            assert!(
+                (direction[2] - 1.0).abs() < 1.0e-5,
+                "the sun is overhead at yaw {yaw}: {direction:?}"
+            );
+            assert!(direction[0].abs() < 1.0e-4 && direction[1].abs() < 1.0e-4);
+        }
+    }
+
+    #[test]
+    fn the_dawn_sun_of_the_pond_is_the_mockups() {
+        // The mockup's pond key light is `L: [-0.62, -0.28, 0.55]`, which
+        // normalised is about `[-0.709, -0.320, 0.629]`; the scene says it
+        // as an azimuth and an elevation (docs/fisch_ascii_preview.html).
+        let direction = Orientation25::from_degrees(-115.0, 39.0).sun_direction();
+        let expected = [-0.709_f32, -0.320, 0.629];
+        for (got, wanted) in direction.into_iter().zip(expected) {
+            assert!(
+                (got - wanted).abs() < 0.02,
+                "the direction is {direction:?} and the mockup's is {expected:?}"
+            );
+        }
     }
 
     #[test]

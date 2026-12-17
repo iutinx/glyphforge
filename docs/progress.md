@@ -284,6 +284,41 @@ against the formula, the raised tile above the surface left untouched, and
 the pond with and without its body of water a different picture (over five
 thousand pixels of the lake). **775 tests pass.**
 
+Updated the next day: **M13f2a, the biome light**, and a scene has a sun.
+
+- **The key light is a direction, and it is the orientation of its entity.**
+  `LightKind::Directional` is the third kind beside the ambient and the
+  point light; it has no place and no falloff, and its direction is the
+  `Orientation25` of the entity that carries it — the yaw is the azimuth
+  from straight ahead, the pitch is how high the sun stands. The
+  trigonometry is `gf_core::dmath`, so the direction is the same on every
+  machine, and the tests pin it: the mockup's pond sun (`L: [-0.62, -0.28,
+  0.55]`) is an azimuth of −115° and an elevation of 39°. A scene with more
+  than one key light uses the first of the order of the identities and says
+  so once, the way the water pass leaves out a second body of water.
+- **The ambient is two-tone.** `Light25` has a `ground_colour`, and the
+  lighting pass mixes the sky's and the ground's light by how much of the
+  surface faces up (`n.z·0.5 + 0.5`), the mix of the mockup. A light that
+  says no ground colour is flat, which is what a scene of version 3 does:
+  `None` keeps the older scenes looking exactly as they did.
+- **The scene format is v4.** The migration chain gained a v3→v4 step, the
+  textual one the other steps are; a light with no transform is now at the
+  origin, so a sun can be authored without a place, and the editor's
+  hierarchy and inspector know the new kind and the new colour.
+- **The pond says its dawn.** `pond.scene.ron` is v4: the `dawn_light` is
+  the mockup's key (`#ffd9a0`, intensity 255, the orientation of the sun),
+  and the ambient carries the mockup's ground (`#3c3a38`) beside the colour
+  the pond was tuned with.
+
+Tests: the direction of an orientation (straight ahead, to the right,
+overhead, and the mockup's dawn sun), the ground colour and the flat
+fallback of `gpu_lights`, the first key light of the order, the uniform
+layout and its offsets, the CPU mirror of the two-tone ambient and the key
+light, the v3→v4 migration and the round trip of a scene with a sun, the
+extract of a key light, the reflection of the new field, and on a device the
+lit pixel held to the CPU **with a key light overhead and a two-tone
+ambient**. **790 tests pass.**
+
 ## 1. Where the repository stands
 
 Repository: `github.com/iutinx/glyphforge` (renamed from `gylphforge`; the
@@ -302,7 +337,7 @@ installs itself.
 | `m4-glyphize` | M4a–M4i (done) | `gf_cellgrid`: `GlyphMaterialFile`/`Asset`/`Loader`/`resolve` (ADR 0004), `GlyphSetFile`/`Loader`, `reference_glyphize`; `gf_render`: `MaterialRegistry`/`Table`, `GlyphizePass` (Modes A/B/C, edge overlay, colour rules, emissive target, temporal ping-pong), `PresentPass::create_external_layer`; `gf_gpu`: `#include` preprocessor; `sandbox`: live glyphized world + 7 `.glyphmat.ron` materials; ADR 0005. **518 tests passing.** |
 | `m5-effects` | S6 + M5a–M5h (done) | Spike S6 10k-tick determinism test (`gf_testing`); `RenderRng` (`gf_core`); `GraphicsSettings` + `vsync` (`gf_world`); `RenderPhase`/`PassSchedule`, `CellFxPass`, `WorldColorTarget` + `GlowPass`, `FreeGlyphPass` + `ParticleSystem`, `ScreenShake` + `PostFinalPass` (CRT/vignette/fog) (`gf_render`); `PaletteFile` + `GlyphMaterialFile` v1→v2 shimmer (`gf_cellgrid`); `sandbox` live M5 pipeline & hotkeys. **539 tests passing.** |
 | `m6-ui` | `e869d9b` (S4 + M6a–M6i, done) | Spike S4 + ADR 0006 (`gf_ui::layout`); `GamepadButton`/`GamepadAxis` (`gf_platform`); `ActiveDevice` + `PromptTable` (`gf_input`); `gf_ui` (text shaping/wrapping/wide-chars, `StringTable`, `UiCanvas` + `PROTECTED`, `ThemeLoader` + `neon`/`high_contrast`, integer cell flexbox, all v1 widgets, spatial `FocusGraph`, `UiAnimState` + `reduce_motion`, WCAG contrast checker); `gf_app::UiPlugin`; `sandbox` Battle Menu + Dialog demo (`u`/`h`). **559 tests passing.** |
-| `m13-meshes` | M13a, M13c, M13d, M13e (**in progress**) | The **meshes** (ADR 0009): the pitch-52 projection preset, the scene format v3 (`mesh`, `orientation`, `water_body`), `gf_render::mesh` (`MeshFile`, `MeshAsset`, `MeshLoader`, the placeholder cube, `Meshes`, `MeshBuffers` — one vertex buffer and one index buffer for all the meshes), the **depth seed** (the G-buffer's `R32Float` depth remapped into a `Depth32Float` attachment) and the **mesh pass** (the six targets loaded and never cleared, the depth tested, the vertex wiggle). **732 tests passing.** |
+| `m13-meshes` | M13a, M13c, M13d, M13e, M13f1, M13f2a (**in progress**) | The **meshes** (ADR 0009): the pitch-52 projection preset, the scene format v3, `gf_render::mesh` (`MeshFile`, `MeshAsset`, `MeshLoader`, the placeholder cube, `Meshes`, `MeshBuffers` — one vertex buffer and one index buffer for all the meshes), the **depth seed** (the G-buffer's `R32Float` depth remapped into a `Depth32Float` attachment) and the **mesh pass** (the six targets loaded and never cleared, the depth tested, the vertex wiggle); the **water pass** (`WaterBody` extracted, the region as a tile-material mask, the absorption and the `Rg8Unorm` visibility target, `WaterSettings`), and the **biome light** (`LightKind::Directional`, the two-tone ambient, the scene format v4). **790 tests passing.** |
 | `m11` | M11.0–M11.10 (done) | The content model and the last editor stage: the project file and `gf_cli new`, the painted layers (the third layer type), the art pipeline of them (`gf_assetc derive-maps`, the Blender exporter), the baked shadows, the assets browser, the prefab editing, the rebinding, and the asset identity as the id of the path. **681 tests passing.** |
 | `m9-authoring` | M9a–M9d (done) | Editor Stage E3 + Play-in-Editor: `CreateEntityCmd`/`DeleteEntityCmd`/`MoveEntityCmd`/`PaintTilesCmd`, `HierarchyPanel` lifecycle toolbar, `File -> Save Scene`, `SceneViewportPanel` picking/2.5D move gizmo/`TileBrush`/`TileEraser`/`PlaceLight`, `WorldSnapshot` PIE Play/Pause/Step/Stop, and `ReplayPanel` scrubber. |
 | `m8-vertical-slice` | M8.0–M8.5 (done) | Pre-M8 (`gilrs`, `gf_assetc`, `GFARCH01` `.gfpack`, `SceneFile`/`PrefabFile`, `GFSAVE01` `postcard` snapshots, `gf_audio` `kira` + WAV synth, `gf_cli package` / Spike S7); `Name` component; `AssetServer::from_bundle_or_dirs`; reusable `gf_render::WorldPipeline`; `games/vertical_slice` (*Ruins Outpost* 2.5D scene, `VerticalSlicePlugin`, `VerticalSliceEditorHost`, and standalone bundle/replay/app acceptance tests). |

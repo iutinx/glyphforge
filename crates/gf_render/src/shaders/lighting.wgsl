@@ -12,8 +12,11 @@
 //
 // The shading is the one the document gives: Lambert against the normal of
 // the surface, the ambient light, and point lights that reach so far
-// (docs/architecture.md 7.4). The lights are read, not sampled — the texel
-// of the pixel is the one the lighting wants, exactly.
+// (docs/architecture.md 7.4). The ambient is two-tone — the sky's light for
+// a surface that faces up and the ground's for one that faces down — and a
+// scene may name a key light, a direction with no place and no falloff, the
+// way a biome names its sun (ADR 0009, M13f). The lights are read, not
+// sampled — the texel of the pixel is the one the lighting wants, exactly.
 
 struct LightingUniforms {
     // How many pixels the picture is, wide and tall.
@@ -29,16 +32,25 @@ struct LightingUniforms {
     depth_a: f32,
     // How much a step up counts in the depth.
     depth_b: f32,
-    // The light of the world itself, in linear light, already as bright as
-    // it is. The fourth number is not used.
+    // The light of the world itself for a surface that faces up, in linear
+    // light, already as bright as it is.
     ambient: vec4<f32>,
+    // The light of the world itself for a surface that faces down; the
+    // sky's when the scene has no ground colour, which is a flat ambient.
+    ambient_ground: vec4<f32>,
     // How many pixels a unit of the world is, with the zoom.
     scale: f32,
     // How high the camera is, in units.
     camera_height: f32,
     // How many point lights the frame has.
     light_count: u32,
+    // Padding, so that the key light follows on a sixteen byte edge.
     padding: f32,
+    // The direction the key light comes from: x, y, z, and whether there
+    // is one at all in the fourth number.
+    key_direction: vec4<f32>,
+    // The key light: the colour in linear light, and how bright out of one.
+    key_colour: vec4<f32>,
 };
 
 struct GpuLight {
@@ -133,7 +145,20 @@ fn fs_main(v: Varying) -> @location(0) vec4<f32> {
     // about its shadow, and the target is one for it.
     let shadow = clamp(textureLoad(shadow_t, texel, 0).r, 0.0, 1.0);
 
-    var light = u.ambient.rgb * shadow;
+    // How much of the surface faces up: one for a ceiling, zero for a
+    // floor, and half for a wall, which is the mix of the two tones of the
+    // ambient (docs/fisch_ascii_preview.html, the `hh` of `shade`).
+    let facing = clamp(normal.z * 0.5 + 0.5, 0.0, 1.0);
+    var light = mix(u.ambient_ground.rgb, u.ambient.rgb, facing) * shadow;
+
+    // The key light of the biome: a direction, no place and no falloff. A
+    // scene that names none leaves the flag at zero, and the term is not
+    // there at all.
+    if (u.key_direction.w > 0.5) {
+        let lambert = max(dot(normal, u.key_direction.xyz), 0.0);
+        light += u.key_colour.rgb * u.key_colour.a * lambert * shadow;
+    }
+
     for (var index = 0u; index < u.light_count; index = index + 1u) {
         let lamp = lights[index];
         let to_light = lamp.place.xyz - world;

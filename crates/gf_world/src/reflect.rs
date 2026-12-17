@@ -467,7 +467,7 @@ impl_reflect_struct!(
     ]
 );
 
-impl_reflect_unit_enum!(LightKind, "LightKind", [Ambient, Point]);
+impl_reflect_unit_enum!(LightKind, "LightKind", [Ambient, Point, Directional]);
 
 impl Reflect for Light25 {
     fn type_info() -> &'static TypeInfo {
@@ -520,6 +520,18 @@ impl Reflect for Light25 {
                     affects_sim: false,
                 },
             },
+            FieldInfo {
+                name: "ground_colour",
+                attrs: FieldAttrs {
+                    min: None,
+                    max: None,
+                    step: None,
+                    unit: None,
+                    readonly: false,
+                    hidden: false,
+                    affects_sim: false,
+                },
+            },
         ];
         static INFO: TypeInfo = TypeInfo {
             type_name: "Light25",
@@ -536,6 +548,13 @@ impl Reflect for Light25 {
             (
                 "colour",
                 ReflectValue::Rgba8([self.colour.r, self.colour.g, self.colour.b, self.colour.a]),
+            ),
+            (
+                "ground_colour",
+                ReflectValue::OptionRgba8(
+                    self.ground_colour
+                        .map(|colour| [colour.r, colour.g, colour.b, colour.a]),
+                ),
             ),
         ])
     }
@@ -590,6 +609,17 @@ impl Reflect for Light25 {
                     type_name: "Light25",
                     field: "colour",
                     expected: "Rgba8",
+                }),
+            },
+            "ground_colour" => match value {
+                ReflectValue::OptionRgba8(opt) => {
+                    self.ground_colour = opt.map(|[r, g, b, a]| Rgba8::new(r, g, b, a));
+                    Ok(())
+                }
+                _ => Err(ReflectError::TypeMismatch {
+                    type_name: "Light25",
+                    field: "ground_colour",
+                    expected: "Option<Rgba8>",
                 }),
             },
             other => Err(ReflectError::UnknownField {
@@ -835,6 +865,7 @@ mod tests {
                     radius: 1024,
                     intensity: 200,
                     colour: Rgba8::new(255, 200, 128, 255),
+                    ground_colour: None,
                 },
             ))
             .id();
@@ -870,5 +901,62 @@ mod tests {
             )
             .expect("update Light25.intensity");
         assert_eq!(world.get::<Light25>(entity).expect("light").intensity, 90);
+    }
+
+    #[test]
+    fn a_light_inspects_and_updates_its_ground_colour() {
+        let registry = TypeRegistry::with_core_components();
+        let mut world = World::new();
+        let entity = world
+            .spawn((
+                Identity(SimId::new(7)),
+                Light25 {
+                    kind: LightKind::Ambient,
+                    radius: 0,
+                    intensity: 175,
+                    colour: Rgba8::new(116, 134, 166, 255),
+                    ground_colour: None,
+                },
+            ))
+            .id();
+
+        let inspected = registry.inspect_entity(&world, entity);
+        let light = inspected
+            .iter()
+            .find(|component| component.info.type_name == "Light25")
+            .expect("the light is inspected");
+        let fields: Vec<&str> = light.info.fields.iter().map(|field| field.name).collect();
+        assert!(
+            fields.contains(&"ground_colour"),
+            "the fields are {fields:?}"
+        );
+
+        registry
+            .apply_component_field(
+                &mut world,
+                entity,
+                "Light25",
+                "ground_colour",
+                &ReflectValue::OptionRgba8(Some([60, 58, 56, 255])),
+            )
+            .expect("the ground colour is set");
+        assert_eq!(
+            world.get::<Light25>(entity).expect("light").ground_colour,
+            Some(Rgba8::new(60, 58, 56, 255))
+        );
+
+        registry
+            .apply_component_field(
+                &mut world,
+                entity,
+                "Light25",
+                "ground_colour",
+                &ReflectValue::OptionRgba8(None),
+            )
+            .expect("the ground colour is cleared");
+        assert_eq!(
+            world.get::<Light25>(entity).expect("light").ground_colour,
+            None
+        );
     }
 }

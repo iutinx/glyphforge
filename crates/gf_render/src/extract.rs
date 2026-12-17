@@ -251,6 +251,12 @@ pub struct ExtractedLight {
     pub intensity: u8,
     /// What colour it is.
     pub colour: Rgba8,
+    /// Which way it comes from. A directional light reads it; the other
+    /// kinds ignore it, and a light that says nothing faces ahead.
+    pub orientation: Orientation25,
+    /// The colour an ambient light has from below; the other kinds ignore
+    /// it, and a light that says nothing is flat.
+    pub ground_colour: Option<Rgba8>,
 }
 
 /// The state of the renderer, as the extract left it.
@@ -492,13 +498,18 @@ fn the_lights(
     let mut lights = Vec::new();
     let mut state = world.query::<(
         &Identity,
-        &Transform25,
+        Option<&Transform25>,
         Option<&PreviousTransform>,
         &Light25,
+        Option<&Orientation25>,
     )>();
-    for (identity, transform, previous, light) in state.iter(world) {
-        let (position, height) =
-            interpolated(previous.map(|recorded| recorded.0), *transform, alpha);
+    for (identity, transform, previous, light, orientation) in state.iter(world) {
+        // A light with no transform is at the origin: the ambient and the
+        // key light have no place that means anything, and a lamp always
+        // has one.
+        let (position, height) = transform.map_or((Vec2Fx::ZERO, 0), |transform| {
+            interpolated(previous.map(|recorded| recorded.0), *transform, alpha)
+        });
         if let (Some((width, height_px)), LightKind::Point) = (viewport, light.kind) {
             let point = ctx.projection.project(position, height, camera);
             let radius = as_f32(i64::from(light.radius)) * ctx.projection.scale(camera.zoom)
@@ -515,6 +526,8 @@ fn the_lights(
             radius: light.radius,
             intensity: light.intensity,
             colour: light.colour,
+            orientation: orientation.copied().unwrap_or_default(),
+            ground_colour: light.ground_colour,
         });
     }
     lights
@@ -893,6 +906,7 @@ mod tests {
                 radius: 256,
                 intensity: 200,
                 colour: Rgba8::WHITE,
+                ground_colour: None,
             },
         ));
     }
@@ -943,6 +957,51 @@ mod tests {
     }
 
     #[test]
+    fn a_directional_light_carries_the_way_it_faces() {
+        let mut world = World::new();
+        world.spawn((
+            Identity(SimId::new(1)),
+            Transform25::at(Vec2Fx::ZERO),
+            Orientation25::from_degrees(-115.0, 39.0),
+            Light25 {
+                kind: LightKind::Directional,
+                radius: 0,
+                intensity: 255,
+                colour: Rgba8::new(255, 217, 160, 255),
+                ground_colour: None,
+            },
+        ));
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert_eq!(rendered.lights.len(), 1);
+        assert_eq!(
+            rendered.lights[0].orientation,
+            Orientation25::from_degrees(-115.0, 39.0)
+        );
+    }
+
+    #[test]
+    fn a_directional_light_with_no_orientation_faces_ahead() {
+        let mut world = World::new();
+        world.spawn((
+            Identity(SimId::new(1)),
+            Transform25::at(Vec2Fx::ZERO),
+            Light25 {
+                kind: LightKind::Directional,
+                radius: 0,
+                intensity: 255,
+                colour: Rgba8::WHITE,
+                ground_colour: None,
+            },
+        ));
+
+        let rendered = extract(&mut world, &ctx(None, 1.0));
+
+        assert_eq!(rendered.lights[0].orientation, Orientation25::default());
+    }
+
+    #[test]
     fn the_light_is_extracted_where_it_stands_between_the_ticks() {
         let mut world = World::new();
         let entity = world
@@ -954,6 +1013,7 @@ mod tests {
                     radius: 256,
                     intensity: 200,
                     colour: Rgba8::new(255, 200, 120, 255),
+                    ground_colour: None,
                 },
             ))
             .id();

@@ -244,6 +244,28 @@ fn edit_field_value(
                 ));
             }
         }
+        ReflectValue::OptionRgba8(opt) => {
+            // A colour that may be unset: the box turns it on and off, and
+            // the button picks the colour when it is on.
+            let mut current = *opt;
+            let mut on = current.is_some();
+            ui.horizontal(|ui| {
+                let box_changed = ui.checkbox(&mut on, "on").changed();
+                if let Some(rgba) = current.as_mut() {
+                    let mut srgba =
+                        egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    if ui.color_edit_button_srgba(&mut srgba).changed() {
+                        *rgba = [srgba.r(), srgba.g(), srgba.b(), srgba.a()];
+                    }
+                }
+                if box_changed {
+                    current = on.then_some(current.unwrap_or([0, 0, 0, 255]));
+                }
+            });
+            if current != *opt {
+                edited = Some((ReflectValue::OptionRgba8(current), true));
+            }
+        }
         ReflectValue::Enum { variant, variants } => {
             let mut current = variant.clone();
             egui::ComboBox::from_id_salt(field_name)

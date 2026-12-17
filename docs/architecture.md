@@ -586,7 +586,7 @@ A **Scene** is a collection of:
 | **Layer stack** | Ordered 2.5D layers (see 7.3), each with a depth offset and parallax factor |
 | **Entities** | ECS entities with components (transform, sprite, mesh, collider, light, gameplay data) |
 | **Meshes** | Fixed-angle mesh entities (`Mesh25`), drawn by `MeshPass` with depth testing against a hardware depth attachment seeded from the scene pass's depth target (ADR 0009) |
-| **Lights** | `Light25` entities (ambient, point, spot-like) with position including height |
+| **Lights** | `Light25` entities (ambient, point, directional; spot-like is deferred) with position including height; the ambient has a two-tone sky and ground, and a key light's direction is the `Orientation25` of its entity (ADR 0009) |
 | **Camera** | `Camera25` with position, zoom, bounds, follow target, smoothing |
 | **Environment** | Ambient color, fog/haze, sky/background layer, global material animation params |
 | **Metadata** | Name, version, referenced assets, spawn points |
@@ -624,6 +624,8 @@ Plus **procedural/animated materials** evaluated in the scene pass shader (water
 ### 7.4 Lighting (2.5D)
 
 - Light types: ambient, directional (fixed direction, e.g. sun), point (position with height, radius, falloff), optional spot.
+  - **Built:** ambient, point and directional (ADR 0009, M13f2a). A directional light has no place and no falloff: its direction is the `Orientation25` of its entity (yaw = azimuth from straight ahead, pitch = elevation), and the first key light of the order of the identities is the one that is used. **Still deferred:** spot.
+  - The ambient is **two-tone**: the sky's colour for a surface that faces up and the ground's for one that faces down, mixed by `n.z·0.5+0.5` (the `ground_colour` of `Light25`). A light that says no ground colour is flat, which is the behaviour of the older scenes.
 - Shading model: Lambert using the normal map, plus emissive, plus ambient. No PBR. Optional rim light for readability.
 - Shadows: **baked in the painted layers** (built: the shadow map of a texture set is a target of the G-buffer, and the lighting pass multiplies the light of a pixel by it). A tile layer says nothing about its shadow, and the target is one for it. **Still deferred:** height-field shadow marching for the tile layers, which would need the height field of the tiles in the lighting pass.
 - Output: `lit_color` HDR (RGBA16F), emissive written separately for the glow pass.
@@ -1682,9 +1684,12 @@ Estimates assume a single developer working part-time with Claude Code assistanc
 > depth seed and the mesh pass (§8.4.1). **The water pass is in** (M13f1,
 > 2026-12-17): the `WaterBody` data is extracted, the region is a mask of
 > the tiles of the water material, and the pass shades what is below the
-> level into the `water.visibility` target (§8.4.2). **The look of the
-> water and the biome light are next** (M13f2): the caustics, the foam, the
-> glints, the ripples, the directional key light and the two-tone ambient.
+> level into the `water.visibility` target (§8.4.2). **The biome light is
+> in** (M13f2a, 2026-12-17): `LightKind::Directional` and the two-tone
+> ambient are in the lighting pass, the direction of a key light is the
+> `Orientation25` of its entity, and the scene format is **v4** (§7.4).
+> **The look of the water is next** (M13f2b): the caustics, the foam, the
+> glints, the ripples, the mist and the sky reflection.
 
 ### Dependency graph of milestones
 

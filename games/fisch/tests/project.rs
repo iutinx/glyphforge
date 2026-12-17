@@ -60,9 +60,9 @@ fn the_project_and_its_assets_load_through_every_registered_loader() {
         .cloned()
         .expect("the scene loads through the full registry");
 
-    // The scene is of the format v3: it carries a body of water, which the
-    // older formats do not know.
-    assert_eq!(scene.version, 3);
+    // The scene is of the format of the engine: it carries a body of water
+    // and a key light, which the older formats do not know.
+    assert_eq!(scene.version, gf_world::scene::SCENE_FILE_VERSION);
 
     assert!(
         scene
@@ -105,6 +105,37 @@ fn the_project_and_its_assets_load_through_every_registered_loader() {
     assert!(
         fisher.sprite.is_some(),
         "F1 stands in for the meshes with a sprite"
+    );
+
+    // The dawn light is a key light, and its direction is the orientation of
+    // its entity: the mockup's pond sun, an azimuth of -115 degrees and an
+    // elevation of 39 (docs/fisch_ascii_preview.html, `L: [-0.62, -0.28,
+    // 0.55]`).
+    let dawn = scene
+        .entities
+        .iter()
+        .find(|entity| entity.name.as_deref() == Some("dawn_light"))
+        .and_then(|entity| entity.light)
+        .expect("the dawn light is in the scene");
+    assert_eq!(dawn.kind, gf_world::LightKind::Directional);
+    let sun = scene
+        .entities
+        .iter()
+        .find(|entity| entity.name.as_deref() == Some("dawn_light"))
+        .and_then(|entity| entity.orientation)
+        .expect("the key light says which way it comes from");
+    assert_eq!(sun, gf_world::Orientation25::from_degrees(-115.0, 39.0));
+
+    // The ambient light has two tones: the sky's and the ground's.
+    let ambient = scene
+        .entities
+        .iter()
+        .find(|entity| entity.name.as_deref() == Some("ambient"))
+        .and_then(|entity| entity.light)
+        .expect("the ambient is in the scene");
+    assert_eq!(
+        ambient.ground_colour,
+        Some(gf_cellgrid::color::Rgba8::new(60, 58, 56, 255))
     );
 
     // The scene names its assets by their paths, and a path has one id on

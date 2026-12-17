@@ -77,6 +77,7 @@ impl HierarchyPanel {
                         badges.push(match l.kind {
                             LightKind::Ambient => "Light: Ambient",
                             LightKind::Point => "Light: Point",
+                            LightKind::Directional => "Light: Directional",
                         });
                     }
                     if world.get::<Collider>(entity).is_some() {

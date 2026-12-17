@@ -165,8 +165,9 @@ The slices, in the order of the plan:
 | **M13c** the mesh data | `MeshFile`, `MeshAsset`, `MeshLoader`, `validate`, the placeholder cube, `docs/formats/mesh.md` | done |
 | **M13d** the component and the extract | `Mesh25`, `Orientation25`, `PreviousOrientation`, `ExtractedMesh`, `RenderWorld::meshes` | done |
 | **M13e** the mesh pass | the pitch-52 preset, the scene format v3, the store and the shared buffers, the depth seed, the mesh pass, the tests | done |
-| **M13f1** the water pass | the extract of the body, the region as a tile-material mask, `gf_render::water`, the `Rg8Unorm` visibility target, `WaterSettings` (`*.water.ron`) | done (this slice) |
-| **M13f2** the water look and the biome light | the caustics, the foam, the glints, the ripples, the directional key light and the two-tone ambient; the scene format v4 | next |
+| **M13f1** the water pass | the extract of the body, the region as a tile-material mask, `gf_render::water`, the `Rg8Unorm` visibility target, `WaterSettings` (`*.water.ron`) | done |
+| **M13f2a** the biome light | `LightKind::Directional`, the two-tone ambient (`ground_colour`), the direction as the `Orientation25` of the entity, the scene format v4 | done (this slice) |
+| **M13f2b** the water look | the caustics, the foam, the glints, the ripples, the mist and the sky reflection in `water.wgsl` | next |
 | **M13g** the glyphize reads visibility | the glyph material v3, the opacity rule, the CPU/GPU lockstep, the stability harness | after |
 | **M13h** the glyph halos | the `CellFxPass` halo rule, optional | last |
 
@@ -176,11 +177,14 @@ the biomes) needs M13f and M13g.
 
 **F1 is in** (2026-12-17): `games/fisch` exists, the pond reads at the
 pitch-52 camera, and the scale convention is settled. The order from here is
-the plan's: **M13f2** (the water look and the biome light), then **M13g** (the
-glyphize reads the visibility), with **F2** (the fishing loop) beside them
-and **F3** (the models) after. **M13f1 is in** (2026-12-17): the pond has its
-water — a mask of the water tiles, the absorption and the visibility of what
-is below the surface — and the look is a `*.water.ron` file.
+the plan's: **M13f2b** (the water look), then **M13g** (the glyphize reads the
+visibility), with **F2** (the fishing loop) beside them and **F3** (the
+models) after. **M13f1 is in** (2026-12-17): the pond has its water — a mask
+of the water tiles, the absorption and the visibility of what is below the
+surface — and the look is a `*.water.ron` file. **M13f2a is in**
+(2026-12-17): the pond has its dawn — a key light whose direction is the
+orientation of its entity, and a two-tone ambient — and the scene format is
+v4.
 
 ## 3. Parked (do not start without the author's go)
 
@@ -228,6 +232,7 @@ One line per slice, newest at the top.
 
 | Date | Slice | What landed | Test count |
 |---|---|---|---|
+| 2026-12-17 | M13f2a | The **biome light** (`m13-meshes`): `LightKind::Directional`, a key light with no place and no falloff whose **direction is the `Orientation25` of its entity** (yaw = azimuth from straight ahead, pitch = elevation; `gf_core::dmath`, pinned by tests against the mockup's pond sun), and a **two-tone ambient** — `Light25::ground_colour`, mixed by `n.z·0.5+0.5`, with `None` the flat ambient of the older scenes. The lighting uniform grows from 64 to 112 bytes with its offsets pinned, `gpu_lights` sums the two tones and takes the first key light of the order (a second is warned once and left out, as the water pass does), the CPU mirror `shade` grows with both, and `lighting.wgsl` does the same. The **scene format is v4** with a v3→v4 migration, a light with no transform is at the origin, and the editor's hierarchy and inspector know the new kind and colour (`ReflectValue::OptionRgba8`). The pond says its dawn: the key `#ffd9a0` at 255 and the mockup's ground `#3c3a38`. Tests: the direction of an orientation, the ground colour and the flat fallback, the first key light, the uniform layout, the CPU mirror, the migration and the round trip, the extract, the reflection, and on a device the lit pixel held to the CPU with a key overhead and a two-tone ambient. | 790 |
 | 2026-12-17 | F1 | The **fisch scaffold** (`m13-meshes`): `games/fisch` beside the slice — a plugin, a simulation, screens, `project.ron` and `assets/`. The scale convention is the mockup's (`pitch_52` with `pixels_per_unit = 100`, the mockup's 3x6 cell and `ppu: 50` at the engine's 6x12 cell), so a fish two and a half units long is ~41 columns wide and the plan's "six cell rows tall" is a model of ~1.17 units of height. The pond is data: a v3 scene with a dock, a pond of water tiles, a dawn light, a lantern, the fisher as a placeholder sprite, and a `water_body` marked by the water tile material; the pond ramp of the plan (` .:-~=+oO0@`) is the water's glyph material. The nine `FischMode` screens exist and the transitions are deterministic; F1 wires the title, the dock, the pause and the stubs F2 and F4 fill. Tests: the project and its assets through the full registry, the camera arithmetic, the readability of every screen, and on a device the pond drawn — a frame with the fisher and one without are different pictures. | 745 |
 | 2026-12-17 | M13f1 | The **water pass** (`m13-meshes`): `WaterBody` extracted (`ExtractedWaterBody`, `RenderWorld::water`); the **region as a mask** — `build_scene` marks the tiles of the layer the body sits on whose tileset material the body names, one texel a tile, an `R8Unorm` texture re-uploaded only when it changes, so painting the lake moves the water; the pass (`gf_render::water`, `water.wgsl`) after the lighting, unprojecting every pixel and shading what is inside the mask and below the level — the absorption `1 − e^(−kA·path)` with the per-material exemption, and the visibility `e^(−kV·path)` into the **`water.visibility`** target (`Rg8Unorm`, cleared to full where there is no water) for the glyphize of M13g. The CPU mirror of both formulas is public and unit-tested, and a device test holds the shader to it. The look is a file: `gf_world::settings::WaterSettings` (`*.water.ron`, the mockup's water keys), a resource of the world; the pond's body is `level: 128`, half a unit above the bed. | 775 |
 | 2026-12-16 | M13e | The **mesh pass** (`m13-meshes`): `Projection25::arpg_pitch` and `pitch_52` (the rotation of ADR 0009, D2: `k_depth = sin p`, `k_height = cos p`, `depth_a = cos p`, `depth_b = −sin p`); the scene format **v3** (`mesh`, `orientation`, `water_body`, and the v2→v3 migration); `gf_render::mesh` `Meshes`/`MeshBuffers` (one vertex buffer and one index buffer for all the meshes, a range a mesh, the body half of it for the wiggle); the **depth seed** (the G-buffer's `R32Float` depth remapped into a `Depth32Float` attachment: a pixel is the sort key over the far plane, and a pixel that nothing drew is the far end — the alpha of the albedo is what tells them apart, because a pixel that nothing drew holds a key of zero, the same as a surface at the camera); the **mesh pass** (the six targets loaded, never cleared, the depth tested, the vertex wiggle of D4, the per-mesh material, tint and glow); the pipeline runs scene → seed → mesh before the lighting, and a frame of no models runs neither. Tests: the layouts pinned, the far plane, the migration, and on a device a model **in front of** and **behind** a painted layer and a raised tile sorts by the depth the world wrote. | 732 |

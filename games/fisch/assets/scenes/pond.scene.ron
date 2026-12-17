@@ -1,5 +1,5 @@
 (
-    version: 3,
+    version: 4,
     name: "pond",
     entities: [
         (
@@ -17,11 +17,12 @@
         (
             name: Some("dawn_light"),
             transform: Some((position: (x: 2560, y: 2304), height: 768)),
+            orientation: Some((yaw: -29440, pitch: 9984)),
             light: Some((
-                kind: Point,
-                radius: 3000,
-                intensity: 205,
-                colour: (r: 255, g: 196, b: 130, a: 255),
+                kind: Directional,
+                radius: 0,
+                intensity: 255,
+                colour: (r: 255, g: 217, b: 160, a: 255),
             )),
         ),
         (
@@ -42,6 +43,7 @@
                 radius: 0,
                 intensity: 175,
                 colour: (r: 186, g: 200, b: 226, a: 255),
+                ground_colour: Some((r: 60, g: 58, b: 56, a: 255)),
             )),
         ),
         (

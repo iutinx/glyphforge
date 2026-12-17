@@ -123,6 +123,7 @@ fn reflected_component_edit_and_undo_restores_state_hash() {
             radius: 1024,
             intensity: 180,
             colour: Rgba8::WHITE,
+            ground_colour: None,
         },
         Sprite {
             sheet: gf_core::ids::AssetId::nil(),

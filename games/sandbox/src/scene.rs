@@ -176,6 +176,7 @@ pub fn spawn(app: &mut App, tileset: AssetId) {
             radius: 0,
             intensity: SKY_INTENSITY,
             colour: SKY,
+            ground_colour: None,
         },
     ));
     app.spawn((
@@ -188,6 +189,7 @@ pub fn spawn(app: &mut App, tileset: AssetId) {
             radius: LAMP_REACH,
             intensity: LAMP_INTENSITY,
             colour: LAMP_COLOUR,
+            ground_colour: None,
         },
     ));
 

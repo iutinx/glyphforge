@@ -913,7 +913,7 @@ mod tests {
     use gf_core::fixed::Vec2Fx;
     use gf_core::ids::SimId;
     use gf_gpu::config::GpuConfig;
-    use gf_world::{Light25, LightKind, Projection25};
+    use gf_world::{Light25, LightKind, Orientation25, Projection25};
 
     use crate::extract::{ExtractedLight, RenderWorld};
 
@@ -938,6 +938,7 @@ mod tests {
             radius: 0,
             intensity: 200,
             colour: Rgba8::new(120, 160, 220, 255),
+            ground_colour: None,
         };
         let render_world = RenderWorld {
             camera: Some(crate::extract::ExtractedCamera {
@@ -957,6 +958,8 @@ mod tests {
                 radius: light.radius,
                 intensity: light.intensity,
                 colour: light.colour,
+                orientation: Orientation25::default(),
+                ground_colour: light.ground_colour,
             }],
             settings: GraphicsSettings::default(),
             meshes: Vec::new(),

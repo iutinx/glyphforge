@@ -81,6 +81,7 @@ impl DataOnlyPreviewHost {
                 radius: 1536,
                 intensity: 220,
                 colour: Rgba8::new(255, 220, 160, 255),
+                ground_colour: None,
             },
         ));
 

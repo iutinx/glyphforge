@@ -378,6 +378,7 @@ impl TabViewer for EditorTabViewer<'_> {
                                     radius: 1024,
                                     intensity: 220,
                                     colour: Rgba8::new(255, 196, 120, 255),
+                                    ground_colour: None,
                                 }),
                                 ..EntityBlueprint::default()
                             },
@@ -477,6 +478,7 @@ impl TabViewer for EditorTabViewer<'_> {
                                                 radius: 1024,
                                                 intensity: 220,
                                                 colour: Rgba8::new(255, 196, 120, 255),
+                                                ground_colour: None,
                                             }),
                                             ..EntityBlueprint::default()
                                         },
